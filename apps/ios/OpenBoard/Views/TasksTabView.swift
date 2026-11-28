@@ -6,7 +6,8 @@ struct TasksTabView: View {
     @State private var stateFilter: BoardTaskFilter = .open
     @State private var channelFilter: String?
     @State private var searchText = ""
-    @State private var doneLimit = 8
+    @State private var doneLimit = 15
+    @State private var loadingFeed = false
     @State private var loadingOlder = false
 
     @State private var showNewTask = false
@@ -15,8 +16,18 @@ struct TasksTabView: View {
     @State private var creatingTask = false
     @State private var createError: String?
 
+    private var queryKey: TaskQueryKey {
+        TaskQueryKey(channel: channelFilter, filter: stateFilter)
+    }
+
+    private var currentFeed: TaskFeedState {
+        store.taskFeed(for: queryKey)
+    }
+
     private var filteredTasks: [ThreadSummary] {
-        let base = store.sortedBoardTasks(channel: channelFilter, stateFilter: stateFilter)
+        let base = currentFeed.hasLoaded
+            ? currentFeed.tasks
+            : store.sortedBoardTasks(channel: channelFilter, stateFilter: stateFilter)
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return base }
         return base.filter {
@@ -38,6 +49,21 @@ struct TasksTabView: View {
         stateFilter == .done ? max(0, filteredTasks.count - visibleTasks.count) : 0
     }
 
+    private func pillCount(for filter: BoardTaskFilter) -> Int {
+        if let counts = store.taskCounts(for: channelFilter) {
+            return counts.count(for: filter)
+        }
+        let feed = store.taskFeed(for: TaskQueryKey(channel: channelFilter, filter: filter))
+        if feed.hasLoaded { return feed.tasks.count }
+        return store.sortedBoardTasks(channel: channelFilter, stateFilter: filter).count
+    }
+
+    private var headerCount: Int {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard q.isEmpty else { return filteredTasks.count }
+        return pillCount(for: stateFilter)
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -46,14 +72,22 @@ struct TasksTabView: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         if visibleTasks.isEmpty {
-                            emptyState
+                            if loadingFeed && !currentFeed.hasLoaded {
+                                ProgressView("Loading tasks…")
+                                    .font(.subheadline)
+                                    .foregroundStyle(OBTheme.muted)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 56)
+                            } else {
+                                emptyState
+                            }
                         } else {
                             tasksCard
                                 .padding(.horizontal, 12)
                                 .padding(.top, 12)
                         }
 
-                        if store.boardTasksNextCursor != nil {
+                        if currentFeed.nextCursor != nil {
                             Button {
                                 Task { await loadOlder() }
                             } label: {
@@ -81,11 +115,17 @@ struct TasksTabView: View {
                 .background(OBTheme.background)
                 .refreshable {
                     await store.refreshAll()
+                    await store.loadTasksView(for: queryKey)
                 }
             }
             .background(OBTheme.background)
             .navigationTitle("Tasks")
             .searchable(text: $searchText, prompt: "Search tasks or #id")
+            .task(id: queryKey) {
+                loadingFeed = true
+                defer { loadingFeed = false }
+                await store.loadTasksView(for: queryKey)
+            }
             .navigationDestination(for: ThreadRoute.self) { route in
                 ThreadDetailView(threadID: route.id)
             }
@@ -114,11 +154,11 @@ struct TasksTabView: View {
             HStack(spacing: 6) {
                 ForEach(BoardTaskFilter.allCases) { filter in
                     let active = stateFilter == filter
-                    let count = store.sortedBoardTasks(channel: channelFilter, stateFilter: filter).count
+                    let count = pillCount(for: filter)
                     Button {
                         withAnimation(.easeInOut(duration: 0.15)) {
                             stateFilter = filter
-                            if filter == .done { doneLimit = 8 }
+                            if filter == .done { doneLimit = 15 }
                         }
                         Haptics.light()
                     } label: {
@@ -179,7 +219,7 @@ struct TasksTabView: View {
     private var tasksCard: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("\(stateFilter.rawValue) · \(filteredTasks.count)")
+                Text("\(stateFilter.rawValue) · \(headerCount)")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(OBTheme.muted)
                 Spacer()
@@ -206,12 +246,12 @@ struct TasksTabView: View {
                 .buttonStyle(.plain)
             }
 
-            if stateFilter == .done && (remainingDone > 0 || doneLimit > 8) {
+            if stateFilter == .done && (remainingDone > 0 || doneLimit > 15) {
                 Rectangle().fill(OBTheme.hairline).frame(height: 0.75)
                 HStack {
                     if remainingDone > 0 {
                         Button {
-                            doneLimit += 15
+                            doneLimit += 20
                             Haptics.light()
                         } label: {
                             Text("Show more (\(remainingDone) remaining)")
@@ -221,9 +261,9 @@ struct TasksTabView: View {
                         .buttonStyle(.plain)
                     }
                     Spacer()
-                    if doneLimit > 8 {
+                    if doneLimit > 15 {
                         Button {
-                            doneLimit = 8
+                            doneLimit = 15
                             Haptics.light()
                         } label: {
                             Text("Show less")
@@ -316,7 +356,7 @@ struct TasksTabView: View {
     private func loadOlder() async {
         loadingOlder = true
         defer { loadingOlder = false }
-        await store.loadOlderBoardTasks()
+        await store.loadOlderTasks(for: queryKey)
     }
 
     private func submitNewTask() async {

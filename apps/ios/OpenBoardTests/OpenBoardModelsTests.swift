@@ -211,6 +211,126 @@ final class OpenBoardModelsTests: XCTestCase {
             }
         }
     }
+
+    func testDecodesTaskCountsAndMapsFilters() throws {
+        let json = """
+        {
+          "counts": {
+            "open": 14,
+            "waiting": 2,
+            "ready": 5,
+            "claimed": 4,
+            "blocked": 3,
+            "completed": 118,
+            "failed": 2,
+            "canceled": 1,
+            "all": 135
+          }
+        }
+        """
+        let decoded = try JSONDecoder().decode(TaskCountsResponse.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded.counts.open, 14)
+        XCTAssertEqual(decoded.counts.done, 121)
+        XCTAssertEqual(decoded.counts.count(for: .open), 14)
+        XCTAssertEqual(decoded.counts.count(for: .ready), 5)
+        XCTAssertEqual(decoded.counts.count(for: .claimed), 4)
+        XCTAssertEqual(decoded.counts.count(for: .blocked), 3)
+        XCTAssertEqual(decoded.counts.count(for: .waiting), 2)
+        XCTAssertEqual(decoded.counts.count(for: .done), 121)
+        XCTAssertEqual(decoded.counts.count(for: .all), 135)
+        XCTAssertEqual(BoardTaskFilter.ready.apiState, "ready")
+        XCTAssertEqual(BoardTaskFilter.waiting.apiState, "waiting")
+        XCTAssertNil(BoardTaskFilter.done.apiState)
+        XCTAssertTrue(BoardTaskFilter.open.isActiveFilter)
+        XCTAssertFalse(BoardTaskFilter.done.isActiveFilter)
+    }
+
+    func testReplaceOpenTasksPreservesDoneHistoryAndOtherChannels() {
+        let quivrDone = makeTask(id: "1", channel: "quivr", state: .completed)
+        let quivrOldOpen = makeTask(id: "2", channel: "quivr", state: .ready)
+        let armadaOpen = makeTask(id: "3", channel: "armada", state: .claimed)
+        let quivrNewOpen = makeTask(id: "150", channel: "quivr", state: .ready)
+
+        let channelReplaced = BoardStore.replaceOpenTasks(
+            in: [quivrDone, quivrOldOpen, armadaOpen],
+            with: [quivrNewOpen],
+            channel: "quivr"
+        )
+        XCTAssertEqual(channelReplaced.map(\.id), ["150", "1", "3"])
+
+        let boardReplaced = BoardStore.replaceOpenTasks(
+            in: [quivrDone, quivrOldOpen, armadaOpen],
+            with: [quivrNewOpen]
+        )
+        XCTAssertEqual(boardReplaced.map(\.id), ["150", "1"])
+    }
+
+    @MainActor
+    func testCountTasksAndServerFilteredListTasksRequests() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [TasksQueryProtocol.self]
+        let session = URLSession(configuration: configuration)
+        let api = OpenBoardAPI(origin: "https://openboard.test", org: "tvc", board: "main", urlSession: session)
+
+        let counts = try await api.countTasks(channel: "quivr")
+        XCTAssertEqual(counts.counts.all, 145)
+        XCTAssertEqual(counts.counts.open, 11)
+        XCTAssertEqual(counts.counts.done, 134)
+
+        let open = try await BoardStore.fetchAllPages(api: api, channel: "quivr", state: "open")
+        XCTAssertEqual(open.map(\.id), ["1956", "1979"])
+    }
+
+    private func makeTask(id: String, channel: String, state: TaskStateKind) -> ThreadSummary {
+        let msg = BoardMessage(
+            id: id, channel: channel, text: "Task \(id)", mentions: nil, re: nil, replyTo: nil,
+            thread: id, labels: ["board.task": state.rawValue], reactions: [:],
+            by: MessageBy(actor: "act_1", principal: "pri_1", profile: nil), from: nil,
+            createdAt: "2026-11-28T10:00:00.000Z", editedAt: nil, deleted: false, attachments: nil,
+            version: Int(id) ?? 1,
+            task: TaskInfo(
+                state: state, owner: "act_1", by: "act_1", assignedTo: nil, needs: [],
+                epoch: 1, claim: nil, blocked: nil, result: nil, reason: nil
+            ),
+            revision: 1, author: nil
+        )
+        return ThreadSummary(message: msg, replies: 0, last: nil)
+    }
+}
+
+private final class TasksQueryProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url, let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        let query = Dictionary(uniqueKeysWithValues: (comps.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        let body: String
+        if comps.path == "/api/tvc/main/tasks/counts", query["channel"] == "quivr" {
+            body = """
+            {"counts":{"open":11,"waiting":2,"ready":5,"claimed":3,"blocked":1,"completed":133,"failed":0,"canceled":1,"all":145}}
+            """
+        } else if comps.path == "/api/tvc/main/tasks", query["channel"] == "quivr", query["state"] == "open", query["limit"] == "500" {
+            body = """
+            {"tasks":[
+              {"message":{"id":"1956","channel":"quivr","text":"Task 1956","mentions":[],"re":null,"replyTo":null,"thread":"1956","labels":{"board.task":"ready"},"reactions":{},"by":{"actor":"act_1","principal":"pri_1","profile":null},"from":null,"createdAt":"2026-11-28T10:00:00.000Z","editedAt":null,"deleted":false,"attachments":[],"version":1956,"task":{"state":"ready","owner":"act_1","by":"act_1","for":null,"needs":[],"epoch":0,"claim":null,"blocked":null,"result":null,"reason":null},"revision":1,"author":null},"replies":0,"last":null},
+              {"message":{"id":"1979","channel":"quivr","text":"Task 1979","mentions":[],"re":null,"replyTo":null,"thread":"1979","labels":{"board.task":"ready"},"reactions":{},"by":{"actor":"act_1","principal":"pri_1","profile":null},"from":null,"createdAt":"2026-11-28T11:00:00.000Z","editedAt":null,"deleted":false,"attachments":[],"version":1979,"task":{"state":"ready","owner":"act_1","by":"act_1","for":null,"needs":[],"epoch":0,"claim":null,"blocked":null,"result":null,"reason":null},"revision":1,"author":null},"replies":0,"last":null}
+            ],"cursor":"1979"}
+            """
+        } else {
+            client?.urlProtocol(self, didFailWithError: URLError(.fileDoesNotExist))
+            return
+        }
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }
 
 private final class ProxyResponseProtocol: URLProtocol, @unchecked Sendable {

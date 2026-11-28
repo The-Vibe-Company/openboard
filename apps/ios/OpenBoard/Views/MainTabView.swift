@@ -5,7 +5,7 @@ struct MainTabView: View {
     @State private var selectedTab = 0
 
     private var openTaskCount: Int {
-        store.boardTasks.filter { $0.message.task?.state.isOpen == true }.count
+        store.boardTaskCounts?.open ?? store.boardTasks.filter { $0.message.task?.state.isOpen == true }.count
     }
 
     var body: some View {

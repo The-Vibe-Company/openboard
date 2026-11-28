@@ -37,30 +37,29 @@ struct ChannelDetailView: View {
         let openTasks = store.openTasks(in: channel, search: searchText)
         let doneTasks = selectedView == .all || selectedView == .tasks
             ? store.doneTasks(in: channel, search: searchText) : []
-        let hasTasks = !openTasks.isEmpty || !doneTasks.isEmpty
+        let exactCounts = searchText.isEmpty ? store.channelTaskCounts[channel] : nil
+        let openCount = exactCounts?.open ?? openTasks.count
+        let doneCount = exactCounts?.done ?? doneTasks.count
+        let hasTasks = !openTasks.isEmpty || !doneTasks.isEmpty || openCount > 0 || doneCount > 0
         VStack(spacing: 0) {
-            subTabsBar(openCount: openTasks.count)
+            subTabsBar(openCount: openCount)
             ScrollView {
                 LazyVStack(spacing: 0) {
                     if let sendError {
-                        Text(sendError)
-                            .font(.footnote)
-                            .foregroundStyle(OBTheme.danger)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
+                        Text(sendError).font(.footnote).foregroundStyle(OBTheme.danger)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 8)
                     }
                     switch selectedView {
                     case .all:
                         if hasTasks {
-                            taskCard(openTasks, completed: false, historyCount: doneTasks.count)
+                            taskCard(openTasks, completed: false, historyCount: doneCount)
                                 .padding(.top, 12)
                         }
                         messagesSection(showHeader: hasTasks)
                     case .messages:
                         messagesSection(showHeader: false)
                     case .tasks:
-                        tasksWorkspace(openTasks: openTasks, doneTasks: doneTasks)
+                        tasksWorkspace(openTasks: openTasks, doneTasks: doneTasks, exactCounts: exactCounts)
                     case .activity:
                         activityWorkspace
                     }
@@ -278,8 +277,10 @@ struct ChannelDetailView: View {
     }
 
     @ViewBuilder
-    private func tasksWorkspace(openTasks: [ThreadSummary], doneTasks: [ThreadSummary]) -> some View {
-        let counts = [openTasks.count, doneTasks.count, openTasks.count + doneTasks.count]
+    private func tasksWorkspace(
+        openTasks: [ThreadSummary], doneTasks: [ThreadSummary], exactCounts: TaskCounts?
+    ) -> some View {
+        let counts = [exactCounts?.open ?? openTasks.count, exactCounts?.done ?? doneTasks.count, exactCounts?.all ?? (openTasks.count + doneTasks.count)]
         HStack(spacing: 6) {
             ForEach(Array(zip(ChannelTaskSubFilter.allCases, counts)), id: \.0) { pill, count in
                 let active = taskFilter == pill

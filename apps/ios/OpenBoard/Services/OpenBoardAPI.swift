@@ -92,11 +92,27 @@ struct OpenBoardAPI: Sendable {
         try await request(method: "GET", path: boardPath("/messages/\(id)"), query: ["limit": "\(limit)"])
     }
 
-    func listTasks(channel: String? = nil, state: String = "all", after: String? = nil, limit: Int = 100) async throws -> TasksResponse {
+    func listTasks(
+        channel: String? = nil,
+        state: String = "all",
+        after: String? = nil,
+        latest: Bool = false,
+        limit: Int = 100
+    ) async throws -> TasksResponse {
         var query: [String: String] = ["state": state, "limit": "\(Self.taskPageLimit(limit))"]
         if let channel, !channel.isEmpty { query["channel"] = channel }
-        if let after, !after.isEmpty { query["after"] = after }
+        if latest {
+            query["latest"] = "true"
+        } else if let after, !after.isEmpty {
+            query["after"] = after
+        }
         return try await request(method: "GET", path: boardPath("/tasks"), query: query)
+    }
+
+    func countTasks(channel: String? = nil) async throws -> TaskCountsResponse {
+        var query: [String: String] = [:]
+        if let channel, !channel.isEmpty { query["channel"] = channel }
+        return try await request(method: "GET", path: boardPath("/tasks/counts"), query: query)
     }
 
     static func taskPageLimit(_ requested: Int) -> Int {

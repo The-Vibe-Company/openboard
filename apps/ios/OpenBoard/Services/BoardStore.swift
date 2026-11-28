@@ -8,7 +8,10 @@ final class BoardStore {
     var me: MeResponse?
     var channels: [ChannelInfo] = []
     var boardTasks: [ThreadSummary] = []
-    var boardTasksNextCursor: String?
+    var boardTaskCounts: TaskCounts?
+    var channelTaskCounts: [String: TaskCounts] = [:]
+    var taskFeeds: [TaskQueryKey: TaskFeedState] = [:]
+    var activeTaskQueryKey: TaskQueryKey?
     var actorsByID: [String: ActorInfo] = [:]
     var events: [BoardEvent] = []
     var liveState: LiveConnectionState = .disconnected
@@ -84,7 +87,10 @@ final class BoardStore {
         me = nil
         channels = []
         boardTasks = []
-        boardTasksNextCursor = nil
+        boardTaskCounts = nil
+        channelTaskCounts = [:]
+        taskFeeds = [:]
+        activeTaskQueryKey = nil
         actorsByID = [:]
         events = []
         threadsByChannel = [:]
@@ -100,21 +106,30 @@ final class BoardStore {
         errorBanner = nil
         defer { if self.generation == generation { isBootstrapping = false } }
         do {
-            let limit = OpenBoardAPI.taskPageLimit(max(100, boardTasks.count))
             let history = try await api.readEvents(last: 80, all: true)
             guard isCurrent(generation) else { return }
             async let meReq = api.getMe()
             async let channelsReq = api.listChannels()
-            async let tasksReq = api.listTasks(state: "all", limit: limit)
+            async let countsReq = api.countTasks()
+            async let openTasksReq = Self.fetchAllPages(api: api, channel: nil, state: "open")
             async let actorsReq = api.listActors()
-            let (identity, channelList, taskPage, actors) = try await (meReq, channelsReq, tasksReq, actorsReq)
+            let (identity, channelList, countsResp, openTasks, actors) = try await (
+                meReq, channelsReq, countsReq, openTasksReq, actorsReq
+            )
             guard isCurrent(generation) else { return }
             me = identity
             channels = channelList.channels.sorted { $0.path < $1.path }
-            applyTaskPage(taskPage, limit: limit)
+            boardTaskCounts = countsResp.counts
+            boardTasks = Self.replaceOpenTasks(in: boardTasks, with: openTasks)
+            taskFeeds[TaskQueryKey(channel: nil, filter: .open)] = TaskFeedState(
+                tasks: openTasks, nextCursor: nil, hasLoaded: true
+            )
             actorsByID = Dictionary(uniqueKeysWithValues: actors.actors.map { ($0.id, $0) })
             events = Array(history.events.reversed())
             startLiveStream(api: api, initialCursor: history.cursor, generation: generation)
+            if let key = activeTaskQueryKey, key != TaskQueryKey(channel: nil, filter: .open) {
+                await loadTasksView(for: key)
+            }
         } catch {
             if shouldPresent(error, generation: generation) { errorBanner = error.localizedDescription }
         }
@@ -127,25 +142,17 @@ final class BoardStore {
         let generation = self.generation
         do {
             async let threadsReq = api.listThreads(channel: channel, limit: 80)
-            async let tasksReq = api.listTasks(channel: channel, state: "all", limit: 100)
-            let fetchedThreads = try await threadsReq.threads
-            let fetchedTasks = try await tasksReq.tasks
+            async let countsReq = api.countTasks(channel: channel)
+            async let openTasksReq = Self.fetchAllPages(api: api, channel: channel, state: "open")
+            async let doneTasksReq = api.listTasks(channel: channel, state: "completed", latest: true, limit: 100)
+            let (fetchedThreads, countsResp, openTasks, donePage) = try await (
+                threadsReq.threads, countsReq, openTasksReq, doneTasksReq
+            )
             guard isCurrent(generation) else { return }
             threadsByChannel[channel] = fetchedThreads
-            boardTasks = Self.mergeTasks(boardTasks, incoming: fetchedTasks)
-        } catch {
-            if shouldPresent(error, generation: generation) { errorBanner = error.localizedDescription }
-        }
-    }
-    func loadOlderBoardTasks() async {
-        guard let api, let cursor = boardTasksNextCursor else { return }
-        let generation = self.generation
-        do {
-            let page = try await api.listTasks(state: "all", after: cursor, limit: 100)
-            guard isCurrent(generation), boardTasksNextCursor == cursor else { return }
-            let existingIDs = Set(boardTasks.map(\.id))
-            boardTasks.append(contentsOf: page.tasks.filter { !existingIDs.contains($0.id) })
-            boardTasksNextCursor = page.tasks.count == 100 ? page.cursor : nil
+            channelTaskCounts[channel] = countsResp.counts
+            let updated = Self.replaceOpenTasks(in: boardTasks, with: openTasks, channel: channel)
+            boardTasks = Self.mergeTasks(updated, incoming: donePage.tasks)
         } catch {
             if shouldPresent(error, generation: generation) { errorBanner = error.localizedDescription }
         }
@@ -238,6 +245,8 @@ final class BoardStore {
         if !boardTasks.contains(where: { $0.id == summary.id }) {
             boardTasks.append(summary)
         }
+        applyTaskMutationToFeeds(response.task)
+        scheduleBoardRefresh(tasks: true, actors: false)
         return response.task
     }
 
@@ -264,6 +273,8 @@ final class BoardStore {
         } else {
             boardTasks.append(ThreadSummary(message: taskMessage, replies: 0, last: nil))
         }
+        applyTaskMutationToFeeds(taskMessage)
+        scheduleBoardRefresh(tasks: true, actors: false)
     }
 
     private func startLiveStream(api: OpenBoardAPI, initialCursor: String, generation: UUID) {
@@ -300,6 +311,7 @@ final class BoardStore {
                 updateTaskFromMutation(message)
             } else if message.deleted {
                 boardTasks.removeAll { $0.id == message.id }
+                removeDeletedTaskFromFeeds(id: message.id)
             }
         }
         if refreshTasks || refreshActors { scheduleBoardRefresh(tasks: refreshTasks, actors: refreshActors) }
@@ -326,27 +338,30 @@ final class BoardStore {
             while isCurrent(generation), pending.tasks || pending.actors {
                 try? await Task.sleep(for: .milliseconds(250))
                 guard isCurrent(generation) else { return }
-                let limit = OpenBoardAPI.taskPageLimit(max(100, boardTasks.count))
                 let (tasks, actors) = (pending.tasks, pending.actors)
                 pending = (false, false)
-                if tasks, let page = try? await api.listTasks(limit: limit), isCurrent(generation) {
-                    applyTaskPage(page, limit: limit)
+                if tasks {
+                    if let countsResp = try? await api.countTasks(), isCurrent(generation) {
+                        boardTaskCounts = countsResp.counts
+                    }
+                    if let openTasks = try? await Self.fetchAllPages(api: api, channel: nil, state: "open"),
+                       isCurrent(generation) {
+                        boardTasks = Self.replaceOpenTasks(in: boardTasks, with: openTasks)
+                        taskFeeds[TaskQueryKey(channel: nil, filter: .open)] = TaskFeedState(
+                            tasks: openTasks, nextCursor: nil, hasLoaded: true
+                        )
+                    }
+                    if let activeKey = activeTaskQueryKey,
+                       activeKey != TaskQueryKey(channel: nil, filter: .open),
+                       isCurrent(generation) {
+                        await loadTasksView(for: activeKey)
+                    }
                 }
                 if isCurrent(generation), actors, let list = try? await api.listActors(), isCurrent(generation) {
                     actorsByID = Dictionary(uniqueKeysWithValues: list.actors.map { ($0.id, $0) })
                 }
             }
             if isCurrent(generation) { boardRefreshTask = nil }
-        }
-    }
-
-    private func applyTaskPage(_ page: TasksResponse, limit: Int) {
-        let refreshedIDs = Set(page.tasks.map(\.id))
-        if page.tasks.count == limit && boardTasks.contains(where: { !refreshedIDs.contains($0.id) }) {
-            boardTasks = Self.mergeTasks(boardTasks, incoming: page.tasks)
-        } else {
-            boardTasks = page.tasks
-            boardTasksNextCursor = page.tasks.count == limit ? page.cursor : nil
         }
     }
 
@@ -370,31 +385,5 @@ final class BoardStore {
             return lhs.message.version > rhs.message.version
         }
         return (Int(lhs.message.id) ?? 0) > (Int(rhs.message.id) ?? 0)
-    }
-}
-
-enum BoardTaskFilter: String, CaseIterable, Identifiable, Sendable {
-    case open = "Open"
-    case ready = "Ready"
-    case claimed = "Claimed"
-    case blocked = "Blocked"
-    case done = "Done"
-    case all = "All"
-
-    var id: String { rawValue }
-
-    var isTerminalFirst: Bool {
-        self == .done
-    }
-
-    func matches(_ state: TaskStateKind) -> Bool {
-        switch self {
-        case .open: state.isOpen
-        case .ready: state == .ready
-        case .claimed: state == .claimed
-        case .blocked: state == .blocked
-        case .done: state.isTerminal
-        case .all: true
-        }
     }
 }
