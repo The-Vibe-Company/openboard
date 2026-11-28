@@ -73,7 +73,7 @@ asc builds upload \
   --wait \
   --poll-interval 15s
 
-BUILD_ID="$(asc builds latest --app "$APP_ID" --platform IOS --output json | python3 -c 'import json,sys; d=json.load(sys.stdin).get("data"); print(d["id"] if isinstance(d, dict) else (d[0]["id"] if d else ""))')"
+BUILD_ID="$(asc builds info --app "$APP_ID" --latest --output json | python3 -c 'import json,sys; d=json.load(sys.stdin).get("data"); print(d["id"] if isinstance(d, dict) else (d[0]["id"] if d else ""))')"
 if [[ -z "$BUILD_ID" ]]; then
   echo "Upload succeeded, but could not resolve latest build ID." >&2
   exit 1
