@@ -1,5 +1,6 @@
 import { type Fragment, sql } from "../../sql.ts";
 import { codePointOrder } from "../channels.ts";
+import { mentionedActorBucket, messageReactions, position, searchBucket } from "./search-terms.ts";
 
 const jsonStrings: Fragment = {
   fragment: ({ name }) =>
@@ -8,10 +9,19 @@ const jsonStrings: Fragment = {
 const jsonRows: Fragment = {
   fragment: ({ name }) => (name === "sqlite" ? "json_each(input.data)" : "jsonb_array_elements(input.data::jsonb)"),
 };
-const contains: Fragment = { fragment: ({ name }) => (name === "sqlite" ? "instr" : "strpos") };
-const messageReactions: Fragment = {
-  fragment: ({ name }) => (name === "sqlite" ? "m.view -> 'reactions'" : "m.view::jsonb ->> 'reactions'"),
-};
+const mentionBucket = mentionedActorBucket("a.id");
+const reactionBucket = searchBucket("a.id", "]", '"');
+
+// Keep Postgres's actor and primary-key probes parameterized by each candidate.
+function beginProbe(match: string): Fragment {
+  return {
+    fragment: ({ name }) =>
+      name === "postgres" ? `LATERAL (SELECT * FROM messages AS m WHERE ${match} AND` : `messages AS m ON ${match} AND`,
+  };
+}
+const authoredProbe = beginProbe("m.actor = a.id");
+const candidateProbe = beginProbe("m.id = c.id");
+const endProbe: Fragment = { fragment: ({ name }) => (name === "postgres" ? "OFFSET 0) AS m ON true" : "") };
 
 export const messageStatements = {
   insertEvent: sql`INSERT INTO events (org_id, board_id, id, type, at, thread, message, channel, actor, principal,
@@ -38,21 +48,35 @@ export const messageStatements = {
     )
     ORDER BY handle${codePointOrder}, id${codePointOrder}`,
   mentionEvidence: sql`WITH input AS (SELECT CAST(${"handles"} AS TEXT) AS data),
-    evidence AS (
-      SELECT a.id AS actor, m.channel, m.id, m.version, m.board_id,
-        CASE WHEN m.actor = a.id OR ${contains}(${messageReactions}, '"' || a.id || '"') > 0
-          THEN NULL ELSE m.text END AS reference
-      FROM actors AS a JOIN messages AS m ON a.org_id = m.org_id AND a.board_id = m.board_id
+    wanted_actors AS (
+      SELECT a.id, a.board_id, a.org_id FROM actors AS a
       WHERE a.org_id = ${"orgId"} AND a.board_id = ${"boardId"}
-        AND m.org_id = ${"orgId"} AND m.board_id = ${"boardId"} AND m.deleted = 0
         AND EXISTS (
           SELECT 1 FROM input CROSS JOIN ${jsonStrings} AS wanted WHERE a.board_id = ${"boardId"} AND (
             lower(a.handle) = wanted.value OR
             substr(lower(a.handle), length(a.handle) - length(wanted.value)) = '/' || wanted.value
           )
         )
-        AND (m.actor = a.id OR ${contains}(m.text, '@[' || a.id || ']') > 0 OR
-          ${contains}(${messageReactions}, '"' || a.id || '"') > 0)
+    ), candidates AS (
+      SELECT a.id AS actor, m.id, m.board_id FROM wanted_actors AS a
+      JOIN ${authoredProbe} m.board_id = ${"boardId"} AND m.org_id = ${"orgId"} AND m.deleted = 0 ${endProbe}
+      WHERE m.board_id = ${"boardId"} AND m.org_id = ${"orgId"} AND m.deleted = 0
+      UNION
+      SELECT a.id, t.message, t.board_id FROM wanted_actors AS a
+      JOIN terms AS t ON t.board_id = a.board_id AND t.term = 'mention' AND t.value = ${mentionBucket}
+      WHERE t.board_id = ${"boardId"} AND t.org_id = ${"orgId"}
+      UNION
+      SELECT a.id, t.message, t.board_id FROM wanted_actors AS a
+      JOIN terms AS t ON t.board_id = a.board_id AND t.term = 'reaction' AND t.value = ${reactionBucket}
+      WHERE t.board_id = ${"boardId"} AND t.org_id = ${"orgId"}
+    ), evidence AS (
+      SELECT c.actor, m.channel, m.id, m.version, m.board_id,
+        CASE WHEN m.actor = c.actor OR ${position}(${messageReactions}, '"' || c.actor || '"') > 0
+          THEN NULL ELSE m.text END AS reference
+      FROM candidates AS c JOIN ${candidateProbe} m.board_id = ${"boardId"} ${endProbe}
+      WHERE m.org_id = ${"orgId"} AND m.board_id = ${"boardId"} AND m.deleted = 0
+        AND (m.actor = c.actor OR ${position}(m.text, '@[' || c.actor || ']') > 0 OR
+          ${position}(${messageReactions}, '"' || c.actor || '"') > 0)
     ), ranked AS (
       SELECT actor, channel, id, version, reference, board_id,
         ROW_NUMBER() OVER (PARTITION BY actor, channel, reference ORDER BY id DESC) AS recent

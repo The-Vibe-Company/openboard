@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { messages } from "@openboard/core";
 import type { BoardKeys, BoardScope } from "@openboard/ports";
 import type { App } from "../src/index.ts";
-import { NOW, call, makeApp } from "./support/app.ts";
+import { call, makeApp, NOW } from "./support/app.ts";
 import { openSnapshotStore } from "./support/drivers.ts";
 
 const fixtures = openSnapshotStore(() => NOW);
@@ -97,13 +97,24 @@ test("reprojection preserves stored views and serializes a concurrent HTTP write
   const keys = await platform.findBoard("local", "main");
   if (!keys) throw new Error("Local board is missing");
   try {
-    expect((await call(app, "POST", "/messages", { channel: "dev", text: "root" })).status).toBe(201);
+    expect(
+      (
+        await call(app, "POST", "/messages", {
+          channel: "dev",
+          text: "root @[ob:user:reader]",
+          labels: { area: "api" },
+        })
+      ).status,
+    ).toBe(201);
     expect((await call(app, "POST", "/messages", { re: "2", text: "reply" })).status).toBe(201);
     expect((await call(app, "POST", "/tasks", { channel: "dev", text: "task", claim: true })).status).toBe(201);
     expect((await call(app, "POST", "/schedules", { channel: "dev", text: "scheduled", in: "1d" })).status).toBe(201);
     const other = await seedOtherBoard();
     const sibling = await fixtures.tenantRows(other);
     const before = await boardRows(keys);
+    expect(before.terms).toEqual(
+      expect.arrayContaining([expect.stringContaining('"mention"'), expect.stringContaining('"label:area"')]),
+    );
     const jobs = (await fixtures.tenantRows(keys)).rows.jobs;
     expect(await platform.reprojectBoard(keys)).toMatchObject({ projection: 1 });
     expect(await boardRows(keys)).toEqual(before);

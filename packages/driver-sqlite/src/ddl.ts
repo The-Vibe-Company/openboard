@@ -11,13 +11,16 @@ export function renderDdl(postgres: string): string {
   return statements
     .filter(
       (statement) =>
-        (/^CREATE TRIGGER (?:sync_task_expiry_job|sync_schedule_send_job|queue_usage_|adjust_late_usage_|keep_unrolled_usage_|clear_purged_org_usage)/i.test(
+        (/^CREATE TRIGGER (?:sync_task_expiry_job|sync_schedule_send_job|queue_usage_|adjust_late_usage_|keep_unrolled_usage_|clear_purged_org_usage|(?:insert|update)_message_search_terms)/i.test(
           statement,
         ) ||
           !/^CREATE (?:EXTENSION|FUNCTION|TRIGGER)\b/i.test(statement)) &&
         !/\bUSING\s+gin\b/i.test(statement),
     )
-    .map((statement) => inlineTrigger(statement, statements) ?? renderStatement(statement))
+    .map((statement) => {
+      const inlined = inlineTrigger(statement, statements) ?? statement;
+      return renderStatement(renderSearchTerms(inlined, statements));
+    })
     .map((statement) => `${statement};`)
     .join("\n");
 }
@@ -77,6 +80,41 @@ function inlineTrigger(statement: string, statements: readonly string[]): string
   return statement.replace(call[0], `BEGIN ${dml} END`);
 }
 
+/** SQLite inlines the same term extraction over the trigger row or the existing messages. */
+function renderSearchTerms(statement: string, statements: readonly string[]): string {
+  if (!statement.includes("message_search_terms(")) return statement;
+  const sourceMigration = migrations.find(({ name }) => name === "0066-message-search-terms");
+  const extraction = (
+    statement.startsWith("CREATE TRIGGER") ? statements : splitStatements(sourceMigration?.sql ?? "")
+  ).find((candidate) => candidate.startsWith("CREATE FUNCTION message_search_terms("));
+  const body = extraction?.split("$$")[1]?.trim();
+  if (!body) throw new Error("missing message search term extraction");
+  const source = "SELECT row_org, row_board, row_id, row_text, row_labels, row_view";
+  const select = (rows: string) =>
+    body
+      .replace(source, rows)
+      .replace("jsonb_array_elements(view::jsonb -> 'mentions')", "json_each(view, '$.mentions')")
+      .replace("jsonb_each_text(labels::jsonb)", "json_each(labels)")
+      // Quote the source as one JSON string, then turn each delimiter into an array boundary.
+      .replace(
+        "string_to_table(body, '@[') WITH ORDINALITY AS ref(value, n)",
+        `json_each('[' || replace(json_quote(body), '@[', '","') || ']') AS ref`,
+      )
+      .replace(
+        `string_to_table(view::jsonb ->> 'reactions', '"') WITH ORDINALITY AS ref(value, n)`,
+        String.raw`json_each('[' || replace(json_quote((view -> 'reactions') || ''), '\"', '","') || ']') AS ref`,
+      )
+      .replaceAll("ref.n > 1", "ref.key > 0");
+  if (statement.startsWith("CREATE TRIGGER")) {
+    const rows = "SELECT NEW.org_id, NEW.board_id, NEW.id, NEW.text, NEW.labels, NEW.view";
+    return statement
+      .replace(/SELECT \* FROM message_search_terms\([^)]+\)/, `SELECT * FROM (${select(rows)})`)
+      .replaceAll("::jsonb", "");
+  }
+  const rows = "SELECT org_id, board_id, id, text, labels, view FROM messages";
+  return statement.replace(/SELECT indexed\.\*[\s\S]+m\.id <= \$4/, `SELECT * FROM (${select(rows)}) WHERE true`);
+}
+
 // Postgres can delete from a simple view directly. SQLite needs the declared base-row key.
 function renderViewDelete(statement: string): string | undefined {
   const [, view, table, names] =
@@ -105,6 +143,7 @@ function renderStatement(statement: string): string {
     .replace(/\s+FOR KEY SHARE(?: OF \w+)?$/i, "")
     .replace(/\bBYTEA\b/g, "BLOB")
     .replace(/\s+COLLATE\s+ucs_basic\b/gi, "")
+    .replace(/\s+text_pattern_ops\b/gi, " COLLATE NOCASE")
     .replace(/\bstrpos(?=\s*\()/gi, "instr")
     .replace(/\bCREATE\s+(UNIQUE\s+)?INDEX\s+CONCURRENTLY\b/gi, (_, unique = "") => `CREATE ${unique}INDEX`);
   if (!/^CREATE\s+TABLE\b/i.test(rendered)) return rendered;
