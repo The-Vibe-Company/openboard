@@ -26,6 +26,7 @@ async function record(sql: SQL, version: number, now: number): Promise<void> {
 /** Applies the shared Postgres DDL in order, preserving concurrent index builds (D55); returns the names applied. */
 export async function migrate(sql: SQL, now: number, onApplied?: (name: string) => void): Promise<string[]> {
   const done: string[] = [];
+  const latest = migrations.at(-1)?.version;
   await sql`CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at BIGINT NOT NULL)`;
   for (const { version, name, sql: ddl } of migrations) {
     const indexes = concurrentIndexes(splitStatements(ddl));
@@ -35,15 +36,17 @@ export async function migrate(sql: SQL, now: number, onApplied?: (name: string) 
       for (const index of indexes) {
         await buildIndex(sql, index);
       }
+      await analyzeLatest(sql, version === latest);
       await record(sql, version, now);
       ran = true;
     } else if (name === "0067-backfill-message-search-terms" || name === "0070-backfill-task-root-projection") {
       if (await applied(sql, version)) continue;
       await backfillBoardProjection(sql, ddl, version === 67 ? "messages" : "tasks");
+      await analyzeLatest(sql, version === latest);
       await record(sql, version, now);
       ran = true;
     } else {
-      ran = await migrateTransaction(sql, version, ddl, now);
+      ran = await migrateTransaction(sql, version, ddl, now, version === latest);
     }
     if (ran) {
       done.push(name);
@@ -53,8 +56,20 @@ export async function migrate(sql: SQL, now: number, onApplied?: (name: string) 
   return done;
 }
 
+/** Refresh all statistics once per upgrade, including selective backfills in earlier migrations. */
+async function analyzeLatest(sql: SQL, latest: boolean): Promise<void> {
+  // Keep the last migration pending if ANALYZE fails so the next migrator retries the refresh.
+  if (latest) await sql`ANALYZE`;
+}
+
 /** Keep queued migration locks from blocking traffic while a board replay holds a table. */
-async function migrateTransaction(sql: SQL, version: number, ddl: string, now: number): Promise<boolean> {
+async function migrateTransaction(
+  sql: SQL,
+  version: number,
+  ddl: string,
+  now: number,
+  latest: boolean,
+): Promise<boolean> {
   const taskProjectionDdl = version === 68 || version === 69;
   for (let attempt = 1; ; attempt++) {
     try {
@@ -62,6 +77,7 @@ async function migrateTransaction(sql: SQL, version: number, ddl: string, now: n
         if (await applied(tx, version)) return false;
         if (taskProjectionDdl) await tx`SELECT set_config('lock_timeout', ${LOCK_ATTEMPT}, true)`;
         await tx.unsafe(ddl).simple();
+        await analyzeLatest(tx, latest);
         await record(tx, version, now);
         return true;
       });

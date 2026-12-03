@@ -2,7 +2,15 @@ import { Database, SQLiteError, type SQLQueryBindings } from "bun:sqlite";
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 import { BoardError } from "@openboard/contract";
-import { createViews, type Db, migrations, type Row, type SqlValue, withWebhookMetrics } from "@openboard/driver-sql";
+import {
+  createStatementRenderer,
+  createViews,
+  type Db,
+  migrations,
+  type Row,
+  type SqlValue,
+  withWebhookMetrics,
+} from "@openboard/driver-sql";
 import type { Store, StoreMetrics } from "@openboard/ports";
 import { sqliteBlobs } from "./blobs.ts";
 import { sqliteBroadcaster } from "./broadcaster.ts";
@@ -48,6 +56,7 @@ function openDatabase(options: SqliteOptions, now: () => number): Database {
     );
     for (const pragma of PRAGMAS) database.run(`PRAGMA ${pragma}`);
     migrate(database, migrations, now(), beforeMigration);
+    database.run("PRAGMA optimize = 0x10002");
     return database;
   } catch (error) {
     database.close();
@@ -64,15 +73,57 @@ function unavailable(error: unknown): never {
   throw error;
 }
 
-/**
- * One connection, and one queue in front of it: a write transaction holds the queue from `BEGIN IMMEDIATE` to
- * `COMMIT`, so no other statement interleaves with it between awaits (the process write mutex of D33).
- */
+function openReader(database: Database): Database {
+  const reader = new Database(database.filename, { readonly: true, strict: true });
+  try {
+    reader.run("PRAGMA busy_timeout = 5000");
+    return reader;
+  } catch (error) {
+    reader.close();
+    throw error;
+  }
+}
+
+function isRead(text: string): boolean {
+  if (/^\s*(?:SELECT|VALUES)\b/i.test(text)) return true;
+  if (!/^\s*WITH\b/i.test(text)) return false;
+  // A CTE may prefix a write. Skip its parenthesized body plus quoted SQL and comments.
+  const tokens =
+    /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|[a-z_][\w$]*|[()]/gi;
+  let depth = 0;
+  for (const [token] of text.matchAll(tokens)) {
+    if (token === "(") depth++;
+    else if (token === ")") depth--;
+    else if (depth === 0) {
+      if (/^(?:SELECT|VALUES)$/i.test(token)) return true;
+      if (/^(?:INSERT|UPDATE|DELETE|REPLACE)$/i.test(token)) return false;
+    }
+  }
+  return false;
+}
+
+function rememberReadRoutes() {
+  const routes = new Map<string, boolean>();
+  return (text: string): boolean => {
+    const prior = routes.get(text);
+    if (prior !== undefined) return prior;
+    const read = isRead(text);
+    // Keep dynamically generated SQL from retaining memory for the life of the store.
+    if (routes.size >= 512) routes.clear();
+    routes.set(text, read);
+    return read;
+  };
+}
+
+/** WAL reads can run while a write transaction holds the writer's queue across awaits. */
 export function connection(
   database: Database,
   counter: StatementCounter | undefined,
   boardLockObserver: () => ((ms: number) => void) | undefined,
+  reader?: Database,
 ): Db {
+  const render = createStatementRenderer();
+  const routesToReader = reader && rememberReadRoutes();
   let tail: Promise<unknown> = Promise.resolve();
   const exclusive = <T>(task: () => Promise<T>): Promise<T> => {
     const run = tail.then(task).catch(unavailable);
@@ -83,16 +134,21 @@ export function connection(
     counter?.count();
     database.run(text);
   };
-  const run = async (text: string, values: readonly SqlValue[]) => {
+  const run = async (session: Database, text: string, values: readonly SqlValue[]) => {
     counter?.count();
-    return database.query<Row, SQLQueryBindings[]>(text).all(...(values as SQLQueryBindings[]));
+    return session.query<Row, SQLQueryBindings[]>(text).all(...(values as SQLQueryBindings[]));
   };
   const inTransaction: Db = {
-    query: run,
+    render,
+    query: (text, values) => run(database, text, values),
     transaction: () => Promise.reject(new Error("a board write does not nest")),
   };
   return {
-    query: (text, values) => exclusive(() => run(text, values)),
+    render,
+    query: (text, values) =>
+      reader && routesToReader?.(text)
+        ? run(reader, text, values).catch(unavailable)
+        : exclusive(() => run(database, text, values)),
     transaction: (fn) => {
       const observe = boardLockObserver();
       const started = observe ? performance.now() : 0;
@@ -127,15 +183,34 @@ export function connection(
  */
 export function sqliteDriver(options: SqliteOptions, now: () => number = Date.now, counter?: StatementCounter): Store {
   const database = openDatabase(options, now);
+  let reader: Database | undefined;
+  try {
+    if ("dir" in options) reader = openReader(database);
+  } catch (error) {
+    database.close();
+    throw error;
+  }
   const stopSnapshots =
     "dir" in options ? startSnapshots(database.filename, join(options.dir, "backups"), now, options) : undefined;
   let metrics: StoreMetrics | undefined;
   const db = withWebhookMetrics(
-    connection(database, counter, () => metrics?.boardLock),
+    connection(database, counter, () => metrics?.boardLock, reader),
     () => metrics,
   );
   const jobs = sqliteJobs(db, now);
   const blobs = sqliteBlobs("dir" in options ? options.dir : undefined);
+  let closing: Promise<void> | undefined;
+  async function close() {
+    try {
+      jobs.close();
+      await stopSnapshots?.();
+      database.run("PRAGMA optimize = 0x10002");
+    } finally {
+      reader?.close();
+      database.close();
+      await blobs.close();
+    }
+  }
   return {
     jobs,
     blobs,
@@ -150,11 +225,6 @@ export function sqliteDriver(options: SqliteOptions, now: () => number = Date.no
       () => blobs,
       blobs.purgeOrg,
     ),
-    async close() {
-      jobs.close();
-      await stopSnapshots?.();
-      database.close();
-      await blobs.close();
-    },
+    close: () => (closing ??= close()),
   };
 }

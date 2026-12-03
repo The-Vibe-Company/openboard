@@ -1,6 +1,7 @@
-import { SQL } from "bun";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { migrations } from "@openboard/driver-sql";
+import { SQL } from "bun";
+import { buildIndex, concurrentIndexes } from "../src/concurrent-indexes.ts";
 import { MIGRATION_LOCK, migrateLocked } from "../src/migrate.ts";
 import { postgresTestUrl } from "./support/env.ts";
 
@@ -62,6 +63,33 @@ if (url) {
     } finally {
       await Promise.all([holder.close(), first.close(), second.close()]);
     }
+  });
+
+  test("a concurrent index build refreshes its table's planner statistics", async () => {
+    await using sql = new SQL(databaseUrl);
+    await sql`CREATE SCHEMA fixture`;
+    await sql`CREATE TABLE fixture.sample (value INTEGER) WITH (autovacuum_enabled = false)`;
+    await sql`INSERT INTO fixture.sample SELECT n FROM generate_series(1, 1000) AS n`;
+    const [index] = concurrentIndexes(["CREATE INDEX CONCURRENTLY sample_idx ON fixture.sample (value)"]) ?? [];
+    if (!index) throw new Error("missing concurrent index");
+    await buildIndex(sql, index);
+
+    expect(await sql`SELECT tablename FROM pg_stats WHERE schemaname = 'fixture' AND tablename = 'sample'`).toEqual([
+      { tablename: "sample" },
+    ]);
+  });
+
+  test("refreshes all table statistics after applying migrations and skips up-to-date databases", async () => {
+    await using sql = new SQL(databaseUrl);
+    await sql`CREATE TABLE fixture (value INTEGER) WITH (autovacuum_enabled = false)`;
+    await sql`INSERT INTO fixture VALUES (1)`;
+    const estimatedRows = () => sql`SELECT reltuples::int AS rows FROM pg_class WHERE oid = 'fixture'::regclass`;
+    expect(await migrateLocked(sql, 1)).toHaveLength(migrations.length);
+    expect(await estimatedRows()).toEqual([{ rows: 1 }]);
+
+    await sql`INSERT INTO fixture VALUES (2)`;
+    expect(await migrateLocked(sql, 2)).toEqual([]);
+    expect(await estimatedRows()).toEqual([{ rows: 1 }]);
   });
 
   test("two migrators racing on an empty database apply each migration once", async () => {

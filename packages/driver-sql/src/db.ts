@@ -1,4 +1,5 @@
 import type { StoreMetrics, WebhookOutcome } from "@openboard/ports";
+import type { render } from "./sql.ts";
 
 /** A value a statement binds or a row holds; JSON is `TEXT`, booleans `0`/`1`, times milliseconds (data-model "DDL"). */
 export type SqlValue = string | number | bigint | null | Uint8Array;
@@ -6,6 +7,7 @@ export type Row = Readonly<Record<string, SqlValue>>;
 
 /** The engine-neutral connection the shared views run on; each driver implements it over its own client. */
 export interface Db {
+  readonly render?: typeof render;
   /** Register an outcome to publish after this transaction commits. */
   webhookOutcome?(outcome: WebhookOutcome): void;
   /** Measure the first board lock statement, including the preceding write mutex wait on SQLite. */

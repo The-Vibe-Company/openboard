@@ -217,6 +217,12 @@ export const taskListStatements = {
   listFilteredTasks: withTaskFilters(byActor.channel, allFilters),
 };
 
+const unfilteredLists = {
+  board: [taskListStatements.listBoardTasks, taskListStatements.listLatestBoardTasks],
+  channel: [taskListStatements.listTasks, taskListStatements.listLatestTasks],
+  subtree: [taskListStatements.listSubtreeTasks, taskListStatements.listLatestSubtreeTasks],
+} as const;
+
 export function taskListReads(
   db: Db,
   dialect: Dialect,
@@ -243,13 +249,10 @@ export function taskListReads(
         !latest && (owner !== undefined || assignee !== undefined)
           ? byActor[scopeName]
           : lists[scopeName][latest ? 1 : 0];
-      const statement = withTaskFilters(list, {
-        labels,
-        by,
-        owner,
-        for: assignee,
-        needs,
-      });
+      const statement =
+        labels.length || by !== undefined || owner !== undefined || assignee !== undefined || needs !== undefined
+          ? withTaskFilters(list, { labels, by, owner, for: assignee, needs })
+          : unfilteredLists[scopeName][latest ? 1 : 0];
       const [labelKey, values] = labels[0] ?? [];
       const rows = await query(db, dialect, statement, {
         boardId: scope.boardId,

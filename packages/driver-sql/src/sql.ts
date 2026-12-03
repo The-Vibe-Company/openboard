@@ -24,7 +24,9 @@ export function sql<K extends string = never>(strings: TemplateStringsArray, ...
 export const forUpdate: Fragment = Object.freeze({ fragment: (dialect: Dialect) => dialect.lockSuffix });
 
 /** The statement's text in `dialect`, and the parameter names in placeholder order. */
-export function render<K extends string>(statement: Statement<K>, dialect: Dialect): { text: string; names: K[] } {
+type Rendered<K extends string> = { readonly text: string; readonly names: readonly K[] };
+
+export function render<K extends string>(statement: Statement<K>, dialect: Dialect): Rendered<K> {
   const names: K[] = [];
   const pieces = [statement.strings[0] ?? ""];
   statement.slots.forEach((slot, at) => {
@@ -39,6 +41,23 @@ export function render<K extends string>(statement: Statement<K>, dialect: Diale
   return { text: pieces.join(""), names };
 }
 
+/** A connection owns its cache and shares it with its transactions. */
+export function createStatementRenderer(): typeof render {
+  const dialects = new WeakMap<Dialect, WeakMap<Statement<string>, Rendered<string>>>();
+  return <K extends string>(statement: Statement<K>, dialect: Dialect): Rendered<K> => {
+    let statements = dialects.get(dialect);
+    if (!statements) {
+      statements = new WeakMap();
+      dialects.set(dialect, statements);
+    }
+    const cached = statements.get(statement);
+    if (cached) return cached as Rendered<K>;
+    const rendered = render(statement, dialect);
+    statements.set(statement, rendered);
+    return rendered;
+  };
+}
+
 /** Runs `statement` on `db` with its named parameters bound. */
 export function query<K extends string>(
   db: Db,
@@ -46,7 +65,7 @@ export function query<K extends string>(
   statement: Statement<K>,
   params: Readonly<Record<K, SqlValue>>,
 ): Promise<Row[]> {
-  const { text, names } = render(statement, dialect);
+  const { text, names } = (db.render ?? render)(statement, dialect);
   return db.query(
     text,
     names.map((name) => params[name]),
