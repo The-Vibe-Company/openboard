@@ -45,6 +45,8 @@ export interface BoardJobWriter {
   enqueue(kind: string, dueAt: number, payload: JobPayload): Promise<void>;
   /** Read the payload of the live lease without consuming it. */
   readJob(id: string, lease: JobLease, now: number): Promise<JobPayload | null>;
+  /** Return a live lease to the queue with a new due time and payload. */
+  rescheduleJob(id: string, lease: JobLease, now: number, dueAt: number, payload: JobPayload): Promise<boolean>;
   /** Consume the live lease in this transaction. An effect that throws rolls consumption back as well. */
   takeJob(id: string, lease: JobLease, now: number): Promise<JobPayload | null>;
 }

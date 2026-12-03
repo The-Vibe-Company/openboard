@@ -200,6 +200,14 @@ const writerCases: Cases<BoardWriter> = {
   },
   enqueue: (a) => inWrite(a, (writer) => writer.enqueue("test", at, { marker: a.marker })),
   readJob: (a) => inWrite(a, (writer) => writer.readJob("1", { instanceId: "test", claimedAt: at }, at)),
+  rescheduleJob: async (a, b, store) => {
+    const lease = { instanceId: "test", claimedAt: at };
+    await inWrite(b, (writer) => writer.enqueue("reschedule-fixture", at, { marker: b.marker }));
+    const { job } = await store.jobs.claim(["reschedule-fixture"], lease);
+    if (!job) throw new Error("missing foreign lease");
+    expect(await inWrite(a, (writer) => writer.rescheduleJob(job.id, lease, at, at + 1, {}))).toBe(false);
+    expect(await inWrite(b, (writer) => writer.readJob(job.id, lease, at))).toEqual({ marker: b.marker });
+  },
   takeJob: (a) => inWrite(a, (writer) => writer.takeJob("1", { instanceId: "test", claimedAt: at }, at)),
   head: (a, b) => inWrite(a, async (writer) => expect(writer.head).toBeLessThan(b.message)),
   actor: (a, b) => a.board.write(async (writer) => expectNull(writer.actor), b.actor),

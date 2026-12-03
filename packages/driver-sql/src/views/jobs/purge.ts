@@ -1,27 +1,35 @@
 import { ORG_PURGE_RETENTION_MS } from "@openboard/core";
-import type { OrgScope, OrgView } from "@openboard/ports";
-import type { Db, Dialect, Row } from "../../db.ts";
+import { type BoardKeys, type JobPayload, type OrgScope, type OrgView, PURGE_ORG_JOB } from "@openboard/ports";
+import type { Db, Dialect } from "../../db.ts";
 import { type Fragment, forUpdate, query, type Statement, sql } from "../../sql.ts";
 import { type JobWrites, jobWriter, readLeasedJob } from "./index.ts";
 
 const batchSize = 1000;
 type BatchParam = "orgId" | "boardId" | "batchSize";
 
-// Interpolated fragments are fixed schema identifiers. Both query levels bind the tenant.
+// Both query levels bind the tenant. Lock before counting the batch so a concurrent
+// retention sweep cannot remove a picked row and make a full batch look short.
 function deleteBatch(table: string, key: string, scope: "org" | "board" | "both") {
   const fragment = (value: string): Fragment => ({ fragment: () => value });
   const from = fragment(table);
   const keys = fragment(key);
+  const tenantColumns = scope === "both" ? ["org_id", "board_id"] : [scope === "org" ? "org_id" : "board_id"];
+  const picked = fragment([...new Set([...key.split(", "), ...tenantColumns])].join(", "));
   if (scope === "both") {
-    return sql<BatchParam>`DELETE FROM ${from} WHERE org_id = ${"orgId"} AND board_id = ${"boardId"}
-      AND (${keys}) IN (SELECT ${keys} FROM ${from} WHERE org_id = ${"orgId"} AND board_id = ${"boardId"}
-        ORDER BY ${keys} LIMIT ${"batchSize"}) RETURNING 1`;
+    return sql<BatchParam>`WITH picked AS MATERIALIZED (
+      SELECT ${picked} FROM ${from} WHERE org_id = ${"orgId"} AND board_id = ${"boardId"}
+      ORDER BY ${keys} LIMIT ${"batchSize"}${forUpdate}
+    ) DELETE FROM ${from} WHERE org_id = ${"orgId"} AND board_id = ${"boardId"}
+      AND (${keys}) IN (SELECT ${keys} FROM picked WHERE org_id = ${"orgId"} AND board_id = ${"boardId"})
+      RETURNING 1`;
   }
   const column = fragment(scope === "org" ? "org_id" : "board_id");
   const tenant = scope === "org" ? "orgId" : "boardId";
-  return sql<BatchParam>`DELETE FROM ${from} WHERE ${column} = ${tenant}
-    AND (${keys}) IN (SELECT ${keys} FROM ${from} WHERE ${column} = ${tenant}
-      ORDER BY ${keys} LIMIT ${"batchSize"}) RETURNING 1`;
+  return sql<BatchParam>`WITH picked AS MATERIALIZED (
+    SELECT ${picked} FROM ${from} WHERE ${column} = ${tenant}
+    ORDER BY ${keys} LIMIT ${"batchSize"}${forUpdate}
+  ) DELETE FROM ${from} WHERE ${column} = ${tenant}
+    AND (${keys}) IN (SELECT ${keys} FROM picked WHERE ${column} = ${tenant}) RETURNING 1`;
 }
 
 function deletes(tables: Readonly<Record<string, string>>, scope: "org" | "both") {
@@ -37,7 +45,6 @@ const orgDeletes = deletes(
     blobs: "org_id, sha256",
     device_codes: "device_hash",
     invitations: "id",
-    jobs: "id",
     memberships: "org_id, user_id",
     org_events: "org_id, id",
     org_export_audit: "org_id, id",
@@ -88,10 +95,16 @@ export const purgeStatements = {
   ...boardDeletes,
   purge_lock_org: sql`SELECT o.deleted_at FROM orgs o JOIN boards b ON b.org_id = o.id
     WHERE b.org_id = ${"orgId"} AND b.id = ${"boardId"}${lockOrg}`,
-  purge_lock_boards: sql`SELECT id FROM boards WHERE org_id = ${"orgId"} ORDER BY id${forUpdate}`,
+  purge_lock_board: sql`SELECT id FROM boards WHERE org_id = ${"orgId"} AND id = ${"boardId"}${forUpdate}`,
+  purge_next_board: sql`SELECT id FROM boards WHERE org_id = ${"orgId"} AND id <> ${"boardId"}
+    ORDER BY id LIMIT 1${forUpdate}`,
+  // Cancel rollups before deleting deliveries, so the usage retention trigger lets them go.
+  purge_jobs: sql`WITH picked AS MATERIALIZED (
+    SELECT org_id, id FROM jobs WHERE org_id = ${"orgId"} AND id <> ${"id"} ORDER BY id LIMIT ${"batchSize"}${forUpdate}
+  ) DELETE FROM jobs WHERE org_id = ${"orgId"} AND id IN (SELECT id FROM picked WHERE org_id = ${"orgId"}) RETURNING 1`,
   purge_check_exports: sql`SELECT 1 FROM org_exports WHERE org_id = ${"orgId"} LIMIT 1`,
   purge_check_shipping: sql`SELECT 1 FROM shipping WHERE org_id = ${"orgId"} LIMIT 1`,
-  purge_boards: deleteBatch("boards", "id", "org"),
+  purge_boards: sql`DELETE FROM boards WHERE org_id = ${"orgId"} AND id = ${"boardId"}`,
   markPurgeStarted: sql`UPDATE jobs SET payload = ${"payload"}
     WHERE org_id = ${"orgId"} AND board_id = ${"boardId"} AND id = ${"id"}`,
   markPurgeComplete: sql`UPDATE orgs SET purged_at = ${"now"}, attachment_bytes = NULL FROM boards b
@@ -102,23 +115,40 @@ async function removeBatches(
   tx: Db,
   dialect: Dialect,
   statements: readonly Statement<BatchParam>[],
-  orgId: number,
-  boardId: number | null,
+  keys: BoardKeys,
+  remaining: number,
 ) {
   for (const statement of statements) {
-    while ((await query(tx, dialect, statement, { orgId, boardId, batchSize })).length === batchSize) {
-      // Continue until the batch is short.
-    }
+    const rows = await query(tx, dialect, statement, { ...keys, batchSize: remaining });
+    remaining -= rows.length;
+    if (remaining === 0) break;
   }
+  return remaining;
 }
 
-async function removeRows(tx: Db, dialect: Dialect, orgId: number, boards: readonly Row[]) {
-  const boardStatements = Object.values(boardDeletes);
-  for (const { id } of boards) {
-    await removeBatches(tx, dialect, boardStatements, orgId, Number(id));
+async function purgeBatch(tx: Db, dialect: Dialect, keys: BoardKeys, id: string) {
+  // Backfill can still lock tombstoned boards before touching jobs, including on older replicas.
+  // Lock this batch's boards first. The anchor stays locked through the continuation insert.
+  await query(tx, dialect, purgeStatements.purge_lock_board, keys);
+  const [next] = await query(tx, dialect, purgeStatements.purge_next_board, keys);
+  const jobs = await query(tx, dialect, purgeStatements.purge_jobs, { ...keys, id, batchSize });
+  const remaining = batchSize - jobs.length;
+  if (remaining === 0) return false;
+  const board = next ? { ...keys, boardId: Number(next.id) } : keys;
+  const left = await removeBatches(tx, dialect, Object.values(boardDeletes), board, remaining);
+  if (left === 0) return false;
+  if (next) {
+    await query(tx, dialect, purgeStatements.purge_boards, board);
+    return false;
   }
-  // Boards come last, after their jobs and dependent rows.
-  await removeBatches(tx, dialect, [...Object.values(orgDeletes), purgeStatements.purge_boards], orgId, null);
+  // Keep the routing board until the job and all remaining organization rows are gone.
+  return (await removeBatches(tx, dialect, Object.values(orgDeletes), keys, left)) > 0;
+}
+
+async function checkBackups(tx: Db, dialect: Dialect, keys: BoardKeys) {
+  const shipped = await query(tx, dialect, purgeStatements.purge_check_shipping, keys);
+  const exports = await query(tx, dialect, purgeStatements.purge_check_exports, keys);
+  if (shipped.length || exports.length) throw new Error("Backup bucket required to purge backups");
 }
 
 export function purgeOrgView(
@@ -132,43 +162,52 @@ export function purgeOrgView(
     async purgeOrg(boardId, id, lease, now, deleteBackup) {
       const keys = { orgId, boardId };
       const deletesExternal = !!(deleteBackup || purgeBlobs);
+      async function eligible(tx: Db, at: number): Promise<JobPayload | null> {
+        const [org] = await query(tx, dialect, purgeStatements.purge_lock_org, keys);
+        if (org?.deleted_at == null || Number(org.deleted_at) + ORG_PURGE_RETENTION_MS > at) return null;
+        const payload = await readLeasedJob(tx, dialect, keys, id, lease, at);
+        return payload?.deletedAt === Number(org.deleted_at) ? payload : null;
+      }
+
       if (deletesExternal) {
-        const eligible = await db.transaction(async (tx) => {
-          const [org] = await query(tx, dialect, purgeStatements.purge_lock_org, keys);
-          if (org?.deleted_at == null || Number(org.deleted_at) + ORG_PURGE_RETENTION_MS > now) return false;
-          const payload = await readLeasedJob(tx, dialect, keys, id, lease, now);
-          if (payload?.deletedAt !== Number(org.deleted_at)) return false;
-          // Persist the fence before touching external storage. A released lease must not allow restoration.
+        const payload = await db.transaction(async (tx) => {
+          const payload = await eligible(tx, Math.max(now, jobs.now()));
+          if (!payload || payload.storageCleared) return payload;
+          if (!deleteBackup) await checkBackups(tx, dialect, keys);
+          // Persist the restore fence before touching external storage.
           await query(tx, dialect, purgeStatements.markPurgeStarted, {
             ...keys,
             id,
             payload: JSON.stringify({ ...payload, purgeStarted: true }),
           });
-          return true;
+          return payload;
         });
-        if (!eligible) return false;
-        // The archived organization is fenced against new uploads before this job is due.
-        await deleteBackup?.();
-        await purgeBlobs?.(orgId);
-      }
-      return db.transaction(async (tx) => {
-        const [org] = await query(tx, dialect, purgeStatements.purge_lock_org, keys);
-        if (!org) return false;
-        // Wait for writes that began before the soft delete before removing their rows.
-        const boards = await query(tx, dialect, purgeStatements.purge_lock_boards, keys);
-        const writer = jobWriter(tx, dialect, keys, () => {});
-        const finishedAt = deletesExternal ? Math.max(now, jobs.now()) : now;
-        const payload = await writer.takeJob(id, lease, finishedAt);
-        if (!payload || org.deleted_at == null || Number(org.deleted_at) !== payload.deletedAt) return false;
-        if (!deleteBackup) {
-          const shipped = await query(tx, dialect, purgeStatements.purge_check_shipping, keys);
-          const exports = await query(tx, dialect, purgeStatements.purge_check_exports, keys);
-          if (shipped.length || exports.length) throw new Error("Backup bucket required to purge backups");
+        if (!payload) return false;
+        if (!payload.storageCleared) {
+          await deleteBackup?.();
+          await purgeBlobs?.(orgId);
         }
-        await query(tx, dialect, purgeStatements.markPurgeComplete, { ...keys, now: finishedAt });
-        await removeRows(tx, dialect, orgId, boards);
-        return true;
+      }
+
+      const next = await db.transaction(async (tx) => {
+        const at = Math.max(now, jobs.now());
+        const payload = await eligible(tx, at);
+        if (!payload) return;
+        if (!deleteBackup && !payload.storageCleared) await checkBackups(tx, dialect, keys);
+        const complete = await purgeBatch(tx, dialect, keys, id);
+        const writer = jobWriter(tx, dialect, keys, () => {});
+        // The job was fenced under its row lock before making changes to this batch.
+        await writer.takeJob(id, lease, at);
+        if (!complete) {
+          await writer.enqueue(PURGE_ORG_JOB, at, { ...payload, purgeStarted: true, storageCleared: true });
+          return { dueAt: at };
+        }
+        await query(tx, dialect, purgeStatements.markPurgeComplete, { ...keys, now: at });
+        await query(tx, dialect, purgeStatements.purge_boards, keys);
+        return { dueAt: null };
       });
+      if (next?.dueAt != null) jobs.committed(PURGE_ORG_JOB, next.dueAt);
+      return next?.dueAt === null;
     },
   };
 }

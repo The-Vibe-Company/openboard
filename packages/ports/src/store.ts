@@ -150,8 +150,8 @@ export interface OrgView extends RateView, OrgLogMaintenance, OrgExports {
 export interface PlatformView extends RateView, OidcKeyStore, OperatorReads, OperatorWrites, DeviceView, Compaction {
   /** Atomically rebuild a board’s folds. Startup can skip boards already at the release version. */
   reprojectBoard(keys: BoardKeys, onlyIfStale?: boolean): Promise<{ events: number; projection: number } | null>;
-  /** Reclaim one bounded batch of expired rows per retention predicate across the installation. */
-  sweepExpired(now: number): Promise<void>;
+  /** Reclaim expired rows in bounded batches. Request activity sweeps only rates and tombstoned jobs. */
+  sweepExpired(now: number, scope?: "rates-and-jobs"): Promise<void>;
   /** At startup, enqueue board-scoped work for any rows still missing their organization. */
   queueBoardOrgBackfill(now: number, signal?: AbortSignal): Promise<void>;
   /** Maintenance scan of unpurged organization IDs with unshipped events in ascending order. */
