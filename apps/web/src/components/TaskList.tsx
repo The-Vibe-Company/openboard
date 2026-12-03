@@ -7,8 +7,10 @@ import {
   channelTerminalTasksQuery,
   matchesTask,
   type TaskActor,
+  type TerminalTaskState,
   taskActorsQuery,
   tasksQuery,
+  TERMINAL_TASK_STATES,
 } from "../api/tasks.ts";
 import { markdownPreview } from "../markdown.ts";
 import { TaskStateBadge } from "./TaskState.tsx";
@@ -20,10 +22,27 @@ const DONE_INCREMENT = 15;
 
 type Board = { org: string; board: string };
 
+export function mergeTerminalTasks(
+  counts: Record<TerminalTaskState, number> | undefined,
+  buckets: Record<TerminalTaskState, readonly ThreadSummary[] | undefined>,
+  countsFailed = false,
+) {
+  if (!counts && !countsFailed) return [];
+  const latest = new Map<string, ThreadSummary>();
+  for (const state of TERMINAL_TASK_STATES) {
+    if (counts?.[state] === 0) continue;
+    for (const row of buckets[state] ?? []) {
+      const prev = latest.get(row.message.id);
+      if (!prev || prev.message.version < row.message.version) latest.set(row.message.id, row);
+    }
+  }
+  return [...latest.values()].sort((a, b) => b.message.version - a.message.version);
+}
+
 export function useChannelTasks(board: Board, channel: string, filters?: ThreadFilters, includeDone = false) {
   const query = useInfiniteQuery(tasksQuery(board, channel));
   const counts = useQuery(channelTaskCountsQuery(board, channel));
-  const terminal = (state: "completed" | "failed" | "canceled") => ({
+  const terminal = (state: TerminalTaskState) => ({
     ...channelTerminalTasksQuery(board, channel, state),
     enabled: includeDone && (counts.data ? counts.data[state] > 0 : counts.isError),
   });
@@ -33,14 +52,12 @@ export function useChannelTasks(board: Board, channel: string, filters?: ThreadF
   const open = useMemo(() => query.data?.pages.flatMap((page) => page.tasks) ?? [], [query.data]);
   const done = useMemo(() => {
     if (!includeDone) return [];
-    const rows = [...(completed.data?.tasks ?? []), ...(failed.data?.tasks ?? []), ...(canceled.data?.tasks ?? [])];
-    const latest = new Map<string, ThreadSummary>();
-    for (const row of rows) {
-      const prev = latest.get(row.message.id);
-      if (!prev || prev.message.version < row.message.version) latest.set(row.message.id, row);
-    }
-    return [...latest.values()].sort((a, b) => b.message.version - a.message.version);
-  }, [includeDone, completed.data, failed.data, canceled.data]);
+    return mergeTerminalTasks(
+      counts.data,
+      { completed: completed.data?.tasks, failed: failed.data?.tasks, canceled: canceled.data?.tasks },
+      counts.isError,
+    );
+  }, [includeDone, counts.data, counts.isError, completed.data, failed.data, canceled.data]);
   const doneCount = counts.data ? counts.data.completed + counts.data.failed + counts.data.canceled : done.length;
   const visibleOpen = filters ? open.filter((row) => matchesTask(row, filters)) : open;
   const visibleDone = filters ? done.filter((row) => matchesTask(row, filters)) : done;

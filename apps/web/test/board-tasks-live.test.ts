@@ -3,6 +3,8 @@ import type { BoardEvent } from "@the-vibe-company/openboard";
 import { boardTasksKey, type StateFilter } from "../src/api/board-tasks.ts";
 import { followBoard, subscribeBoardEvents } from "../src/api/live.ts";
 import { boardsQuery } from "../src/api/orgs.ts";
+import { channelTerminalTasksQuery } from "../src/api/tasks.ts";
+import { createWebQueryClient } from "../src/query-client.ts";
 import { affectsBoardTasks, refreshAfterTaskPagination, taskQueryEnabled } from "../src/routes/$org/$board/tasks.tsx";
 
 const board = { org: "acme", board: "main" };
@@ -127,7 +129,8 @@ test.each<[BoardEvent["type"], readonly StateFilter[], readonly StateFilter[]]>(
   ["task.claimed", ["open", "ready", "claimed", "all"], ["waiting", "blocked", "completed", "failed", "canceled"]],
   ["task.completed", ["open", "claimed", "completed", "all"], ["ready", "waiting", "blocked", "failed", "canceled"]],
   ["task.failed", ["open", "claimed", "failed", "all"], ["ready", "waiting", "blocked", "completed", "canceled"]],
-  ["task.canceled", ["open", "canceled", "all"], ["completed", "failed"]],
+  ["task.canceled", ["open", "failed", "canceled", "all"], ["completed"]],
+  ["task.expired", ["open", "claimed", "ready", "blocked", "all"], ["waiting", "completed", "failed", "canceled"]],
   ["task.reopened", ["open", "failed", "ready", "waiting", "all"], ["completed", "canceled", "claimed"]],
 ])("%s invalidates only affected Kanban and Queue state filters", (type, hit, miss) => {
   const event = {
@@ -138,6 +141,28 @@ test.each<[BoardEvent["type"], readonly StateFilter[], readonly StateFilter[]]>(
   for (const state of miss) expect(affectsBoardTasks(event, "dev", () => false, state)).toBe(false);
   // A column that already holds the task still refreshes even if the transition leaves it.
   expect(affectsBoardTasks(event, "dev", (id) => id === "99", "failed")).toBe(true);
+});
+
+test.each([
+  ["task.canceled", "failed"],
+  ["task.expired", "blocked"],
+] as const)("%s invalidates the cached %s task queries on SSE delivery", (type, state) => {
+  const client = createWebQueryClient();
+  const affected = boardTasksKey(board, "dev", state);
+  const unrelated = boardTasksKey(board, "ops", state);
+  const failedHistory = channelTerminalTasksQuery(board, "dev", "failed").queryKey;
+  for (const queryKey of [affected, unrelated, failedHistory]) client.setQueryData(queryKey, []);
+  const live = liveTasks(client);
+  try {
+    live.event(type, "dev", "10");
+    live.batches.shift()?.();
+    expect(client.getQueryState(affected)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(unrelated)?.isInvalidated).toBe(false);
+    expect(client.getQueryState(failedHistory)?.isInvalidated).toBe(type === "task.canceled");
+  } finally {
+    live.stop();
+    client.clear();
+  }
 });
 
 test("boardsQuery fetches listBoards directly without redundant getSession calls", async () => {
