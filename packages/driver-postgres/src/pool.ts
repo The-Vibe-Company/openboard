@@ -1,6 +1,6 @@
-import { SQL } from "bun";
 import { BoardError } from "@openboard/contract";
-import type { Db, Row } from "@openboard/driver-sql";
+import { createStatementRenderer, type Db, type Row } from "@openboard/driver-sql";
+import { SQL } from "bun";
 import type { StatementCounter } from "./counters.ts";
 
 /**
@@ -40,8 +40,20 @@ const LOST = new Set([
 const RETRYABLE = new Set(["57P01", "57P02", "57P03", "53300", "57014", "55P03", "25P03"]);
 
 /** The request pool: the settings above on every connection, failing fast when the database cannot be reached. */
-export function openPool(url: string): SQL {
-  return new SQL(url, { connectionTimeout: CONNECT_TIMEOUT, connection: { ...SETTINGS } });
+export interface PoolOptions {
+  readonly max?: number;
+  readonly idleTimeoutMs?: number;
+  readonly maxLifetimeMs?: number;
+}
+
+export function openPool(url: string, options: PoolOptions = {}): SQL {
+  return new SQL(url, {
+    max: options.max ?? 10,
+    idleTimeout: (options.idleTimeoutMs ?? 0) / 1_000,
+    maxLifetime: (options.maxLifetimeMs ?? 0) / 1_000,
+    connectionTimeout: CONNECT_TIMEOUT,
+    connection: { ...SETTINGS },
+  });
 }
 
 /** True for a lost or unreachable connection and the three timeouts; a constraint violation or bug stays itself. */
@@ -73,10 +85,12 @@ export function connection(
   counter?: StatementCounter,
   boardLockObserver?: () => ((ms: number) => void) | undefined,
 ): Db {
+  const render = createStatementRenderer();
   const run = (session: SQL, text: string, values: readonly unknown[]) => {
     return session.unsafe<Row[]>(text, [...values]);
   };
   return {
+    render,
     query: (text, values) =>
       guarded(() => {
         counter?.count(true);
@@ -89,6 +103,7 @@ export function connection(
           let batchOpen = false;
           const observe = boardLockObserver?.();
           const tx: Db = {
+            render,
             ...(observe && {
               async measureBoardLock<T>(work: () => Promise<T>) {
                 const started = performance.now();

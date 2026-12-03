@@ -109,6 +109,32 @@ describe("sign-in and sign-up", () => {
   });
 });
 
+describe("the hosted database pool", () => {
+  const hosted = { OPENBOARD_DATABASE_URL: "postgres://board@db.example/openboard" };
+
+  test("parses optional pool settings in connection counts and milliseconds", () => {
+    expect(
+      load({
+        ...hosted,
+        OPENBOARD_DB_POOL_MAX: "4",
+        OPENBOARD_DB_IDLE_TIMEOUT_MS: "1250",
+        OPENBOARD_DB_MAX_LIFETIME_MS: "0",
+      }),
+    ).toMatchObject({ databasePool: { max: 4, idleTimeoutMs: 1250, maxLifetimeMs: 0 } });
+  });
+
+  test.each([
+    ["OPENBOARD_DB_POOL_MAX", "0"],
+    ["OPENBOARD_DB_POOL_MAX", "65536"],
+    ["OPENBOARD_DB_IDLE_TIMEOUT_MS", "-1"],
+    ["OPENBOARD_DB_IDLE_TIMEOUT_MS", "1.5"],
+    ["OPENBOARD_DB_MAX_LIFETIME_MS", ""],
+    ["OPENBOARD_DB_MAX_LIFETIME_MS", "2147483648"],
+  ])("rejects invalid %s (%s) in hosted mode", (name, value) => {
+    expect(() => load({ ...hosted, [name]: value })).toThrow(new RegExp(`^${name}: expected an integer`));
+  });
+});
+
 describe("the database URL", () => {
   const url = "postgresql://board@db.example/openboard";
 

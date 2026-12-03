@@ -1,5 +1,5 @@
-import type { SQL } from "bun";
 import { migrations, splitStatements } from "@openboard/driver-sql";
+import type { SQL } from "bun";
 import { buildIndex, concurrentIndexes } from "./concurrent-indexes.ts";
 
 /**
@@ -25,6 +25,7 @@ async function record(sql: SQL, version: number, now: number): Promise<void> {
 /** Applies the shared Postgres DDL in order, preserving concurrent index builds (D55); returns the names applied. */
 export async function migrate(sql: SQL, now: number, onApplied?: (name: string) => void): Promise<string[]> {
   const done: string[] = [];
+  const latest = migrations.at(-1)?.version;
   await sql`CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at BIGINT NOT NULL)`;
   for (const { version, name, sql: ddl } of migrations) {
     const indexes = concurrentIndexes(splitStatements(ddl));
@@ -34,12 +35,14 @@ export async function migrate(sql: SQL, now: number, onApplied?: (name: string) 
       for (const index of indexes) {
         await buildIndex(sql, index);
       }
+      await analyzeLatest(sql, version === latest);
       await record(sql, version, now);
       ran = true;
     } else {
       ran = await sql.begin(async (tx) => {
         if (await applied(tx, version)) return false;
         await tx.unsafe(ddl).simple();
+        await analyzeLatest(tx, version === latest);
         await record(tx, version, now);
         return true;
       });
@@ -50,6 +53,12 @@ export async function migrate(sql: SQL, now: number, onApplied?: (name: string) 
     }
   }
   return done;
+}
+
+/** Refresh all statistics once per upgrade, including selective backfills in earlier migrations. */
+async function analyzeLatest(sql: SQL, latest: boolean): Promise<void> {
+  // Keep the last migration pending if ANALYZE fails so the next migrator retries the refresh.
+  if (latest) await sql`ANALYZE`;
 }
 
 /**

@@ -7,11 +7,10 @@ import type { StatementCounter } from "./counters.ts";
 import { postgresDump } from "./dump.ts";
 import { postgresJobs } from "./jobs.ts";
 import { migrateLocked } from "./migrate.ts";
-import { connection, openPool } from "./pool.ts";
+import { connection, openPool, type PoolOptions } from "./pool.ts";
 
 export { type StatementCounter, statementCounter } from "./counters.ts";
 export { createTestDatabases, interruptTestWrites, removeLatestTestMigration } from "./database.ts";
-
 /** `openboard migrate`: applies pending migrations under the migration lock; returns the names applied, in order. */
 export async function migratePostgres(
   options: { readonly url: string },
@@ -32,12 +31,12 @@ export async function migratePostgres(
  * counts every statement the store sends from then on, migrations excluded (tests and bench only).
  */
 export async function postgresDriver(
-  options: { readonly url: string },
+  options: { readonly url: string; readonly pool?: PoolOptions },
   now: () => number = Date.now,
   counter?: StatementCounter,
 ): Promise<Store> {
   await migratePostgres(options, now);
-  const sql = openPool(options.url);
+  const sql = openPool(options.url, options.pool);
   try {
     let metrics: StoreMetrics | undefined;
     const db = withWebhookMetrics(

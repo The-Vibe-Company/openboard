@@ -26,7 +26,14 @@ export async function buildIndex(sql: SQL, { statement, name, table }: IndexBuil
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE i.indrelid = to_regclass(${table}) AND c.relname = ${name}
   `;
-  if (existing?.valid) return;
-  if (existing) await sql`DROP INDEX CONCURRENTLY ${sql(existing.schema)}.${sql(name)}`;
-  await sql.unsafe(statement);
+  if (!existing?.valid) {
+    if (existing) await sql`DROP INDEX CONCURRENTLY ${sql(existing.schema)}.${sql(name)}`;
+    await sql.unsafe(statement);
+  }
+  // A retry may find the index valid after a failure between its build and ANALYZE.
+  const target = table
+    .split(".")
+    .map((part) => `"${part.replaceAll('"', '""')}"`)
+    .join(".");
+  await sql.unsafe(`ANALYZE ${target}`);
 }
