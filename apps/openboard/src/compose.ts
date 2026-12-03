@@ -15,9 +15,9 @@ import { snapshotShipping } from "./backup.ts";
 import { backupBucket } from "./bucket.ts";
 import type { Config } from "./config.ts";
 
-async function hostedStore(url: string, now: () => number) {
+async function hostedStore(config: Extract<Config, { mode: "hosted" }>, now: () => number) {
   try {
-    return await postgresDriver({ url }, now);
+    return await postgresDriver({ url: config.databaseUrl, pool: config.databasePool }, now);
   } catch {
     // Connection errors can contain credentials supplied in the URL.
     throw new Error("Could not open or migrate the Postgres database");
@@ -50,7 +50,7 @@ export async function withAdminStore<Result>(
 ) {
   const store =
     config.mode === "hosted"
-      ? await hostedStore(config.databaseUrl, Date.now)
+      ? await hostedStore(config, Date.now)
       : sqliteDriver({ dir: config.dataDir, sync: config.sync });
   try {
     return await run(store.platform(), Date.now);
@@ -107,7 +107,7 @@ export async function compose(
       : undefined;
   const store =
     config.mode === "hosted"
-      ? await hostedStore(config.databaseUrl, deps.now)
+      ? await hostedStore(config, deps.now)
       : sqliteDriver(
           {
             dir: config.dataDir,

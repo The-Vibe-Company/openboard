@@ -48,7 +48,14 @@ export interface BackupConfig {
 }
 
 export type Config = CommonConfig &
-  ({ readonly mode: "local" } | { readonly mode: "hosted"; readonly databaseUrl: string });
+  (
+    | { readonly mode: "local" }
+    | {
+        readonly mode: "hosted";
+        readonly databaseUrl: string;
+        readonly databasePool?: ReturnType<typeof databasePoolOf>;
+      }
+  );
 
 export class ConfigError extends Error {}
 
@@ -193,6 +200,22 @@ function webhookTargetsOf(env: Env, problems: string[]): Config["webhookTargets"
   return Object.freeze({ hosts: Object.freeze(hosts), ports: Object.freeze(ports.map(Number)) });
 }
 
+function poolInteger(env: Env, name: string, min: number, max: number, problems: string[]): number | undefined {
+  const text = env[name];
+  if (text === undefined) return undefined;
+  const value = Number(text);
+  if (/^\d+$/.test(text) && Number.isSafeInteger(value) && value >= min && value <= max) return value;
+  problems.push(`${name}: expected an integer from ${min} to ${max}`);
+}
+
+function databasePoolOf(env: Env, problems: string[]) {
+  return Object.freeze({
+    max: poolInteger(env, "OPENBOARD_DB_POOL_MAX", 1, 65_535, problems),
+    idleTimeoutMs: poolInteger(env, "OPENBOARD_DB_IDLE_TIMEOUT_MS", 0, 2_147_483_647, problems),
+    maxLifetimeMs: poolInteger(env, "OPENBOARD_DB_MAX_LIFETIME_MS", 0, 2_147_483_647, problems),
+  });
+}
+
 /** The one place the server reads its environment; every bad variable is named, and the caller exits 2. */
 export function loadConfig(env: Env = process.env): Config {
   const problems: string[] = [];
@@ -219,6 +242,7 @@ export function loadConfig(env: Env = process.env): Config {
       env.OPENBOARD_DATABASE_URL_FILE === undefined ? "OPENBOARD_DATABASE_URL" : "OPENBOARD_DATABASE_URL_FILE";
     problems.push(`${name}: expected a postgres or postgresql URL with a host`);
   }
+  const databasePool = databaseUrl === undefined ? undefined : databasePoolOf(env, problems);
   const host = env.OPENBOARD_HOST ?? (databaseUrl === undefined ? "127.0.0.1" : "0.0.0.0");
   if (!host || /\s/.test(host)) problems.push("OPENBOARD_HOST: expected a hostname or IP address");
   const publicUrl = publicOrigin(env.OPENBOARD_PUBLIC_URL ?? `http://127.0.0.1:${port}`);
@@ -243,7 +267,9 @@ export function loadConfig(env: Env = process.env): Config {
   const user = (env.USER ?? env.USERNAME ?? "owner").toLowerCase().replace(/[^a-z0-9-]/g, "-");
   if (problems.length > 0 || !publicUrl) throw new ConfigError(problems.join("\n"));
   return Object.freeze({
-    ...(databaseUrl === undefined ? { mode: "local" as const } : { mode: "hosted" as const, databaseUrl }),
+    ...(databaseUrl === undefined
+      ? { mode: "local" as const }
+      : { mode: "hosted" as const, databaseUrl, databasePool }),
     host,
     webhookTargets,
     docker: docker === "on",

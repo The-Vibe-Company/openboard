@@ -114,7 +114,7 @@ export {
   simulateLegacyDeletion,
   tenantRows,
 } from "./purge-test-data.ts";
-export { query } from "./sql.ts";
+export { createStatementRenderer, query } from "./sql.ts";
 export { platformStatements, type RenderedStatement, renderStatements, statements } from "./statements.ts";
 export { seedSweep, sweepSnapshot } from "./sweep-test-data.ts";
 export { attachmentStatements } from "./views/attachments/index.ts";
