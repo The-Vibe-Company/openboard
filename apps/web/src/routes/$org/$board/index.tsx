@@ -13,7 +13,7 @@ import {
 import { browserClient } from "../../../api/client.ts";
 import { useChannelEvents } from "../../../api/live.ts";
 import { sessionQuery } from "../../../api/session.ts";
-import { channelAllTasksQuery, tasksQuery } from "../../../api/tasks.ts";
+import { channelTaskCountsQuery, tasksQuery } from "../../../api/tasks.ts";
 import { Composer, type ComposerDraft, type TaskComposerDraft } from "../../../components/Composer.tsx";
 import { EmptyChannel } from "../../../components/EmptyChannel.tsx";
 import { channelPills, channelTaskLists, type TaskFilter, useChannelTasks } from "../../../components/TaskList.tsx";
@@ -217,7 +217,8 @@ function ChannelView({ board, selectedChannel }: { board: Board; selectedChannel
   const { data: session } = useQuery(sessionQuery);
   const writeScope = { ...board, csrf: session?.csrf ?? undefined };
   const canCompose = view !== "activity" && (!session || session.signedIn);
-  const tasks = useChannelTasks(board, channel, f.filters);
+  const loadDone = view === "tasks" && taskFilter !== "Open";
+  const tasks = useChannelTasks(board, channel, f.filters, loadDone);
   const heading = useRef<HTMLHeadingElement>(null);
   const composer = useRef<HTMLFormElement>(null);
   const switchView = (next: typeof view, filter: typeof taskFilter = "Open") => {
@@ -228,7 +229,7 @@ function ChannelView({ board, selectedChannel }: { board: Board; selectedChannel
     await browserClient(window.location.origin, writeScope).createTask({ channel, ...draft });
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: tasksQuery(board, channel).queryKey, exact: true }),
-      queryClient.invalidateQueries({ queryKey: channelAllTasksQuery(board, channel).queryKey, exact: true }),
+      queryClient.invalidateQueries({ queryKey: channelTaskCountsQuery(board, channel).queryKey, exact: true }),
       queryClient.invalidateQueries({ queryKey: boardKeys.allTasks(board) }),
       queryClient.invalidateQueries({ queryKey: threadsQuery(board, channel).queryKey }),
     ]);

@@ -1,8 +1,15 @@
 import { expect, mock, spyOn, test } from "bun:test";
 import { boardKeys, channelsQuery, threadsQuery } from "../src/api/board.ts";
 import { followBoard, subscribeBoardEvents } from "../src/api/live.ts";
-import { taskActorsQuery, tasksQuery } from "../src/api/tasks.ts";
+import {
+  actorsQuery,
+  channelTaskCountsQuery,
+  channelTerminalTasksQuery,
+  taskActorsQuery,
+  tasksQuery,
+} from "../src/api/tasks.ts";
 import { threadKeys } from "../src/api/thread.ts";
+import { createWebQueryClient, isBoardLiveHealthy } from "../src/query-client.ts";
 
 const board = { org: "acme", board: "main" };
 const createdAt = "2026-01-01T00:00:00.000Z";
@@ -87,7 +94,7 @@ test("a burst refetches each affected query once, including threads opened by re
   live.stop();
 });
 
-test("task and channel events invalidate tasks, threads, actors, channels, and open thread detail live", () => {
+test("task and channel events invalidate tasks, threads, channels, and open thread detail without refetching actors", () => {
   const live = fixture();
   live.event("task.claimed", "dev", "10");
   live.event("task.completed", "ops", "11");
@@ -99,12 +106,30 @@ test("task and channel events invalidate tasks, threads, actors, channels, and o
   live.schedule.mock.calls[0]?.[0]();
   expect(live.invalidate.mock.calls.flat()).toEqual([
     { queryKey: tasksQuery(board, "dev").queryKey, exact: true },
-    { queryKey: taskActorsQuery(board, true).queryKey, exact: true },
     { queryKey: tasksQuery(board, "ops").queryKey, exact: true },
     { queryKey: boardKeys.channels(board), exact: true },
     { queryKey: threadsQuery(board, "dev").queryKey, exact: true },
     { queryKey: threadsQuery(board, "ops").queryKey, exact: true },
     { queryKey: aliasKey, exact: true },
+  ]);
+  expect([...taskActorsQuery(board, true).queryKey]).toEqual([...boardKeys.actors(board)]);
+  expect(actorsQuery(board).staleTime).toBe(5 * 60_000);
+  expect([...channelTaskCountsQuery(board, "dev").queryKey]).toEqual([
+    "board",
+    "acme",
+    "main",
+    "tasks",
+    "dev",
+    "counts",
+  ]);
+  expect([...channelTerminalTasksQuery(board, "ops", "completed").queryKey]).toEqual([
+    "board",
+    "acme",
+    "main",
+    "tasks",
+    "ops",
+    "terminal",
+    "completed",
   ]);
   live.stop();
 });
@@ -313,6 +338,63 @@ test("stopping the stream cancels a pending banner", () => {
   live.stop();
   clock.advance(1000);
   expect(status.mock.calls).toEqual([]);
+});
+
+test("planned SSE 280s resume skips blanket board invalidation while real outages reconcile", async () => {
+  const clock = fakeClock();
+  const status = mock((_reconnecting: boolean) => {});
+  const live = fixture(clock.schedule, status);
+  try {
+    expect(isBoardLiveHealthy(board)).toBe(false);
+    live.source.dispatchEvent(new Event("open"));
+    expect(isBoardLiveHealthy(board)).toBe(true);
+    clock.advance(25);
+    await Promise.resolve();
+    live.invalidate.mockClear();
+
+    // Planned 280s close: EventSource keeps Last-Event-ID and reconnects in 100ms.
+    live.source.dispatchEvent(new Event("error"));
+    expect(isBoardLiveHealthy(board)).toBe(false);
+    clock.advance(100);
+    live.source.dispatchEvent(new Event("open"));
+    expect(isBoardLiveHealthy(board)).toBe(true);
+    clock.advance(1000);
+    expect(live.invalidate).not.toHaveBeenCalled();
+
+    // Outage >= 1s triggers full recovery reconciliation on reconnect.
+    live.source.dispatchEvent(new Event("error"));
+    clock.advance(1000);
+    live.source.dispatchEvent(new Event("open"));
+    clock.advance(25);
+    expect(status.mock.calls).toEqual([[true], [false]]);
+    expect(live.invalidate.mock.calls.flat()).toEqual([
+      { queryKey: aliasKey, exact: true },
+      { queryKey: boardKeys.channels(board), exact: true },
+    ]);
+  } finally {
+    live.stop();
+  }
+  expect(isBoardLiveHealthy(board)).toBe(false);
+});
+
+test("web QueryClient uses 30s staleTime and skips board focus refetches while SSE is healthy", () => {
+  const defaults = createWebQueryClient().getDefaultOptions().queries;
+  expect(defaults?.staleTime).toBe(30_000);
+  const refetchOnFocus = defaults?.refetchOnWindowFocus;
+  if (typeof refetchOnFocus !== "function") throw new Error("expected function refetchOnWindowFocus");
+  const asQuery = (queryKey: string[]) => ({ queryKey }) as unknown as Parameters<typeof refetchOnFocus>[0];
+  const boardQ = asQuery(["board", "acme", "main", "tasks", "dev"]);
+  const sessionQ = asQuery(["session"]);
+  expect([refetchOnFocus(boardQ), refetchOnFocus(sessionQ)]).toEqual([true, true]);
+  const live = fixture();
+  try {
+    live.source.dispatchEvent(new Event("open"));
+    expect([refetchOnFocus(boardQ), refetchOnFocus(sessionQ)]).toEqual([false, true]);
+    live.source.dispatchEvent(new Event("error"));
+    expect(refetchOnFocus(boardQ)).toBe(true);
+  } finally {
+    live.stop();
+  }
 });
 
 function observedQueries(options: ReturnType<typeof threadsQuery>) {

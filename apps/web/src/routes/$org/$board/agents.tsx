@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { boardErrorText, boardKeys } from "../../../api/board.ts";
 import { browserClient } from "../../../api/client.ts";
 import { subscribeBoardEvents } from "../../../api/live.ts";
+import { actorsQuery as boardActorsQuery } from "../../../api/tasks.ts";
 import { Avatar, Badge, EmptyState, Table } from "../../../ui/index.ts";
 
 export const Route = createFileRoute("/$org/$board/agents")({
@@ -17,10 +18,7 @@ type ClaimRef = { id: string; channel: string };
 function useBoardAgents(org: string, boardSlug: string) {
   const board = useMemo(() => ({ org, board: boardSlug }), [org, boardSlug]);
   const claimedKey = useMemo(() => [...boardKeys.allTasks(board), "claimed-agents"], [board]);
-  const actorsQuery = useQuery({
-    queryKey: boardKeys.actors(board),
-    queryFn: ({ signal }) => browserClient(window.location.origin, board).listActors({}, { signal }),
-  });
+  const actorsQuery = useQuery(boardActorsQuery(board));
 
   const claimedQuery = useQuery({
     queryKey: claimedKey,
@@ -30,10 +28,7 @@ function useBoardAgents(org: string, boardSlug: string) {
 
   useEffect(() => {
     return subscribeBoardEvents(board, (event, invalidate) => {
-      if (event.type.startsWith("task.")) {
-        invalidate(boardKeys.actors(board));
-        invalidate(claimedKey);
-      }
+      if (event.type.startsWith("task.")) invalidate(claimedKey);
     });
   }, [board, claimedKey]);
   const claimedByActor = useMemo(() => {

@@ -5,10 +5,13 @@ import { useEffect, useMemo, useState } from "react";
 import { boardKeys } from "../../../api/board-keys.ts";
 import {
   activeBoardTasksQuery,
+  affectedTaskStates,
   boardTaskCountsQuery,
   boardTasksQuery,
+  matchesTaskChannel,
   STATE_FILTERS,
   type StateFilter,
+  stateFilterMatches,
 } from "../../../api/board-tasks.ts";
 import { channelsQuery, type ThreadSummary } from "../../../api/board.ts";
 import { subscribeBoardEvents } from "../../../api/live.ts";
@@ -73,23 +76,28 @@ function TasksHeader({
 }
 
 type Board = { org: string; board: string };
-function matchesTaskChannel(channel: string, filter: string) {
-  if (!filter || channel === filter) return true;
-  return filter.endsWith("/") && (channel === filter.slice(0, -1) || channel.startsWith(filter));
-}
 
-export function affectsBoardTasks(event: BoardEvent, channelFilter: string, hasTask: (id: string) => boolean) {
+export function affectsBoardTasks(
+  event: BoardEvent,
+  channelFilter: string,
+  hasTask: (id: string) => boolean,
+  state: StateFilter = "all",
+) {
   if (!("message" in event) || !matchesTaskChannel(event.message.channel, channelFilter)) return false;
-  if (event.type.startsWith("task.")) return true;
   const { id, thread, task } = event.message;
+  if (event.type.startsWith("task.")) {
+    return hasTask(thread) || stateFilterMatches(state, affectedTaskStates(event));
+  }
   switch (event.type) {
     case "message.posted":
       return id !== thread && hasTask(thread);
     case "message.deleted":
-      return Boolean(task) || hasTask(thread);
+      return hasTask(thread) || (Boolean(task) && stateFilterMatches(state, affectedTaskStates(event)));
     case "message.edited":
     case "labels.changed":
-      return id === thread && Boolean(task);
+      return (
+        id === thread && (hasTask(thread) || (Boolean(task) && stateFilterMatches(state, affectedTaskStates(event))))
+      );
     default:
       return false;
   }
@@ -135,14 +143,20 @@ export function refreshAfterTaskPagination(client: QueryClient, queryKey: QueryK
   };
 }
 
-function useTaskEvents(board: Board, channel: string, queryKey: QueryKey, tasks: readonly ThreadSummary[]) {
+function useTaskEvents(
+  board: Board,
+  channel: string,
+  queryKey: QueryKey,
+  tasks: readonly ThreadSummary[],
+  state: StateFilter,
+) {
   const taskIds = useMemo(() => new Set(tasks.map(({ message }) => message.id)), [tasks]);
   useEffect(
     () =>
       subscribeBoardEvents(board, (event, invalidate) => {
-        if (affectsBoardTasks(event, channel, (id) => taskIds.has(id))) invalidate(queryKey);
+        if (affectsBoardTasks(event, channel, (id) => taskIds.has(id), state)) invalidate(queryKey);
       }),
-    [board, channel, queryKey, taskIds],
+    [board, channel, queryKey, taskIds, state],
   );
 }
 
@@ -160,7 +174,7 @@ function useBoardTasks(board: Board, channel: string, state: StateFilter, includ
     [query.data],
   );
   useEffect(() => refreshAfterTaskPagination(queryClient, options.queryKey), [queryClient, options]);
-  useTaskEvents(board, channel, options.queryKey, tasks);
+  useTaskEvents(board, channel, options.queryKey, tasks, state);
   return { query, tasks };
 }
 
@@ -216,7 +230,7 @@ function useSettledTasks(board: Board, channel: string, active: readonly ThreadS
 function KanbanView({ board, channel }: { board: Board; channel: string }) {
   const options = useMemo(() => activeBoardTasksQuery(board, channel), [board, channel]);
   const active = useQuery(options);
-  useTaskEvents(board, channel, options.queryKey, active.data ?? noTasks);
+  useTaskEvents(board, channel, options.queryKey, active.data ?? noTasks, "open");
   const completed = useBoardTasks(board, channel, "completed", true);
   const failed = useBoardTasks(board, channel, "failed", true);
   const canceled = useBoardTasks(board, channel, "canceled", true);
@@ -265,7 +279,7 @@ function QueueView({
   const { query, tasks } = useBoardTasks(board, channel, state);
   const countsOptions = useMemo(() => boardTaskCountsQuery(board, channel), [board, channel]);
   const counts = useQuery(countsOptions);
-  useTaskEvents(board, channel, countsOptions.queryKey, noTasks);
+  useTaskEvents(board, channel, countsOptions.queryKey, noTasks, "all");
   const { data: actors } = useQuery(taskActorsQuery(board, tasks.length > 0));
   return (
     <>

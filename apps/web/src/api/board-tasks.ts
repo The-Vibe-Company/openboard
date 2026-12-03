@@ -1,4 +1,5 @@
 import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
+import type { BoardEvent } from "@the-vibe-company/openboard";
 import { boardKeys } from "./board-keys.ts";
 import type { ThreadSummary } from "./board.ts";
 import { browserClient } from "./client.ts";
@@ -17,6 +18,58 @@ export const STATE_FILTERS = [
   "all",
 ] as const;
 export type StateFilter = (typeof STATE_FILTERS)[number];
+
+export type ConcreteTaskState = Exclude<StateFilter, "open" | "all">;
+const OPEN_STATES: readonly ConcreteTaskState[] = ["waiting", "ready", "claimed", "blocked"];
+const EVENT_TASK_STATES: Readonly<Record<string, readonly ConcreteTaskState[]>> = {
+  "task.claimed": ["ready", "claimed"],
+  "task.released": ["ready", "claimed"],
+  "task.expired": ["ready", "claimed"],
+  "task.ready": ["waiting", "ready"],
+  "task.blocked": OPEN_STATES,
+  "task.unblocked": ["waiting", "ready", "blocked"],
+  "task.needs_changed": ["waiting", "ready", "blocked"],
+  "task.completed": ["claimed", "completed"],
+  "task.failed": ["claimed", "failed"],
+  "task.canceled": [...OPEN_STATES, "canceled"],
+  "task.reopened": ["failed", "ready", "waiting"],
+};
+
+/** Concrete task states a board event can enter or leave, used to scope Kanban and queue SSE invalidations. */
+export function affectedTaskStates(event: BoardEvent): readonly ConcreteTaskState[] {
+  const mapped = EVENT_TASK_STATES[event.type];
+  if (mapped) return mapped;
+  const current = "message" in event ? (event.message.task?.state as ConcreteTaskState | undefined) : undefined;
+  if (current) return [current];
+  if (event.type === "task.created") return ["waiting", "ready", "claimed"];
+  if (event.type === "task.assigned") return OPEN_STATES;
+  return [];
+}
+
+export function stateFilterMatches(filter: StateFilter, states: readonly ConcreteTaskState[]): boolean {
+  if (filter === "all") return states.length > 0;
+  if (filter === "open") return states.some((state) => OPEN_STATES.includes(state));
+  return states.includes(filter);
+}
+
+export function matchesTaskChannel(channel: string, filter: string): boolean {
+  if (!filter || channel === filter) return true;
+  return filter.endsWith("/") && (channel === filter.slice(0, -1) || channel.startsWith(filter));
+}
+
+export function matchesBoardTaskKey(key: readonly unknown[], event: BoardEvent): boolean {
+  if (key[3] !== "all-tasks" || !("message" in event) || !event.message) return false;
+  const states = affectedTaskStates(event);
+  if (states.length === 0) return false;
+  const slot = key[4];
+  if (slot === "claimed-agents") return stateFilterMatches("claimed", states);
+  if (slot === "counts") return matchesTaskChannel(event.message.channel, typeof key[5] === "string" ? key[5] : "");
+  if (typeof slot === "object" && slot !== null && "state" in slot) {
+    const { state, channel } = slot as { state: StateFilter; channel?: string };
+    return matchesTaskChannel(event.message.channel, channel ?? "") && stateFilterMatches(state, states);
+  }
+  return false;
+}
 
 const pageSize = 100;
 
