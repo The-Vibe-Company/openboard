@@ -1,5 +1,6 @@
 import { createConnection, createOrg, getSession } from "@openboard/contract";
 import type { App, ServerConfig } from "@openboard/server";
+import type { Board } from "./workloads/request";
 
 /** The bench's organization; its first board is `main`. */
 const ORG = "bench";
@@ -44,7 +45,7 @@ async function expectStatus(response: Response, status: unknown, what: string): 
  * Signs in through `app` with the faked provider, creates the bench's organization, and returns its board's URL with
  * the secret of a direct connection that may do everything there. The secret stays in this process's memory.
  */
-export async function hostedBoard(app: App, origin: string): Promise<{ readonly url: string; readonly token: string }> {
+export async function hostedBoard(app: App, origin: string, tails: number) {
   const call = (path: string, init?: RequestInit) => app.fetch(new Request(new URL(path, origin).href, init));
   const started = await call("/auth/github/start", { redirect: "manual" });
   const state = new URL(started.headers.get("location") ?? "", origin).searchParams.get("state");
@@ -72,10 +73,19 @@ export async function hostedBoard(app: App, origin: string): Promise<{ readonly 
   await expectStatus(created, createOrg.status, "creating the bench organization");
 
   const url = `${origin}/api/${ORG}/main`;
+  const board = await connect(app, url, headers, "bench", "all");
+  const tailBoards: Board[] = [];
+  for (let i = 0; i < tails; i++) {
+    tailBoards.push(await connect(app, url, headers, `bench-tail-${i}`, "read"));
+  }
+  return { board, tailBoards };
+}
+
+async function connect(app: App, url: string, headers: Record<string, string>, name: string, access: "all" | "read") {
   const connection = {
-    name: "bench",
+    name,
     direct: true,
-    can: { "*": "all" },
+    can: { "*": access === "all" ? "all" : ["read"] },
   } satisfies (typeof createConnection.input.body)["static"];
   const response = await expectStatus(
     await app.fetch(
