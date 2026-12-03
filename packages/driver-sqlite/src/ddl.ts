@@ -11,7 +11,7 @@ export function renderDdl(postgres: string): string {
   return statements
     .filter(
       (statement) =>
-        (/^CREATE TRIGGER (?:sync_task_expiry_job|sync_schedule_send_job|queue_usage_|adjust_late_usage_|keep_unrolled_usage_|clear_purged_org_usage|(?:insert|update)_message_search_terms)/i.test(
+        (/^CREATE TRIGGER (?:sync_task_expiry_job|sync_schedule_send_job|queue_usage_|adjust_late_usage_|keep_unrolled_usage_|clear_purged_org_usage|(?:insert|update)_message_search_terms|update_message_label_terms)/i.test(
           statement,
         ) ||
           !/^CREATE (?:EXTENSION|FUNCTION|TRIGGER)\b/i.test(statement)) &&
@@ -82,6 +82,9 @@ function inlineTrigger(statement: string, statements: readonly string[]): string
 
 /** SQLite inlines the same term extraction over the trigger row or the existing messages. */
 function renderSearchTerms(statement: string, statements: readonly string[]): string {
+  if (statement.startsWith("CREATE TRIGGER update_message_label_terms ")) {
+    return statement.replace("jsonb_each_text(NEW.labels::jsonb)", "json_each(NEW.labels)");
+  }
   if (!statement.includes("message_search_terms(")) return statement;
   const sourceMigration = migrations.find(({ name }) => name === "0066-message-search-terms");
   const extraction = (
@@ -106,9 +109,11 @@ function renderSearchTerms(statement: string, statements: readonly string[]): st
       )
       .replaceAll("ref.n > 1", "ref.key > 0");
   if (statement.startsWith("CREATE TRIGGER")) {
-    const rows = "SELECT NEW.org_id, NEW.board_id, NEW.id, NEW.text, NEW.labels, NEW.view";
     return statement
-      .replace(/SELECT \* FROM message_search_terms\([^)]+\)/, `SELECT * FROM (${select(rows)})`)
+      .replace(
+        /SELECT \* FROM message_search_terms\(([^)]+)\)/,
+        (_, args: string) => `SELECT * FROM (${select(`SELECT ${args}`)})`,
+      )
       .replaceAll("::jsonb", "");
   }
   const rows = "SELECT org_id, board_id, id, text, labels, view FROM messages";

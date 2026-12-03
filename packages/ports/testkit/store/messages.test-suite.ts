@@ -318,7 +318,7 @@ function reactionSuite(open: OpenStore) {
     test("uses a visible reaction as actor evidence until that reaction is removed", async () => {
       const board = await fixture.board();
       const actor = "ob:user:reader";
-      const root = await post(board, "dev", `Ask @[${actor}]`);
+      const root = await post(board, "dev", `Ask @[${actor}]`, { status: "open" });
       const react = (remove: boolean) =>
         board.write(async (writer) => {
           await writer.append(
@@ -336,8 +336,17 @@ function reactionSuite(open: OpenStore) {
       const evidence = () => board.mentionEvidence(new Set(["reader"]));
       await react(false);
       expect(await evidence()).toEqual([{ actor, channel: "dev", id: 1, version: 3, reference: null }]);
+      await board.write(async (writer) => {
+        const target = await writer.message(1);
+        await writer.append(
+          decideLabels({ head: writer.head, target }, { id: root.id, set: { status: "done" } }, { by, now: at }),
+        );
+      });
+      expect(await evidence()).toEqual([{ actor, channel: "dev", id: 1, version: 4, reference: null }]);
       await react(true);
-      expect(await evidence()).toEqual([{ actor, channel: "dev", id: 1, version: 4, reference: root.text }]);
+      expect(await evidence()).toEqual([{ actor, channel: "dev", id: 1, version: 5, reference: root.text }]);
+      expect((await board.listThreads("dev", [["status", ["done"]]])).threads).toHaveLength(1);
+      expect((await board.listThreads("dev", [["status", ["open"]]])).threads).toEqual([]);
     });
   });
 }

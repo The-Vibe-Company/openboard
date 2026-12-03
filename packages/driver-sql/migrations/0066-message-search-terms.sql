@@ -27,10 +27,8 @@ LANGUAGE SQL IMMUTABLE AS $$
     FROM source_rows CROSS JOIN jsonb_each_text(labels::jsonb) AS entry
 $$;
 
-CREATE FUNCTION sync_message_search_terms() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION insert_message_search_terms() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  DELETE FROM terms WHERE board_id = NEW.board_id AND org_id = NEW.org_id AND message = NEW.id
-    AND (term IN ('mention', 'reaction', 'mention_handle') OR term LIKE 'label:%');
   INSERT INTO terms (org_id, board_id, message, term, value)
     SELECT * FROM message_search_terms(NEW.org_id, NEW.board_id, NEW.id, NEW.text, NEW.labels, NEW.view)
     WHERE true ON CONFLICT DO NOTHING;
@@ -38,10 +36,46 @@ BEGIN
 END;
 $$;
 
+CREATE FUNCTION update_message_search_terms() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  DELETE FROM terms WHERE board_id = NEW.board_id AND org_id = NEW.org_id AND message = NEW.id
+    AND term IN ('mention', 'reaction', 'mention_handle');
+  INSERT INTO terms (org_id, board_id, message, term, value)
+    SELECT * FROM message_search_terms(NEW.org_id, NEW.board_id, NEW.id, NEW.text, '{}', NEW.view)
+    WHERE true ON CONFLICT DO NOTHING;
+  RETURN NEW;
+END;
+$$;
+
+CREATE FUNCTION update_message_label_terms() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  DELETE FROM terms WHERE board_id = NEW.board_id AND org_id = NEW.org_id AND message = NEW.id
+    AND term LIKE 'label:%';
+  INSERT INTO terms (org_id, board_id, message, term, value)
+    SELECT NEW.org_id, NEW.board_id, NEW.id, 'label:' || entry.key, entry.value
+    FROM jsonb_each_text(NEW.labels::jsonb) AS entry WHERE true ON CONFLICT DO NOTHING;
+  RETURN NEW;
+END;
+$$;
+
+-- The normally empty views of plain posts and replies do not need term writes.
 CREATE TRIGGER insert_message_search_terms AFTER INSERT ON messages
-  FOR EACH ROW EXECUTE FUNCTION sync_message_search_terms();
-CREATE TRIGGER update_message_search_terms AFTER UPDATE OF text, labels, view, deleted ON messages
-  FOR EACH ROW WHEN (OLD.text <> NEW.text OR OLD.labels <> NEW.labels OR OLD.deleted <> NEW.deleted
-    OR OLD.view::jsonb -> 'mentions' IS DISTINCT FROM NEW.view::jsonb -> 'mentions'
-    OR OLD.view::jsonb -> 'reactions' IS DISTINCT FROM NEW.view::jsonb -> 'reactions')
-  EXECUTE FUNCTION sync_message_search_terms();
+  FOR EACH ROW WHEN (NEW.labels <> '{}' OR strpos(NEW.text, '@[') > 0
+    OR NEW.view::jsonb -> 'mentions' IS NOT NULL OR NEW.view::jsonb -> 'reactions' <> '{}')
+  EXECUTE FUNCTION insert_message_search_terms();
+
+-- Compare the two view members only when the stored view itself has changed.
+-- Plain text edits affect the index only if the old or new text contains a reference.
+CREATE TRIGGER update_message_search_terms AFTER UPDATE OF text, view ON messages
+  FOR EACH ROW WHEN (
+    (OLD.text <> NEW.text AND (strpos(OLD.text, '@[') > 0 OR strpos(NEW.text, '@[') > 0))
+    OR CASE WHEN OLD.view <> NEW.view THEN
+      OLD.view::jsonb -> 'mentions' IS DISTINCT FROM NEW.view::jsonb -> 'mentions'
+      OR OLD.view::jsonb -> 'reactions' IS DISTINCT FROM NEW.view::jsonb -> 'reactions'
+    ELSE false END)
+  EXECUTE FUNCTION update_message_search_terms();
+
+-- Task state changes update the board.task label without rebuilding mention or reaction terms.
+CREATE TRIGGER update_message_label_terms AFTER UPDATE OF labels ON messages
+  FOR EACH ROW WHEN (OLD.labels <> NEW.labels)
+  EXECUTE FUNCTION update_message_label_terms();
