@@ -1,5 +1,6 @@
 import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 import type { Client } from "@the-vibe-company/openboard";
+import { boardKeys } from "./board-keys.ts";
 import type { ThreadFilters, ThreadSummary } from "./board.ts";
 import { browserClient } from "./client.ts";
 import type { ThreadMessage } from "./thread.ts";
@@ -7,8 +8,11 @@ import type { ThreadMessage } from "./thread.ts";
 type Board = { org: string; board: string };
 export type Task = NonNullable<ThreadMessage["task"]>;
 export type TaskActor = Awaited<ReturnType<Client["listActors"]>>["actors"][number];
+export const TERMINAL_TASK_STATES = ["completed", "failed", "canceled"] as const;
+export type TerminalTaskState = (typeof TERMINAL_TASK_STATES)[number];
 
 const pageSize = 50;
+const ACTORS_STALE_MS = 5 * 60_000;
 
 export function tasksQuery(board: Board, channel: string) {
   return infiniteQueryOptions({
@@ -23,22 +27,37 @@ export function tasksQuery(board: Board, channel: string) {
   });
 }
 
-export function channelAllTasksQuery(board: Board, channel: string) {
+export function channelTaskCountsQuery(board: Board, channel: string) {
   return queryOptions({
-    queryKey: [...tasksQuery(board, channel).queryKey, "all"],
+    queryKey: [...tasksQuery(board, channel).queryKey, "counts"] as const,
+    queryFn: async ({ signal }) => {
+      const { counts } = await browserClient(window.location.origin, board).countTasks({ channel }, { signal });
+      return counts;
+    },
+  });
+}
+
+export function channelTerminalTasksQuery(board: Board, channel: string, state: TerminalTaskState) {
+  return queryOptions({
+    queryKey: [...tasksQuery(board, channel).queryKey, "terminal", state] as const,
     queryFn: ({ signal }) =>
-      browserClient(window.location.origin, board).listTasks({ channel, state: "all", limit: 200 }, { signal }),
+      browserClient(window.location.origin, board).listTasks({ channel, state, latest: true, limit: 100 }, { signal }),
+  });
+}
+
+export function actorsQuery(board: Board) {
+  return queryOptions({
+    queryKey: boardKeys.actors(board),
+    staleTime: ACTORS_STALE_MS,
+    queryFn: ({ signal }) => browserClient(window.location.origin, board).listActors({}, { signal }),
   });
 }
 
 export function taskActorsQuery(board: Board, enabled: boolean) {
   return queryOptions({
-    queryKey: ["board", board.org, board.board, "task-actors"],
+    ...actorsQuery(board),
     enabled,
-    queryFn: async ({ signal }) => {
-      const { actors } = await browserClient(window.location.origin, board).listActors({}, { signal });
-      return new Map(actors.map((actor) => [actor.id, actor]));
-    },
+    select: ({ actors }) => new Map(actors.map((actor) => [actor.id, actor])),
   });
 }
 

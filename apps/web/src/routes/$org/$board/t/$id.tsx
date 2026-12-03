@@ -76,6 +76,7 @@ function ThreadDetail({ params }: { params: { org: string; board: string; id: st
   const thread = useQuery({
     ...options,
     initialData: () => (showHistory ? queryClient.getQueryData(threadQuery(board, id).queryKey) : undefined),
+    initialDataUpdatedAt: showHistory ? 0 : undefined,
   });
   const { data } = thread;
   const { data: session } = useQuery(sessionQuery);

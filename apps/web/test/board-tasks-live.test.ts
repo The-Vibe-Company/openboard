@@ -1,7 +1,8 @@
-import { expect, mock, test } from "bun:test";
+import { expect, mock, spyOn, test } from "bun:test";
 import type { BoardEvent } from "@the-vibe-company/openboard";
-import { boardTasksKey } from "../src/api/board-tasks.ts";
+import { boardTasksKey, type StateFilter } from "../src/api/board-tasks.ts";
 import { followBoard, subscribeBoardEvents } from "../src/api/live.ts";
+import { boardsQuery } from "../src/api/orgs.ts";
 import { affectsBoardTasks, refreshAfterTaskPagination, taskQueryEnabled } from "../src/routes/$org/$board/tasks.tsx";
 
 const board = { org: "acme", board: "main" };
@@ -118,5 +119,53 @@ test("an invalidation during pagination defers one exact refresh until the page 
     expect(invalidateQueries.mock.calls).toEqual([[{ queryKey: key, exact: true }, { cancelRefetch: false }]]);
   } finally {
     stop();
+  }
+});
+
+test.each<[BoardEvent["type"], readonly StateFilter[], readonly StateFilter[]]>([
+  ["task.created", ["open", "ready", "all"], ["completed", "failed", "canceled", "blocked"]],
+  ["task.claimed", ["open", "ready", "claimed", "all"], ["waiting", "blocked", "completed", "failed", "canceled"]],
+  ["task.completed", ["open", "claimed", "completed", "all"], ["ready", "waiting", "blocked", "failed", "canceled"]],
+  ["task.failed", ["open", "claimed", "failed", "all"], ["ready", "waiting", "blocked", "completed", "canceled"]],
+  ["task.canceled", ["open", "canceled", "all"], ["completed", "failed"]],
+  ["task.reopened", ["open", "failed", "ready", "waiting", "all"], ["completed", "canceled", "claimed"]],
+])("%s invalidates only affected Kanban and Queue state filters", (type, hit, miss) => {
+  const event = {
+    type,
+    message: { id: "99", thread: "99", channel: "dev" },
+  } as BoardEvent;
+  for (const state of hit) expect(affectsBoardTasks(event, "dev", () => false, state)).toBe(true);
+  for (const state of miss) expect(affectsBoardTasks(event, "dev", () => false, state)).toBe(false);
+  // A column that already holds the task still refreshes even if the transition leaves it.
+  expect(affectsBoardTasks(event, "dev", (id) => id === "99", "failed")).toBe(true);
+});
+
+test("boardsQuery fetches listBoards directly without redundant getSession calls", async () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: { location: { origin: "http://localhost" } },
+  });
+  const paths: string[] = [];
+  const fetchMock = spyOn(globalThis, "fetch").mockImplementation((async (request: RequestInfo | URL) => {
+    paths.push(new URL((request as Request).url).pathname);
+    return Response.json({ boards: [{ slug: "main", name: "Main" }] });
+  }) as typeof fetch);
+  try {
+    const query = boardsQuery("ob:user:ada", "acme");
+    const ctx = {
+      client: { invalidateQueries: mock(async () => {}) },
+      signal: new AbortController().signal,
+      queryKey: query.queryKey,
+      meta: undefined,
+    };
+    expect(await query.queryFn?.(ctx as unknown as Parameters<NonNullable<typeof query.queryFn>>[0])).toEqual({
+      boards: [{ slug: "main", name: "Main" }],
+    });
+    expect(paths).toEqual(["/api/x/orgs/acme/boards"]);
+  } finally {
+    fetchMock.mockRestore();
+    if (previous) Object.defineProperty(globalThis, "window", previous);
+    else Reflect.deleteProperty(globalThis, "window");
   }
 });

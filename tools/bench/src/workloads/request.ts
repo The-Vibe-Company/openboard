@@ -47,6 +47,24 @@ export async function send(
   };
 }
 
+export async function time<T>(instances: readonly Instance[], work: () => Promise<T>) {
+  const before = instances.map(({ counters }) => ({
+    statements: counters.statements,
+    roundTrips: counters.roundTrips,
+  }));
+  const started = performance.now();
+  const result = await work();
+  const ms = performance.now() - started;
+  let statements = 0;
+  let roundTrips = 0;
+  for (const [i, previous] of before.entries()) {
+    const counters = instances[i]?.counters ?? previous;
+    statements += counters.statements - previous.statements;
+    roundTrips += counters.roundTrips - previous.roundTrips;
+  }
+  return { cost: { ms, statements, roundTrips }, result };
+}
+
 /** The nearest-rank percentile `p` (0 to 100) of `values`, which must not be empty. */
 export function percentile(values: readonly number[], p: number): number {
   if (values.length === 0) throw new RangeError("no values to take a percentile of");
@@ -58,8 +76,8 @@ export function percentile(values: readonly number[], p: number): number {
 export type WorkloadName = "post" | "reply" | "channelRead" | "taskCreate" | "taskClaim" | "taskComplete";
 
 /** One workload's result: counters are the most any single run took (exact), times are in milliseconds. */
-export interface WorkloadResult {
-  readonly workload: WorkloadName;
+export interface WorkloadResult<Name extends string = WorkloadName> {
+  readonly workload: Name;
   readonly operation: string;
   readonly runs: number;
   readonly statements: number;
@@ -68,7 +86,11 @@ export interface WorkloadResult {
   readonly p99: number;
 }
 
-export function summarize(workload: WorkloadName, operation: string, costs: readonly Cost[]): WorkloadResult {
+export function summarize<Name extends string>(
+  workload: Name,
+  operation: string,
+  costs: readonly Cost[],
+): WorkloadResult<Name> {
   const times = costs.map(({ ms }) => ms);
   return {
     workload,

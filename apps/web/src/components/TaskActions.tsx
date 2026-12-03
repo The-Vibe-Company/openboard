@@ -70,7 +70,7 @@ function useTaskActionRunner(board: Board, channel?: string) {
         queryClient.invalidateQueries({ queryKey: boardKeys.allTasks(board) }),
         ...(channel
           ? [
-              queryClient.invalidateQueries({ queryKey: tasksQuery(board, channel).queryKey, exact: true }),
+              queryClient.invalidateQueries({ queryKey: tasksQuery(board, channel).queryKey }),
               queryClient.invalidateQueries({ queryKey: threadsQuery(board, channel).queryKey }),
             ]
           : []),

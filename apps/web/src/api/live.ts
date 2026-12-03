@@ -1,9 +1,12 @@
 import { type QueryClient, type QueryKey, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { BoardEvent, Client } from "@the-vibe-company/openboard";
 import { useEffect, useState } from "react";
+import { markBoardLiveHealth } from "../query-client.ts";
+import { affectedTaskStates, matchesBoardTaskKey, stateFilterMatches } from "./board-tasks.ts";
 import { boardKeys, channelsQuery, hasChannelChangesAfter, refreshThreadHead } from "./board.ts";
 import { browserClient } from "./client.ts";
-import { channelAllTasksQuery, taskActorsQuery, tasksQuery } from "./tasks.ts";
+import { parseBoardEvent } from "./live-events.ts";
+import { channelTaskCountsQuery, channelTerminalTasksQuery, TERMINAL_TASK_STATES, tasksQuery } from "./tasks.ts";
 import { threadKeys } from "./thread.ts";
 
 type Board = { org: string; board: string };
@@ -45,43 +48,6 @@ function boardEventsPath(board: Board) {
   return `/api/${encodeURIComponent(board.org)}/${encodeURIComponent(board.board)}/events`;
 }
 
-function parseBoardEvent(data: string): BoardEvent | undefined {
-  try {
-    const event = JSON.parse(data) as BoardEvent | null;
-    if (!event || typeof event.type !== "string" || typeof event.cursor !== "string" || !/^\d+$/.test(event.cursor)) {
-      return undefined;
-    }
-    if (typeof event.createdAt !== "string") return undefined;
-    return hasDisplayFields(event) ? event : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function hasDisplayFields(event: BoardEvent) {
-  if ("message" in event) {
-    const { message } = event;
-    const actor = message?.author?.name ?? message?.by?.actor;
-    return (
-      typeof message?.id === "string" &&
-      typeof message.thread === "string" &&
-      typeof message.channel === "string" &&
-      typeof message.text === "string" &&
-      (actor === undefined || typeof actor === "string")
-    );
-  }
-  if (event.type === "channel.created") {
-    return typeof event.payload?.channel === "string" && typeof event.payload.by?.actor === "string";
-  }
-  if (event.type === "actor.seen") {
-    return typeof event.payload?.name === "string" && typeof event.payload.handle === "string";
-  }
-  if (event.type === "watch.failed") {
-    return typeof event.payload?.error === "string" && typeof event.payload.thread === "string";
-  }
-  return true;
-}
-
 function notifyLiveListeners(board: Board, event: BoardEvent, invalidate: (key: QueryKey) => void) {
   const listeners = liveListeners.get(boardIdKey(board));
   if (!listeners) return;
@@ -90,6 +56,19 @@ function notifyLiveListeners(board: Board, event: BoardEvent, invalidate: (key: 
       listener(event, invalidate);
     } catch {
       // A broken subscriber must not interrupt delivery or cache refreshes.
+    }
+  }
+}
+
+function invalidateTerminalTasks(
+  board: Board,
+  channel: string,
+  addCached: (key: QueryKey) => void,
+  states?: ReturnType<typeof affectedTaskStates>,
+) {
+  for (const state of TERMINAL_TASK_STATES) {
+    if (!states || stateFilterMatches(state, states)) {
+      addCached(channelTerminalTasksQuery(board, channel, state).queryKey);
     }
   }
 }
@@ -111,14 +90,13 @@ function recordBoardEvent(
     return false;
   }
   if (!("message" in event) || !event.message) return false;
-  const { channel, thread, re } = event.message;
+  const { channel, thread, re, task } = event.message;
   if (event.type.startsWith("task.")) {
     threads.add(thread);
-    add(tasksQuery(board, channel).queryKey);
-    addCached(channelAllTasksQuery(board, channel).queryKey);
-    if (event.type === "task.claimed" || event.type === "task.assigned" || event.type === "task.created") {
-      add(taskActorsQuery(board, true).queryKey);
-    }
+    const states = affectedTaskStates(event);
+    if (stateFilterMatches("open", states)) add(tasksQuery(board, channel).queryKey);
+    addCached(channelTaskCountsQuery(board, channel).queryKey);
+    invalidateTerminalTasks(board, channel, addCached, states);
     addThreads(channel);
     return true;
   }
@@ -132,7 +110,7 @@ function recordBoardEvent(
     case "message.posted":
       if (re !== null) {
         threads.add(thread);
-        addCached(channelAllTasksQuery(board, channel).queryKey);
+        invalidateTerminalTasks(board, channel, addCached);
       }
       addThreads(channel, re === null);
       return true;
@@ -140,14 +118,15 @@ function recordBoardEvent(
       threads.add(thread);
       if (re === null) {
         addCached(tasksQuery(board, channel).queryKey);
-        addCached(channelAllTasksQuery(board, channel).queryKey);
+        invalidateTerminalTasks(board, channel, addCached, affectedTaskStates(event));
       }
       break;
     case "message.deleted":
     case "labels.changed":
       threads.add(thread);
       add(tasksQuery(board, channel).queryKey);
-      addCached(channelAllTasksQuery(board, channel).queryKey);
+      addCached(channelTaskCountsQuery(board, channel).queryKey);
+      invalidateTerminalTasks(board, channel, addCached, task ? affectedTaskStates(event) : undefined);
       break;
     default:
       return false;
@@ -211,6 +190,12 @@ function catchUpChannels(
       add(key);
       queue();
     });
+}
+
+function invalidateInactiveBoardTasks(board: Board, queries: Queries, event: BoardEvent, add: (key: QueryKey) => void) {
+  for (const [key] of queries.getQueriesData({ queryKey: boardKeys.allTasks(board), type: "inactive" })) {
+    if (matchesBoardTaskKey(key, event)) add(key);
+  }
 }
 
 function boardRefreshes(board: Board, queries: Queries, schedule: Schedule) {
@@ -281,6 +266,7 @@ function boardRefreshes(board: Board, queries: Queries, schedule: Schedule) {
       const event = parseBoardEvent(data);
       if (!event || event.type === "task.renewed") return;
       notifyLiveListeners(board, event, add);
+      invalidateInactiveBoardTasks(board, queries, event, add);
       if ("message" in event && event.message) channelPaths.add(event.message.channel);
       if (recordBoardEvent(event, board, add, threads, addCached, addThreads) || channelPaths.size || pending.size) {
         queue();
@@ -291,6 +277,15 @@ function boardRefreshes(board: Board, queries: Queries, schedule: Schedule) {
       cancel?.();
     },
   };
+}
+
+function openMode(
+  hasOpened: boolean,
+  needsRecovery: boolean,
+  reconnecting: boolean,
+): "initial" | "resume" | "recovery" {
+  if (needsRecovery || reconnecting) return "recovery";
+  return hasOpened ? "resume" : "initial";
 }
 
 export function followBoard(
@@ -306,17 +301,22 @@ export function followBoard(
   // Channel creation is a bookkeeping event and requires all=true.
   const path = `${boardEventsPath(board)}?all=true`;
   const refresh = boardRefreshes(board, queries, schedule);
+  const connection = Symbol(boardIdKey(board));
   let retryDelay = 1000;
   let disconnect = () => {};
   let cancelRetry: (() => void) | undefined;
   let cancelGrace: (() => void) | undefined;
   let reconnecting = false;
-  let recovery = false;
+  let hasOpened = false;
+  let needsRecovery = false;
 
   function start() {
     cancelRetry = undefined;
     const source = connect(path);
     function onOpen() {
+      const mode = openMode(hasOpened, needsRecovery, reconnecting);
+      hasOpened = true;
+      needsRecovery = false;
       cancelGrace?.();
       cancelGrace = undefined;
       if (reconnecting) {
@@ -324,21 +324,25 @@ export function followBoard(
         onReconnecting?.(false);
       }
       retryDelay = 1000;
-      refresh.onOpen(recovery);
-      recovery = true;
+      markBoardLiveHealth(board, connection, true);
+      if (mode !== "resume") refresh.onOpen(mode === "recovery");
     }
     function onError() {
-      recovery = true;
-      if (onReconnecting && !reconnecting) {
+      markBoardLiveHealth(board, connection, false);
+      const closed = source.readyState === source.CLOSED;
+      if (closed) needsRecovery = true;
+      if ((onReconnecting && !reconnecting) || (hasOpened && !closed && !needsRecovery)) {
         cancelGrace ??= schedule(() => {
           cancelGrace = undefined;
+          needsRecovery = true;
+          if (!onReconnecting || reconnecting) return;
           reconnecting = true;
           onReconnecting(true);
         }, 1000);
       }
       // EventSource handles transient errors and retains Last-Event-ID on its own reconnects.
       // A rejected handshake can close it permanently, so reopen and reconcile on success.
-      if (source.readyState !== source.CLOSED) return;
+      if (!closed) return;
       disconnect();
       cancelRetry = schedule(start, retryDelay);
       retryDelay = Math.min(retryDelay * 2, 30_000);
@@ -356,6 +360,7 @@ export function followBoard(
 
   start();
   return () => {
+    markBoardLiveHealth(board, connection, false);
     if (cancelRetry) cancelRetry();
     else disconnect();
     cancelGrace?.();

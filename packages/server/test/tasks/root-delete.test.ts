@@ -56,6 +56,8 @@ test.each(["ready", "claimed", "failed", "completed", "canceled"])("deleting a %
         },
       ],
     });
+    const threads = await call(app, "GET", `/threads?channel=dev/&label=board.task=${finalState}`);
+    expect(await threads.json()).toMatchObject({ threads: [{ message: { id: "2", deleted: true } }] });
     expect((await call(app, "POST", `${path}/claim`)).ok).toBe(false);
   } finally {
     await app.close();

@@ -21,7 +21,7 @@ import { recoverGrant } from "./errors.ts";
 import { validate } from "./input.ts";
 import { limitStream, limitWrite, type RequestLimits } from "./limits.ts";
 import type { Pipeline } from "./pipeline.ts";
-import { operationResponse } from "./respond.ts";
+import { conditionalJson, mergeVary, operationResponse } from "./respond.ts";
 import type { BoardPath } from "./scope.ts";
 
 export type BoardOperation = Extract<(typeof operations)[number], { readonly scope: "board" }>;
@@ -84,9 +84,12 @@ const NO_STORE_BOARD_OPS = new Set([
   "getConnectionPolicy",
 ]);
 
+const ETAG_BOARD_OPS = new Set(["listChannels", "listActors", "countTasks", "listThreads", "listTasks"]);
+const BOARD_READ_VARY = ["Authorization", "Cookie", PROFILE_HEADER, CAN_HEADER] as const;
+
 function applyBoardHeaders(operation: BoardOperation, response: Response): Response {
   if (NO_STORE_BOARD_OPS.has(operation.name)) response.headers.set("cache-control", "no-store");
-  if (operation.eventStream) response.headers.set("vary", "Accept");
+  if (operation.eventStream) mergeVary(response.headers, "Accept");
   return response;
 }
 
@@ -182,5 +185,9 @@ export async function runBoard(
   }
   const input = boardInput(operation, raw, by);
   const output = await handlerOf(operation)(await context(input), input).catch(recoverGrant(operation, input));
-  return applyBoardHeaders(operation, operationResponse(operation, output));
+  const response =
+    request.method === "GET" && ETAG_BOARD_OPS.has(operation.name)
+      ? conditionalJson(output, request, 200, BOARD_READ_VARY)
+      : operationResponse(operation, output);
+  return applyBoardHeaders(operation, response);
 }

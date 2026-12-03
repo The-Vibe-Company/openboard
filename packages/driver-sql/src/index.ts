@@ -62,6 +62,10 @@ import projectionJobGuards from "../migrations/0060-reproject-job-guards.sql" wi
 import actorSightingsIndex from "../migrations/0061-actor-sightings-index.sql" with { type: "text" };
 import tasksStateIndex from "../migrations/0062-tasks-state-index.sql" with { type: "text" };
 import perfHotpathIndexes from "../migrations/0063-perf-hotpath-indexes.sql" with { type: "text" };
+import pgTrgmExtension from "../migrations/0064-pg-trgm-extension.sql" with { type: "text" };
+import searchAndSubtreeIndexes from "../migrations/0065-search-and-subtree-indexes.sql" with { type: "text" };
+import messageSearchTerms from "../migrations/0066-message-search-terms.sql" with { type: "text" };
+import backfillMessageSearchTerms from "../migrations/0067-backfill-message-search-terms.sql" with { type: "text" };
 import type { Db, Dialect } from "./db.ts";
 import { checkSchema } from "./readiness.ts";
 import { accountView } from "./views/accounts.ts";
@@ -189,6 +193,10 @@ export const migrations: readonly Migration[] = Object.freeze([
   { version: 61, name: "0061-actor-sightings-index", sql: actorSightingsIndex },
   { version: 62, name: "0062-tasks-state-index", sql: tasksStateIndex },
   { version: 63, name: "0063-perf-hotpath-indexes", sql: perfHotpathIndexes },
+  { version: 64, name: "0064-pg-trgm-extension", sql: pgTrgmExtension },
+  { version: 65, name: "0065-search-and-subtree-indexes", sql: searchAndSubtreeIndexes },
+  { version: 66, name: "0066-message-search-terms", sql: messageSearchTerms },
+  { version: 67, name: "0067-backfill-message-search-terms", sql: backfillMessageSearchTerms },
 ]);
 
 /** The store's views over one engine: the driver adds its connection, lock and lifecycle. */

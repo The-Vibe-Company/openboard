@@ -1,5 +1,8 @@
 import { migrations, splitStatements } from "@openboard/driver-sql";
 import type { SQL } from "bun";
+
+import { backfillMessageSearchTerms } from "./backfill-search-terms.ts";
+
 import { buildIndex, concurrentIndexes } from "./concurrent-indexes.ts";
 
 /**
@@ -35,6 +38,12 @@ export async function migrate(sql: SQL, now: number, onApplied?: (name: string) 
       for (const index of indexes) {
         await buildIndex(sql, index);
       }
+      await analyzeLatest(sql, version === latest);
+      await record(sql, version, now);
+      ran = true;
+    } else if (name === "0067-backfill-message-search-terms") {
+      if (await applied(sql, version)) continue;
+      await backfillMessageSearchTerms(sql, ddl);
       await analyzeLatest(sql, version === latest);
       await record(sql, version, now);
       ran = true;

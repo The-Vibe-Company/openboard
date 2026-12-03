@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { channelFilter, decideEdit, messages, textPattern } from "@openboard/core";
+import { channelFilter, decideDelete, decideEdit, messages, textPattern } from "@openboard/core";
 import type { BoardView, Store } from "../../src/index.ts";
 import { type OpenStore, testScope } from "../index.ts";
 
@@ -226,6 +226,24 @@ function searchTests(localBoard: () => Promise<BoardView>): void {
 
   test("lists the threads of a channel and every channel under it, a page at a time", async () => {
     await checkSubtree(await localBoard());
+  });
+
+  test("lists deleted subtree roots and can still find a live reply by its text", async () => {
+    const board = await localBoard();
+    const root = await post(board, "dev/nested", "root text");
+    await reply(board, Number(root.id), "live reply text");
+    await board.write(async (writer) => {
+      const target = await writer.message(Number(root.id));
+      await writer.append(decideDelete({ head: writer.head, target }, { id: root.id }, { by, now: at }));
+    });
+    const { channel, under } = channelFilter("dev/");
+    expect((await board.listThreads(channel, [], { under, text: textPattern("") })).threads).toMatchObject([
+      { message: { id: root.id, deleted: true } },
+    ]);
+    expect((await board.listThreads(channel, [], { under, text: textPattern("live reply") })).threads).toMatchObject([
+      { message: { id: root.id, deleted: true } },
+    ]);
+    expect((await board.listThreads(channel, [], { under, text: textPattern("root text") })).threads).toEqual([]);
   });
 
   test("finds threads by a root or a reply that mentions an actor ID or an agent under it", async () => {
