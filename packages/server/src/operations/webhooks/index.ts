@@ -22,7 +22,7 @@ import {
   webhookOutcome,
   webhookPing,
 } from "@openboard/core";
-import { type BoardWriter, type WebhookRecord } from "@openboard/ports";
+import type { BoardWriter, WebhookRecord } from "@openboard/ports";
 import {
   allowedEverywhere,
   allowedThroughout,
