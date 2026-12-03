@@ -205,8 +205,8 @@ test("refreshes the header when another tab changes the account during an organi
     await page.goto(`${server.url}/acme/main`);
     const header = page.getByRole("banner");
     const userMenu = header.getByRole("button", { name: "User menu" });
-    await expect(userMenu).toHaveText("lin");
     await header.getByRole("button", { name: "Switch organization: acme" }).click();
+    await expect(userMenu).toHaveText("lin");
     await expect(header.getByRole("link", { name: "Studio" })).toBeVisible();
     await expect(header.getByRole("link", { name: "Acme" })).toHaveCount(0);
   } finally {

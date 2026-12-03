@@ -1,8 +1,15 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import type { ThreadFilters, ThreadSummary } from "../api/board.ts";
-import { channelAllTasksQuery, matchesTask, type TaskActor, taskActorsQuery, tasksQuery } from "../api/tasks.ts";
+import {
+  channelTaskCountsQuery,
+  channelTerminalTasksQuery,
+  matchesTask,
+  type TaskActor,
+  taskActorsQuery,
+  tasksQuery,
+} from "../api/tasks.ts";
 import { markdownPreview } from "../markdown.ts";
 import { TaskStateBadge } from "./TaskState.tsx";
 import "./TaskList.css";
@@ -13,20 +20,34 @@ const DONE_INCREMENT = 15;
 
 type Board = { org: string; board: string };
 
-export function useChannelTasks(board: Board, channel: string, filters?: ThreadFilters) {
+export function useChannelTasks(board: Board, channel: string, filters?: ThreadFilters, includeDone = false) {
   const query = useInfiniteQuery(tasksQuery(board, channel));
-  const allTasks = useQuery(channelAllTasksQuery(board, channel));
-  const open = query.data?.pages.flatMap((page) => page.tasks) ?? [];
-  const all = allTasks.data?.tasks ?? open;
-  const terminal = ["completed", "failed", "canceled"];
-  const done = all.filter(({ message }) => terminal.includes(message.task?.state ?? "")).reverse();
-  const loaded = [...new Map([...open, ...all].map((row) => [row.message.id, row])).values()];
-  const visibleOpen = filters ? loaded.filter((row) => !done.includes(row) && matchesTask(row, filters)) : open;
+  const counts = useQuery(channelTaskCountsQuery(board, channel));
+  const terminal = (state: "completed" | "failed" | "canceled") => ({
+    ...channelTerminalTasksQuery(board, channel, state),
+    enabled: includeDone && (counts.data ? counts.data[state] > 0 : counts.isError),
+  });
+  const completed = useQuery(terminal("completed"));
+  const failed = useQuery(terminal("failed"));
+  const canceled = useQuery(terminal("canceled"));
+  const open = useMemo(() => query.data?.pages.flatMap((page) => page.tasks) ?? [], [query.data]);
+  const done = useMemo(() => {
+    if (!includeDone) return [];
+    const rows = [...(completed.data?.tasks ?? []), ...(failed.data?.tasks ?? []), ...(canceled.data?.tasks ?? [])];
+    const latest = new Map<string, ThreadSummary>();
+    for (const row of rows) {
+      const prev = latest.get(row.message.id);
+      if (!prev || prev.message.version < row.message.version) latest.set(row.message.id, row);
+    }
+    return [...latest.values()].sort((a, b) => b.message.version - a.message.version);
+  }, [includeDone, completed.data, failed.data, canceled.data]);
+  const doneCount = counts.data ? counts.data.completed + counts.data.failed + counts.data.canceled : done.length;
+  const visibleOpen = filters ? open.filter((row) => matchesTask(row, filters)) : open;
   const visibleDone = filters ? done.filter((row) => matchesTask(row, filters)) : done;
-  const hasTasks = open.length + done.length > 0;
+  const hasTasks = open.length + doneCount > 0;
   const count = query.hasNextPage ? `${open.length}+` : open.length;
-  const ready = query.isSuccess && allTasks.isSuccess;
-  return { open: visibleOpen, done: visibleDone, count, hasTasks, query, ready };
+  const ready = query.isSuccess && counts.isSuccess;
+  return { open: visibleOpen, done: visibleDone, doneCount, count, hasTasks, query, ready };
 }
 
 type TaskListProps = {
@@ -153,12 +174,12 @@ export function channelTaskLists(
   select: (filter: TaskFilter) => void,
   manage: (filter: TaskFilter) => void,
 ) {
-  const { open, done, query } = tasks;
-  const showOpen = filter ? filter !== "Done" : open.length > 0 || done.length > 0 || query.isError;
+  const { open, done, doneCount, query } = tasks;
+  const showOpen = filter ? filter !== "Done" : open.length > 0 || doneCount > 0 || query.isError;
   const manageTasks = filter ? undefined : () => manage("Open");
-  const history = !filter && done.length > 0 && (
+  const history = !filter && doneCount > 0 && (
     <div className="channel-task-history">
-      ✓ {done.length} completed in #{channel} ·{" "}
+      ✓ {doneCount} completed in #{channel} ·{" "}
       <button type="button" onClick={() => manage("Done")}>
         View history →
       </button>

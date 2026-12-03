@@ -1,9 +1,12 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { createRouter, RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { createWebQueryClient } from "./query-client.ts";
 import { routeTree } from "./routeTree.gen.ts";
 import "./styles.css";
+
+const queryClient = createWebQueryClient();
 
 const router = createRouter({
   routeTree,
@@ -21,7 +24,7 @@ if (!root) throw new Error("Missing OpenBoard root");
 
 createRoot(root).render(
   <StrictMode>
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
     </QueryClientProvider>
   </StrictMode>,

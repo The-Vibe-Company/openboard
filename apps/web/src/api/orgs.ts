@@ -28,19 +28,14 @@ export const organizationsQuery = (principal: string) =>
 export const boardsQuery = (principal: string, org: string) =>
   queryOptions({
     queryKey: ["organization-boards", org, principal],
-    queryFn: async ({ client, signal }) => {
-      const browser = browserClient(window.location.origin);
-      // A session cookie can change in another tab while the header still shows the old identity.
-      const checkSession = async () => {
-        const session = await browser.getSession({}, { signal });
-        checkPrincipal(client, principal, session.person?.principal);
-      };
-      await checkSession();
-      try {
-        return await browser.listBoards({ org }, { signal });
-      } finally {
-        await checkSession();
-      }
-    },
+    queryFn: ({ client, signal }) =>
+      browserClient(window.location.origin)
+        .listBoards({ org }, { signal })
+        .catch((error: unknown) => {
+          if (error instanceof BoardError && (error.code === "unauthorized" || error.code === "not_found")) {
+            void client.invalidateQueries(sessionQuery);
+          }
+          throw error;
+        }),
     retry: false,
   });
