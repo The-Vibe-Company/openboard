@@ -75,15 +75,13 @@ export async function validateBlocks(writer: BoardWriter, text: string): Promise
   const found = findBlocks(text);
   if (!found.length) return [];
   const schemas = new Map(builtInSchemas().map(({ id, schema }) => [id, schema]));
-  const blocks: MessageBlock[] = [];
-  for (const fence of found) {
+  const ids = [...new Set(found.flatMap(({ id, problem }) => (problem === undefined && !schemas.has(id) ? [id] : [])))];
+  for (const { id, schema } of await writer.schemas(ids)) schemas.set(id, schema);
+  return found.map((fence) => {
     const block = blockData(fence);
-    const schema = schemas.get(fence.id) ?? (await writer.schema(fence.id))?.schema;
-    checkBlock(fence.id, block, schema);
-    if (schema) schemas.set(fence.id, schema);
-    blocks.push(block);
-  }
-  return blocks;
+    checkBlock(fence.id, block, schemas.get(fence.id));
+    return block;
+  });
 }
 
 function postAnswer(message: Message) {
@@ -184,6 +182,13 @@ export async function resolvePostMentions(
   if (handles.size === 0 || channel === undefined) return undefined;
   // A writer that cannot read the channel looks no one up, but its handles stay recorded as mentions of no one.
   if (!canReadChannel(ctx.by, channel)) return messages.settleMentions(text, handles, []);
+  const { handles: safeHandles, actors } = await loadMentionCandidates(writer, ctx, { handles, scoped });
+  const settled = messages.settleMentions(text, safeHandles, actors);
+  if (thread === undefined || !settled.mentions.some(({ candidates }) => candidates.length > 1)) return settled;
+  return messages.settleMentions(text, safeHandles, actors, await writer.threadWriters(thread));
+}
+
+async function loadMentionCandidates(writer: BoardWriter, ctx: BoardContext, { handles, scoped }: MentionVisibility) {
   const candidates = await writer.mentionActors(handles);
   const visible = scoped && (await writer.unchangedMentionEvidence(scoped));
   const actors = visible ? candidates.filter(({ id }) => visible.has(id)) : candidates;
@@ -194,9 +199,24 @@ export async function resolvePostMentions(
     const { handle, name } = authorOf(ctx.by);
     actors.push({ id: ctx.by.actor, handle, name });
   }
-  const settled = messages.settleMentions(text, safeHandles, actors);
-  if (thread === undefined || !settled.mentions.some(({ candidates }) => candidates.length > 1)) return settled;
-  return messages.settleMentions(text, safeHandles, actors, await writer.threadWriters(thread));
+  return { handles: safeHandles, actors };
+}
+
+export async function loadBatchMentions(
+  writer: BoardWriter,
+  ctx: BoardContext,
+  channel: string,
+  visibility: MentionVisibility,
+): Promise<(text: string, handles: ReadonlySet<string>) => Parameters<typeof messages.decidePost>[3]> {
+  const directory =
+    visibility.handles.size && canReadChannel(ctx.by, channel)
+      ? await loadMentionCandidates(writer, ctx, visibility)
+      : undefined;
+  return (text: string, handles: ReadonlySet<string>) => {
+    if (handles.size === 0) return undefined;
+    const safe = directory ? new Set([...handles].filter((handle) => directory.handles.has(handle))) : handles;
+    return messages.settleMentions(text, safe, directory?.actors ?? []);
+  };
 }
 
 export const editMessageHandler: Handler<typeof editMessage> = async (ctx, input) => {

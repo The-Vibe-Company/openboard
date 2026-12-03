@@ -150,8 +150,8 @@ export interface OrgView extends RateView, OrgLogMaintenance, OrgExports {
 export interface PlatformView extends RateView, OidcKeyStore, OperatorReads, OperatorWrites, DeviceView, Compaction {
   /** Atomically rebuild a board’s folds. Startup can skip boards already at the release version. */
   reprojectBoard(keys: BoardKeys, onlyIfStale?: boolean): Promise<{ events: number; projection: number } | null>;
-  /** Reclaim one bounded batch of expired rows per retention predicate across the installation. */
-  sweepExpired(now: number): Promise<void>;
+  /** Reclaim expired rows in bounded batches. Request activity sweeps only rates and tombstoned jobs. */
+  sweepExpired(now: number, scope?: "rates-and-jobs"): Promise<void>;
   /** At startup, enqueue board-scoped work for any rows still missing their organization. */
   queueBoardOrgBackfill(now: number, signal?: AbortSignal): Promise<void>;
   /** Maintenance scan of unpurged organization IDs with unshipped events in ascending order. */
@@ -220,6 +220,7 @@ export interface BoardWriter
     AttachmentReads {
   readonly head: number;
   schema(id: string): Promise<SchemaView | null>;
+  schemas(ids: readonly string[]): Promise<SchemaView[]>;
   schemaCount(): Promise<number>;
   nextSchedule(): Promise<number>;
   /** Read the schedule at this board-local ID under the write lock. */
@@ -365,7 +366,7 @@ export interface BoardView
   findFilterActors(
     author?: string,
     mention?: { readonly id: string; readonly handle?: string },
-  ): Promise<Pick<Actor, "id" | "kind" | "handle">[]>;
+  ): Promise<{ head: number; actors: Pick<Actor, "id" | "kind" | "handle">[] }>;
   /** Every actor the board has seen write, by handle then ID, and the board head at the time of the read. */
   listActors(): Promise<{ actors: Actor[]; head: number }>;
   /** The channel's first `limit` messages after `after`, or its latest `limit`, oldest first. Null if `after` exceeds the board head. */

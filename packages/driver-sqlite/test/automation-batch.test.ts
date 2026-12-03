@@ -71,7 +71,7 @@ test("automation matching shares statements across a multi-event append", async 
     expect(statements).toBe(27); // Previously 51 for the same append.
     const deliveries = (
       await Promise.all([first, second].map(({ webhook }) => board.webhookDeliveries(webhook.id, { limit: 10 })))
-    ).flat();
+    ).flatMap(({ deliveries }) => deliveries);
     expect(deliveries).toHaveLength(6);
     const lease = { instanceId: "test", claimedAt: at };
     // A stable event sort retains subscription order within each event.
@@ -120,13 +120,13 @@ test("automation observes config and actor changes in sequence and rolls back wi
       });
     await expect(write(true)).rejects.toThrow("abort automation");
     for (const record of [first, second]) {
-      expect(await board.webhookDeliveries(record.webhook.id, { limit: 10 })).toEqual([]);
+      expect((await board.webhookDeliveries(record.webhook.id, { limit: 10 })).deliveries).toEqual([]);
     }
     expect(await store.jobs.dueMetrics([WEBHOOK_DELIVERY_JOB], at)).toMatchObject([{ count: 0 }]);
     expect(await pullMatches(board)).toEqual([]);
     const [initial, next, renamed] = await write(false);
-    expect(await board.webhookDeliveries(first.webhook.id, { limit: 10 })).toHaveLength(1);
-    expect(await board.webhookDeliveries(second.webhook.id, { limit: 10 })).toHaveLength(2);
+    expect((await board.webhookDeliveries(first.webhook.id, { limit: 10 })).deliveries).toHaveLength(1);
+    expect((await board.webhookDeliveries(second.webhook.id, { limit: 10 })).deliveries).toHaveLength(2);
     expect(await store.jobs.dueMetrics([WEBHOOK_DELIVERY_JOB], at)).toMatchObject([{ count: 2 }]);
     const matches = await pullMatches(board);
     expect(matches.map(({ id, watcher }) => [id, watcher])).toEqual([

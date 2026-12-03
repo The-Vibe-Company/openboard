@@ -4,6 +4,8 @@ import {
   interruptTestWrites,
   postgresDriver,
   removeLatestTestMigration,
+  type StatementCounter,
+  statementCounter,
 } from "@openboard/driver-postgres";
 import { type Catalog, postgresCatalog, postgresPurgeFixture } from "@openboard/driver-postgres/catalog";
 import { sqliteDriver } from "@openboard/driver-sqlite";
@@ -47,9 +49,25 @@ export type TestStore = Store & {
  * a migrated template. The Postgres store connects on its first use, so `makeApp()` stays synchronous; a database that
  * cannot be reached fails that use, never skips it.
  */
-export function openStore(now: () => number): TestStore {
+export function openStore(now: () => number, counter?: StatementCounter): TestStore {
   const url = postgresTestUrl();
-  return url ? postgresStore(url, now) : sqliteDriver({ memory: true }, now);
+  return url
+    ? postgresStore(url, now, counter)
+    : sqliteDriver(
+        { memory: true },
+        now,
+        counter && {
+          get statements() {
+            return counter.statements;
+          },
+          count: () => counter.count(true),
+        },
+      );
+}
+
+export function openCountedStore(now: () => number) {
+  const counter = statementCounter();
+  return { store: openStore(now, counter), counter };
 }
 
 export function restartableStore(now: () => number): { open(): TestStore; cleanup(): void } {
@@ -70,6 +88,7 @@ export function openSnapshotStore(now: () => number) {
 function postgresStore(
   url: string,
   now: () => number,
+  counter?: StatementCounter,
 ): TestStore & ReturnType<typeof postgresPurgeFixture> & { sibling(): Store } {
   // Without a run's template, the store migrates its own and drops it with its database.
   const shared = run;
@@ -89,7 +108,7 @@ function postgresStore(
   };
   const instances: Store[] = [];
   const instance = (): Store => {
-    const store = driverOn(async () => postgresDriver({ url: (await created()).url }, now));
+    const store = driverOn(async () => postgresDriver({ url: (await created()).url }, now, counter));
     instances.push(store);
     return store;
   };

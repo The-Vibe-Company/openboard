@@ -22,7 +22,7 @@ import {
   webhookOutcome,
   webhookPing,
 } from "@openboard/core";
-import { type BoardWriter, WEBHOOK_DELIVERY_JOB, type WebhookRecord } from "@openboard/ports";
+import type { BoardWriter, WebhookRecord } from "@openboard/ports";
 import {
   allowedEverywhere,
   allowedThroughout,
@@ -273,11 +273,7 @@ export const updateWebhookHandler: Handler<typeof updateWebhook> = async (ctx, {
     await writer.append([
       { ...audit(ctx, writer.head + 1, now), type: "ob.webhook.updated", payload: { webhook, secretId } },
     ]);
-    if (enabled && !current.enabled) {
-      for (const delivery of await writer.waitingWebhookDeliveries(id)) {
-        await writer.enqueue(WEBHOOK_DELIVERY_JOB, Math.max(now, delivery.nextAt), { id: delivery.id });
-      }
-    }
+    if (enabled && !current.enabled) await writer.resumeWebhookDeliveries(id, now);
     return secret === undefined ? { webhook } : { webhook, secret };
   });
 };

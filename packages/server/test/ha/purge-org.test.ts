@@ -1,15 +1,17 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { type BoardKeys, PURGE_ORG_JOB, SCHEDULE_SEND_JOB, type Store } from "@openboard/ports";
+import { BLOB_GC_JOB, type BoardKeys, PURGE_ORG_JOB, SCHEDULE_SEND_JOB, type Store } from "@openboard/ports";
 import { testOrgScope, testScope } from "@openboard/ports/testkit";
 import { createApp, maintenanceJobs } from "../../src/index.ts";
 import { type Seeded, seed, signIn, type Tenant } from "../isolation/seed.ts";
 import { LOCAL_OWNER, NOW, PUBLIC_URL } from "../support/app.ts";
 import { openSnapshotStore } from "../support/drivers.ts";
 import { postgresTestUrl } from "../support/env.ts";
+import { fixtureFor, keysFor } from "./ship-fixture.ts";
 
 const day = 86_400_000;
 const due = NOW + day * 30;
+const rateWindow = NOW + 60 * day;
 const hosted = postgresTestUrl() !== undefined;
 
 function clockFor(instances: number) {
@@ -111,8 +113,8 @@ async function seedSibling(
   const dependent = await task("Dependent");
   // This fold exists before the dependency operation ships.
   await store.seedTaskNeed(keys, dependent, needed);
-  await store.org(testOrgScope(keys.orgId)).takeRate("purge-fixture", 1, day, NOW);
-  await store.board(testScope(keys)).takeRate("purge-fixture", 1, day, NOW);
+  await store.org(testOrgScope(keys.orgId)).takeRate("purge-fixture", 1, rateWindow, NOW);
+  await store.board(testScope(keys)).takeRate("purge-fixture", 1, rateWindow, NOW);
   return keys;
 }
 
@@ -153,7 +155,7 @@ for (const legacy of [false, true]) {
     if (legacy) await store.simulateLegacyDeletion(deletedKeys.orgId);
     const other = await store.platform().findBoard(b.org, b.board);
     if (!other) throw new Error("missing surviving board");
-    await store.org(testOrgScope(other.orgId)).takeRate("purge-fixture", 1, day, NOW);
+    await store.org(testOrgScope(other.orgId)).takeRate("purge-fixture", 1, rateWindow, NOW);
     const completed: string[] = [];
     const polls: string[] = [];
     const first = runner(store, "one", clock, completed, polls);
@@ -213,3 +215,64 @@ for (const legacy of [false, true]) {
     }
   });
 }
+
+test("purge commits a bounded batch and another lease resumes with the restore fence intact", async () => {
+  const store = openSnapshotStore(() => NOW);
+  const { app, a, send } = await fixtureFor(store, false);
+  try {
+    const keys = await keysFor(store, "alpha", "main");
+    const org = store.org(testOrgScope(keys.orgId));
+    const purges = async () => (await store.tenantRows(keys)).rows.jobs ?? [];
+    const prefixes: string[] = [];
+    await store.board(testScope(keys)).write(async (writer) => {
+      for (let i = 0; i < 1001; i++) await writer.enqueue("purge-backlog", NOW, {});
+    });
+    expect((await send("/api/x/orgs/alpha/delete", a)).status).toBe(200);
+    const lease = { instanceId: "first", claimedAt: due };
+    const { job } = await store.jobs.claim([PURGE_ORG_JOB], lease);
+    if (!job) throw new Error("missing purge job");
+    const deleteBackup = async () => {
+      prefixes.push("purged");
+    };
+    expect(await org.purgeOrg(keys.boardId, job.id, lease, due, deleteBackup)).toBe(false);
+    const remaining = await purges();
+    expect(remaining.some(({ kind }) => kind === "purge-backlog")).toBe(true);
+    const continuation = remaining.find(({ kind }) => kind === PURGE_ORG_JOB);
+    expect(JSON.parse(String(continuation?.payload))).toMatchObject({ purgeStarted: true, storageCleared: true });
+    expect(await org.purgeOrg(keys.boardId, job.id, lease, due, deleteBackup)).toBe(false);
+    const resumed = { instanceId: "second", claimedAt: due };
+    const { job: next } = await store.jobs.claim([PURGE_ORG_JOB], resumed);
+    if (!next) throw new Error("missing continuation");
+    expect(next.id).not.toBe(job.id);
+    expect(await org.purgeOrg(keys.boardId, next.id, resumed, due, deleteBackup)).toBe(true);
+    expect(prefixes).toEqual(["purged"]);
+    expect(Object.values((await store.tenantRows(keys)).rows).flat()).toEqual([]);
+  } finally {
+    await app.close();
+  }
+});
+
+test("deleting a board cancels its schedules and preserves its blob cleanup and sibling jobs", async () => {
+  const store = openSnapshotStore(() => NOW);
+  const { app, a, send } = await fixtureFor(store, false);
+  try {
+    expect((await send("/api/x/orgs/alpha/boards", a, { slug: "ops", name: "Ops" })).status).toBe(201);
+    const main = await keysFor(store, "alpha", "main");
+    const ops = await keysFor(store, "alpha", "ops");
+    for (const keys of [main, ops]) {
+      await store.board(testScope(keys)).write(async (writer) => {
+        await writer.enqueue(SCHEDULE_SEND_JOB, due, {});
+        await writer.enqueue(BLOB_GC_JOB, due, {});
+      });
+    }
+    expect((await send("/api/x/orgs/alpha/boards/ops/delete", a)).status).toBe(200);
+    const { rows } = await store.tenantRows(main, [ops.boardId]);
+    const jobs = rows.jobs ?? [];
+    expect(jobs.filter(({ kind }) => kind === SCHEDULE_SEND_JOB).map(({ board_id }) => Number(board_id))).toEqual([
+      main.boardId,
+    ]);
+    expect(jobs.filter(({ kind }) => kind === BLOB_GC_JOB)).toHaveLength(2);
+  } finally {
+    await app.close();
+  }
+});

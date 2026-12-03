@@ -53,7 +53,7 @@ export interface LogSegment {
 }
 
 export interface OrgLogMaintenance {
-  /** Consume the purge lease and remove the soft-deleted organization’s data atomically. */
+  /** Purge a bounded batch. Queue another batch if needed and report whether the purge is complete. */
   purgeOrg(
     boardId: number,
     jobId: string,

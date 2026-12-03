@@ -4,10 +4,15 @@ import type { Db, Dialect, Row } from "../../db.ts";
 import { query, sql } from "../../sql.ts";
 
 import { codePointOrder } from "../channels.ts";
+import { needIds } from "../tasks/tasks.ts";
 
 export const schemaStatements = {
   schemaById: sql`SELECT id, name, version, description, schema, by, at FROM schemas
     WHERE org_id = ${"orgId"} AND board_id = ${"boardId"} AND id = ${"id"}`,
+  schemasById: sql<"ids" | "orgId" | "boardId">`WITH input AS (SELECT CAST(${"ids"} AS TEXT) AS ids)
+    SELECT s.id, s.name, s.version, s.description, s.schema, s.by, s.at
+    FROM input CROSS JOIN ${needIds} AS wanted JOIN schemas s ON s.id = wanted.value
+    WHERE s.org_id = ${"orgId"} AND s.board_id = ${"boardId"}`,
   listSchemas: sql`SELECT id, name, version, description, schema, by, at FROM schemas
     WHERE org_id = ${"orgId"} AND board_id = ${"boardId"} ORDER BY name${codePointOrder}, version`,
   schemaCount: sql`SELECT COUNT(*) AS count FROM schemas
@@ -42,9 +47,19 @@ export function schemaReads(db: Db, dialect: Dialect, keys: BoardKeys): Pick<Boa
   };
 }
 
-export function schemaWriter(db: Db, dialect: Dialect, keys: BoardKeys): Pick<BoardWriter, "schema" | "schemaCount"> {
+export function schemaWriter(
+  db: Db,
+  dialect: Dialect,
+  keys: BoardKeys,
+): Pick<BoardWriter, "schema" | "schemas" | "schemaCount"> {
   return {
     schema: schemaReads(db, dialect, keys).schema,
+    async schemas(ids) {
+      if (!ids.length) return [];
+      return (await query(db, dialect, schemaStatements.schemasById, { ...keys, ids: JSON.stringify(ids) })).map(
+        rowSchema,
+      );
+    },
     async schemaCount() {
       const [row] = await query(db, dialect, schemaStatements.schemaCount, keys);
       return Number(row?.count ?? 0);

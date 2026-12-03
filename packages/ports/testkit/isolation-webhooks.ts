@@ -1,9 +1,10 @@
 import { expect } from "bun:test";
-import type { BoardWebhookWriter } from "../src/webhooks/index.ts";
+import type { Store } from "../src/index.ts";
+import { type BoardWebhookWriter, WEBHOOK_DELIVERY_JOB } from "../src/webhooks/index.ts";
 import { at, type StoreTenant } from "./isolation-seed.ts";
 import { seedWebhook } from "./store/webhooks.test-suite.ts";
 
-type WebhookCase = (a: StoreTenant, b: StoreTenant) => Promise<unknown>;
+type WebhookCase = (a: StoreTenant, b: StoreTenant, store: Store) => Promise<unknown>;
 
 export const webhookWriterCases: Record<keyof BoardWebhookWriter, WebhookCase> = {
   webhooks: async (a) => {
@@ -18,8 +19,11 @@ export const webhookWriterCases: Record<keyof BoardWebhookWriter, WebhookCase> =
     const [foreign] = await b.board.webhooks();
     if (!foreign) throw new Error("missing foreign webhook");
     const id = foreign.webhook.id;
-    expect(await b.board.webhookDeliveries(id, { limit: 1 })).toHaveLength(1);
-    expect(await a.board.write((writer) => writer.webhookDeliveries(id, { limit: 1 }))).toEqual([]);
+    expect((await b.board.webhookDeliveries(id, { limit: 1 })).deliveries).toHaveLength(1);
+    expect(await a.board.write((writer) => writer.webhookDeliveries(id, { limit: 1 }))).toEqual({
+      record: null,
+      deliveries: [],
+    });
   },
   webhookQuota: async (a) => expect(await a.board.write((writer) => writer.webhookQuota())).toBeNull(),
   storeWebhookSecret: (a) => seedWebhook(a.board, a.marker, a.actor),
@@ -38,16 +42,19 @@ export const webhookWriterCases: Record<keyof BoardWebhookWriter, WebhookCase> =
     const [foreign] = await b.board.webhooks();
     if (!foreign) throw new Error("missing foreign webhook");
     const { id } = foreign.webhook;
-    const [delivery] = await b.board.webhookDeliveries(id, { limit: 1 });
+    const [delivery] = (await b.board.webhookDeliveries(id, { limit: 1 })).deliveries;
     if (!delivery) throw new Error("missing foreign delivery");
     expect(await a.board.write((writer) => writer.retryWebhookDelivery(id, delivery.id, at))).toBe("missing");
   },
-  waitingWebhookDeliveries: async (a, b) => {
+  resumeWebhookDeliveries: async (a, b, store) => {
     const [foreign] = await b.board.webhooks();
     if (!foreign) throw new Error("missing foreign webhook");
-    const id = foreign.webhook.id;
-    expect(await b.board.write((writer) => writer.waitingWebhookDeliveries(id))).toHaveLength(1);
-    expect(await a.board.write((writer) => writer.waitingWebhookDeliveries(id))).toEqual([]);
+    const { id } = foreign.webhook;
+    const jobs = () => store.jobs.dueMetrics([WEBHOOK_DELIVERY_JOB], at);
+    await a.board.write((writer) => writer.resumeWebhookDeliveries(id, at));
+    expect(await jobs()).toMatchObject([{ count: 0 }]);
+    await b.board.write((writer) => writer.resumeWebhookDeliveries(id, at));
+    expect(await jobs()).toMatchObject([{ count: 1 }]);
   },
   webhookDeliveryChannels: async (a, b) => {
     const [foreign] = await b.board.webhooks();

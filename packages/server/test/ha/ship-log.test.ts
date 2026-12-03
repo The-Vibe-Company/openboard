@@ -160,3 +160,61 @@ if (postgresTestUrl() !== undefined) {
     }
   });
 }
+
+test("idle shipping reuses its row, backs off, and skips maintenance until uploads resume", async () => {
+  const clock = fakeClock(1);
+  const store = openSnapshotStore(clock.now);
+  const { app, a, send } = await fixtureFor(store);
+  const { bucket, writes } = fakeBucket();
+  const platform = store.platform();
+  const sweeps: number[] = [];
+  const shipping = runner(
+    {
+      ...store,
+      platform: () =>
+        new Proxy(platform, {
+          get(target, property, receiver) {
+            if (property !== "sweepExpired") return Reflect.get(target, property, receiver);
+            return async (now: number) => {
+              sweeps.push(now);
+              await platform.sweepExpired(now);
+            };
+          },
+        }),
+    },
+    bucket,
+    clock,
+    "shipping",
+    [],
+  );
+  try {
+    const local = await keysFor(store, "local", "main");
+    const row = async () => (await store.tenantRows(local)).rows.jobs?.find(({ kind }) => kind === "ship-log");
+    const id = String((await row())?.id);
+    expect(id).not.toBe("undefined");
+    await clock.armed;
+    for (const [at, next] of [
+      [0, 10],
+      [10, 20],
+      [20, 40],
+      [40, 80],
+      [80, 140],
+    ] as const) {
+      await clock.advance(NOW + at * 1000);
+      const job = await row();
+      expect(String(job?.id)).toBe(id);
+      expect(Number(job?.available_at)).toBe(NOW + next * 1000);
+    }
+    expect(sweeps).toEqual([NOW]);
+    const before = writes.length;
+    expect((await send("/api/alpha/main/messages", a, { channel: "dev", text: "Resume shipping" })).status).toBe(201);
+    await clock.advance(NOW + 139_999);
+    expect(writes).toHaveLength(before);
+    await clock.advance(NOW + 140_000);
+    expect(writes.length).toBeGreaterThan(before);
+    expect(sweeps).toEqual([NOW, NOW + 140_000]);
+    expect(Number((await row())?.available_at)).toBe(NOW + 150_000);
+  } finally {
+    await Promise.all([app.close(), shipping.close()]);
+  }
+});

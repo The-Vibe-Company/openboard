@@ -14,6 +14,7 @@ import { type OpenStore, testScope } from "./index.ts";
 import { expectNull, holdsNothingOf } from "./isolation-assertions.ts";
 import { attachmentBoardCases, attachmentWriterCases } from "./isolation-attachments.ts";
 import { seedCase } from "./isolation-case-seeds.ts";
+import { checkExportFailure } from "./isolation-export.ts";
 import { at, boardCreation, type StoreTenant, seedPersonGrant, storeTenant } from "./isolation-seed.ts";
 import { taskBoardCases } from "./isolation-tasks.ts";
 import { webhookWriterCases } from "./isolation-webhooks.ts";
@@ -58,8 +59,8 @@ const boardCases: Cases<BoardView> = {
     const [foreign] = await b.board.webhooks();
     if (!foreign) throw new Error("missing foreign webhook");
     const id = foreign.webhook.id;
-    expect(await b.board.webhookDeliveries(id, { limit: 1 })).toHaveLength(1);
-    expect(await a.board.webhookDeliveries(id, { limit: 1 })).toEqual([]);
+    expect((await b.board.webhookDeliveries(id, { limit: 1 })).deliveries).toHaveLength(1);
+    expect(await a.board.webhookDeliveries(id, { limit: 1 })).toEqual({ record: null, deliveries: [] });
   },
   takeRate: (a, b) => isolatedRates(a.board, b.board),
   identity: async (a) => {
@@ -101,8 +102,15 @@ const boardCases: Cases<BoardView> = {
   write: (a, b) => a.board.write(async (writer) => writer.actor, b.actor).then(expectNull),
   mentionEvidence: (a, b) => a.board.mentionEvidence(new Set([`${b.marker.split("-")[0]}-owner`])),
   findFilterActors: async (a, b) => {
-    expect(await a.board.findFilterActors(b.actor, { id: b.actor })).toEqual([]);
+    expect((await a.board.findFilterActors(b.actor, { id: b.actor })).actors).toEqual([]);
     return a.board.findFilterActors(a.actor);
+  },
+  nextReadyTask: async (a, b) => {
+    const root = await b.board.taskRoot(b.task);
+    if (!root?.task) throw new Error("missing foreign task");
+    const input = { channel: root.channel, actor: root.by.actor, principal: root.task.owner, now: at + 900_000 };
+    expect((await b.board.nextReadyTask(input)).task).toMatchObject({ id: root.id });
+    expectNull((await a.board.nextReadyTask(input)).task);
   },
   listActors: (a) => a.board.listActors(),
   channelMessages: async (a, b) => {
@@ -180,6 +188,10 @@ const writerCases: Cases<BoardWriter> = {
       expectNull(await writer.schema(`${b.marker}@1`));
       return writer.schema(`${a.marker}@1`);
     }),
+  schemas: (a, b) =>
+    inWrite(a, async (writer) => {
+      expect(await writer.schemas([`${b.marker}@1`, `${a.marker}@1`])).toMatchObject([{ id: `${a.marker}@1` }]);
+    }),
   schemaCount: (a) => inWrite(a, async (writer) => expect(await writer.schemaCount()).toBe(1)),
   watcherRegistrationHash: (a, b) =>
     inWrite(a, async (writer) => {
@@ -200,6 +212,14 @@ const writerCases: Cases<BoardWriter> = {
   },
   enqueue: (a) => inWrite(a, (writer) => writer.enqueue("test", at, { marker: a.marker })),
   readJob: (a) => inWrite(a, (writer) => writer.readJob("1", { instanceId: "test", claimedAt: at }, at)),
+  rescheduleJob: async (a, b, store) => {
+    const lease = { instanceId: "test", claimedAt: at };
+    await inWrite(b, (writer) => writer.enqueue("reschedule-fixture", at, { marker: b.marker }));
+    const { job } = await store.jobs.claim(["reschedule-fixture"], lease);
+    if (!job) throw new Error("missing foreign lease");
+    expect(await inWrite(a, (writer) => writer.rescheduleJob(job.id, lease, at, at + 1, {}))).toBe(false);
+    expect(await inWrite(b, (writer) => writer.readJob(job.id, lease, at))).toEqual({ marker: b.marker });
+  },
   takeJob: (a) => inWrite(a, (writer) => writer.takeJob("1", { instanceId: "test", claimedAt: at }, at)),
   head: (a, b) => inWrite(a, async (writer) => expect(writer.head).toBeLessThan(b.message)),
   actor: (a, b) => a.board.write(async (writer) => expectNull(writer.actor), b.actor),
@@ -226,13 +246,11 @@ const writerCases: Cases<BoardWriter> = {
       expect(await writer.taskNeeds([b.task])).toEqual([]);
       expect(await writer.taskNeeds([a.task])).toMatchObject([{ id: String(a.task) }]);
     }),
-  taskNeedEdges: async (a, b) => {
+  walkTaskNeeds: async (a, b) => {
     const { tasks } = await b.board.listTasks({ states: ["waiting"], needs: b.task, limit: 1 });
     const id = Number(tasks[0]?.message.id);
-    expect(await inWrite(b, (writer) => writer.taskNeedEdges([id]))).toEqual([
-      { needs: b.task, channel: b.channel, completed: false },
-    ]);
-    return inWrite(a, async (writer) => expect(await writer.taskNeedEdges([id])).toEqual([]));
+    expect(await inWrite(b, (writer) => writer.walkTaskNeeds([id], b.task, "all"))).toEqual([id, b.task]);
+    return inWrite(a, async (writer) => expect(await writer.walkTaskNeeds([id], b.task, "all")).toEqual([]));
   },
   taskDependants: (a, b) =>
     inWrite(a, async (writer) => {
@@ -242,8 +260,8 @@ const writerCases: Cases<BoardWriter> = {
     const root = await b.board.taskRoot(b.task);
     if (!root?.task) throw new Error("missing foreign task");
     const input = { channel: root.channel, actor: root.by.actor, principal: root.task.owner, now: at + 900_000 };
-    expect(await inWrite(b, (writer) => writer.nextReadyTask(input))).toMatchObject({ id: root.id });
-    return inWrite(a, async (writer) => expectNull(await writer.nextReadyTask(input)));
+    expect((await inWrite(b, (writer) => writer.nextReadyTask(input))).task).toMatchObject({ id: root.id });
+    return inWrite(a, async (writer) => expectNull((await writer.nextReadyTask(input)).task));
   },
   taskClaimProof: async (a, b) => {
     expect(await inWrite(b, (writer) => writer.taskClaimProof(b.task))).toMatchObject({ until: at + 900_000 });
@@ -460,57 +478,6 @@ async function checkExportLease(store: Store) {
     expect(await running).toBe(true);
   }
   expect(await a.org.readExport("export", a.personId, now)).toMatchObject({ status: "ready" });
-}
-
-async function checkExportFailure(store: Store) {
-  const a = await storeTenant(store, "alpha", "a", 2);
-  await a.org.requestExport("export", a.personId, at, () => {});
-  const lease = { instanceId: "first-export-runner", claimedAt: at };
-  const { job } = await store.jobs.claim([EXPORT_ORG_JOB], lease);
-  if (!job) throw new Error("missing queued export");
-  let now = at;
-  const upload = Promise.withResolvers<void>();
-  const publishing = Promise.withResolvers<void>();
-  const cleanup = async () => {
-    throw new Error("export cleanup ran early");
-  };
-  const running = a.org.runExport(
-    job,
-    lease,
-    () => now,
-    async () => {
-      publishing.resolve();
-      await upload.promise;
-    },
-    cleanup,
-  );
-  try {
-    await Promise.race([publishing.promise, running]);
-    now += EXPORT_RUN_MS + 61_000;
-    const contender = { instanceId: "other-export-runner", claimedAt: now };
-    const { job: competing } = await store.jobs.claim([EXPORT_ORG_JOB], contender);
-    if (!competing) throw new Error("expired lease was not reclaimable");
-    const unexpected = async () => {
-      throw new Error("a second upload would overwrite the first");
-    };
-    let republished = false;
-    await a.org.runExport(
-      competing,
-      contender,
-      () => now,
-      async () => {
-        republished = true;
-        await unexpected();
-      },
-      cleanup,
-    );
-    expect(republished).toBe(false);
-    expect(await a.org.readExport("export", a.personId, now)).toMatchObject({ status: "failed" });
-    expect(await a.org.requestExport("another", a.personId, now, () => {})).toMatchObject({ status: "pending" });
-  } finally {
-    upload.resolve();
-    expect(await running).toBe(false);
-  }
 }
 
 /**

@@ -49,12 +49,17 @@ export function createApp(config: ServerConfig, ports: Ports, deps: Deps, handle
     return work.finally(() => active.delete(work));
   };
   const platform = ports.store.platform();
+  const sweep = sweepOnActivity(platform, deps);
+  const sweepAfterRequest = () => {
+    if (!shutdown.signal.aborted) void track(sweep(true));
+  };
   const bucket = config.mode === "hosted" ? ports.bucket : undefined;
   const metrics =
     config.metricsTokenHash && deps.residentBytes
       ? instanceMetrics(config.instanceId ?? deps.requestId(), deps.residentBytes)
       : undefined;
   if (metrics) ports.store.observeMetrics?.(metrics);
+  const rateLimits = requestRateLimits(deps.now, platform, config.streamLimits, metrics?.stream);
   const pipeline: Pipeline = {
     metrics,
     dueMetrics: ports.jobs.dueMetrics,
@@ -67,7 +72,10 @@ export function createApp(config: ServerConfig, ports: Ports, deps: Deps, handle
     track,
     config,
     deps,
-    rateLimits: requestRateLimits(deps.now, platform, config.streamLimits, metrics?.stream),
+    rateLimits: {
+      ...rateLimits,
+      takeSignIn: (ip) => rateLimits.takeSignIn(ip).finally(sweepAfterRequest),
+    },
     routes: routeTable(
       operations.filter(({ scope, route }) => scope === "board" || (scope === "public" && !route.mount)),
     ),
@@ -80,7 +88,7 @@ export function createApp(config: ServerConfig, ports: Ports, deps: Deps, handle
     providers: loginProviders(config, deps),
   };
   const compact = compactOnActivity(platform, deps, ports.bucket !== undefined, shutdown.signal);
-  const stopBackground = startBackground(ports, pipeline, handlers, compact.run);
+  const stopBackground = startBackground(ports, pipeline, handlers, compact.run, sweep);
   let closing: Promise<void> | undefined;
   async function finishShutdown() {
     const deadline = new AbortController();
@@ -107,19 +115,23 @@ export function createApp(config: ServerConfig, ports: Ports, deps: Deps, handle
     return closing;
   }
   return {
-    fetch: (
-      request: Request,
-      connection?: { readonly ip?: string | undefined; readonly url?: URL },
-    ): Promise<Response> =>
-      track(
-        handle(request, pipeline, connection?.ip, connection?.url).then((response) => {
-          if (response.ok && ["POST", "PUT", "PATCH", "DELETE"].includes(request.method)) void track(compact.run());
-          return response;
-        }),
-      ),
+    fetch: requestHandler(pipeline, sweepAfterRequest, compact.run),
     drain: close,
     close,
   };
+}
+
+function requestHandler(pipeline: Pipeline, sweep: () => void, compact: () => Promise<void>) {
+  return (request: Request, connection?: { readonly ip?: string | undefined; readonly url?: URL }) =>
+    pipeline.track(
+      handle(request, pipeline, connection?.ip, connection?.url).then((response) => {
+        if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method)) {
+          sweep();
+          if (response.ok) void pipeline.track(compact());
+        }
+        return response;
+      }),
+    );
 }
 
 function jobKinds(handlers: JobHandlers, bucket?: Bucket, shippingBucket?: Bucket) {
@@ -136,11 +148,16 @@ function jobKinds(handlers: JobHandlers, bucket?: Bucket, shippingBucket?: Bucke
   ].sort();
 }
 
-function startBackground(ports: Ports, pipeline: Pipeline, handlers: JobHandlers, compact: () => Promise<void>) {
+function startBackground(
+  ports: Ports,
+  pipeline: Pipeline,
+  handlers: JobHandlers,
+  compact: () => Promise<void>,
+  sweep: () => Promise<void>,
+) {
   const { bucket, config, deps, platform, shutdown } = pipeline;
   if (config.mode === "hosted" && !bucket) deps.log.info("log shipping is off", {});
   const delivery = webhookJob(config, deps);
-  const sweep = sweepOnActivity(platform, deps);
   const maintain = async () => {
     await sweep();
     void pipeline.track(compact());
@@ -171,7 +188,9 @@ function startBackground(ports: Ports, pipeline: Pipeline, handlers: JobHandlers
       config.instanceId,
       logShippingJobs(ports.bucket, ports.blobs, platform, pipeline.tenants, deps, shutdown, config.mode === "hosted"),
       undefined,
-      maintain,
+      async (shipped) => {
+        if (shipped) await maintain();
+      },
     );
   const stopBackfill = Object.hasOwn(handlers, BACKFILL_BOARD_ORG_JOB)
     ? startBoardOrgBackfill(platform, deps)

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
+import { PING_INTERVAL_MS, STREAM_MAX_MS } from "../src/live/sse.ts";
 import { BOARD_URL, call, makeApp, NOW, OWNER } from "./support/app.ts";
 import { openStore } from "./support/drivers.ts";
-import { PING_INTERVAL_MS, STREAM_MAX_MS } from "../src/live/sse.ts";
 
 /** A scheduler the test fires by hand: every stream arms a ping and a deadline timer; no test waits on the wall clock. */
 function manualTimers() {
@@ -163,6 +163,7 @@ test("returns JSON errors before opening a stream", async () => {
 });
 
 test("rechecks an author registered during the first newest-page scan", async () => {
+  let actorLookups = 0;
   const store = openStore(() => NOW);
   const lookedUp = Promise.withResolvers<void>();
   const continueRead = Promise.withResolvers<void>();
@@ -175,6 +176,7 @@ test("rechecks an author registered during the first newest-page scan", async ()
           get(target, key) {
             if (key !== "findFilterActors") return Reflect.get(target, key);
             return async (...args: Parameters<typeof board.findFilterActors>) => {
+              actorLookups++;
               const actors = await board.findFilterActors(...args);
               lookedUp.resolve();
               await continueRead.promise;
@@ -192,6 +194,7 @@ test("rechecks an author registered during the first newest-page scan", async ()
     continueRead.resolve();
     const response = await pending;
     expect(response.status).toBe(200);
+    expect(actorLookups).toBe(3); // Initial lookup, stale-snapshot check, and one lookup for the retried page.
     const reader = streamReader(response);
     try {
       await reader.read();

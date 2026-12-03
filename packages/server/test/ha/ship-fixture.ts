@@ -5,7 +5,7 @@ import { signIn } from "../isolation/seed.ts";
 import { LOCAL_OWNER, makeApp, NOW, PUBLIC_URL } from "../support/app.ts";
 import type { openSnapshotStore } from "../support/drivers.ts";
 
-export function fakeClock() {
+export function fakeClock(instances = 2) {
   let now = NOW;
   const timers = new Map<() => void | Promise<void>, number>();
   const shippingRunners = new Set<string>();
@@ -18,7 +18,7 @@ export function fakeClock() {
     schedule(delay: number, run: () => void | Promise<void>, shippingRunner?: string) {
       timers.set(run, now + delay);
       if (shippingRunner !== undefined) shippingRunners.add(shippingRunner);
-      if (shippingRunners.size === 2) armed.resolve();
+      if (shippingRunners.size === instances) armed.resolve();
       if (delay > 86_400_000) purgeArmed.resolve();
       return () => {
         timers.delete(run);

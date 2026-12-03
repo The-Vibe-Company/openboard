@@ -15,12 +15,14 @@ function claimAttempt(ctx: BoardContext, { channel, label, lease, from }: Input,
       ? labelFilters(label)
       : Object.entries(label).map(([key, value]) => [key, [value]] as const);
   const filters = { ...channelFilter(channel), labels, from };
-  return (by: BoardContext["by"]) =>
-    ctx.board.write(async (writer) => {
+  return async (by: BoardContext["by"]) => {
+    const query = { ...filters, actor: by.actor, principal: by.principal };
+    const { head, task } = await ctx.board.nextReadyTask({ ...query, now: ctx.now() });
+    if (!task || !mayClaim()) return { cursor: head, head, events: [] as Claimed[] };
+    return ctx.board.write(async (writer) => {
       const cursor = writer.head;
       const now = ctx.now();
-      const target =
-        mayClaim() && (await writer.nextReadyTask({ ...filters, actor: by.actor, principal: by.principal, now }));
+      const target = mayClaim() && (await writer.nextReadyTask({ ...query, now })).task;
       if (!target || !mayClaim()) return { cursor, head: cursor, events: [] as Claimed[] };
       const { events, ...result } = makeClaim(
         { ...ctx, by },
@@ -33,6 +35,7 @@ function claimAttempt(ctx: BoardContext, { channel, label, lease, from }: Input,
       await writer.append(events);
       return { cursor, head: cursor, events: [result] };
     }, by.actor);
+  };
 }
 
 function taskBecameAvailable(type: string): boolean {

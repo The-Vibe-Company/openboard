@@ -4,7 +4,7 @@ import { type Migration, migrations, splitStatements } from "@openboard/driver-s
  * Renders a migration written for Postgres to SQLite, by the mechanical differences of docs/data-model.md "DDL":
  * integer types become `INTEGER`, `BYTEA` becomes `BLOB`, identity keys become `INTEGER PRIMARY KEY`, tables are
  * `STRICT` and, with a composite key, `WITHOUT ROWID`. Postgres notification functions and triggers, extensions and trigram indexes
- * are omitted, and `CONCURRENTLY` is stripped.
+ * are omitted, `CONCURRENTLY` is stripped, and `ucs_basic` becomes the default SQLite binary collation.
  */
 export function renderDdl(postgres: string): string {
   const statements = splitStatements(postgres);
@@ -104,6 +104,7 @@ function renderStatement(statement: string): string {
     .replace(/\b(?:BIGINT|SMALLINT|INTEGER)\b/g, "INTEGER")
     .replace(/\s+FOR KEY SHARE(?: OF \w+)?$/i, "")
     .replace(/\bBYTEA\b/g, "BLOB")
+    .replace(/\s+COLLATE\s+ucs_basic\b/gi, "")
     .replace(/\bstrpos(?=\s*\()/gi, "instr")
     .replace(/\bCREATE\s+(UNIQUE\s+)?INDEX\s+CONCURRENTLY\b/gi, (_, unique = "") => `CREATE ${unique}INDEX`);
   if (!/^CREATE\s+TABLE\b/i.test(rendered)) return rendered;

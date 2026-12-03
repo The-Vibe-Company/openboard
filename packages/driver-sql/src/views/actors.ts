@@ -13,10 +13,11 @@ import { codePointOrder } from "./channels.ts";
 export const actorStatements = {
   findActor: sql`SELECT id, kind, handle, name, avatar, via FROM actors
     WHERE org_id = ${"orgId"} AND board_id = ${"boardId"} AND id = ${"actor"}`,
-  findFilterActors: sql`SELECT id, kind, handle FROM actors
-    WHERE org_id = ${"orgId"} AND board_id = ${"boardId"}
-      AND (id = ${"authorId"} OR lower(handle) = ${"authorHandle"}
-        OR id = ${"mentionId"} OR lower(handle) = ${"mentionHandle"})`,
+  findFilterActors: sql`SELECT b.head, a.id, a.kind, a.handle FROM boards b
+    LEFT JOIN actors a ON a.org_id = b.org_id AND a.board_id = b.id
+      AND (a.id = ${"authorId"} OR lower(a.handle) = ${"authorHandle"}
+        OR a.id = ${"mentionId"} OR lower(a.handle) = ${"mentionHandle"})
+    WHERE b.org_id = ${"orgId"} AND b.id = ${"boardId"}`,
   upsertActor: sql`INSERT INTO actors (org_id, board_id, id, principal, profile, kind, handle, name, avatar, via,
     first_seen, last_seen) VALUES (${"orgId"}, ${"boardId"}, ${"id"}, ${"principal"}, ${"profile"}, ${"kind"},
     ${"handle"}, ${"name"}, ${"avatar"}, ${"via"}, ${"at"}, ${"at"}) ON CONFLICT (board_id, id) DO UPDATE SET
@@ -99,11 +100,16 @@ export function actorReads(
         mentionId: mention?.id ?? null,
         mentionHandle: mention?.handle ?? null,
       });
-      return rows.map((row) => ({
-        id: String(row.id),
-        kind: String(row.kind) as Actor["kind"],
-        handle: String(row.handle),
-      }));
+      const [first] = rows;
+      if (!first) throw new Error("the scoped board is missing");
+      return {
+        head: Number(first.head),
+        actors: rows.flatMap((row) =>
+          typeof row.id === "string"
+            ? [{ id: row.id, kind: row.kind as Actor["kind"], handle: String(row.handle) }]
+            : [],
+        ),
+      };
     },
     async listActors() {
       const rows = await query(db, dialect, actorStatements.listActors, {

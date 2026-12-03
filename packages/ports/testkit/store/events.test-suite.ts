@@ -31,6 +31,17 @@ function pagesTest(driver: string, open: OpenStore): void {
       const unmatched = await board.readEvents(0, { channel: "ops", labels: [["status", ["open"]]] });
       expect(unmatched).toEqual({ head: 201, cursor: 200, events: [] });
 
+      const exact = await board.readEvents(0, { channel: "dev" });
+      expect(exact.cursor).toBe(200);
+      expect(exact.events.map(({ id }) => id)).toEqual([1, 2]);
+      const combined = await board.readEvents(0, { channel: "dev/", thread: "200" });
+      expect(combined.cursor).toBe(200);
+      expect(combined.events.map(({ id }) => id)).toEqual([200]);
+      expect(await board.readEvents(0, { thread: "201" })).toEqual({ head: 201, cursor: 200, events: [] });
+      const resumed = await board.readEvents(combined.cursor, { thread: "201" });
+      expect(resumed.cursor).toBe(201);
+      expect(resumed.events.map(({ id }) => id)).toEqual([201]);
+
       const recent = await board.readEvents(undefined, { channel: "dev", last: 2 });
       expect(recent.cursor).toBe(201);
       expect(recent.events.map(({ id }) => id)).toEqual([1, 2]);

@@ -58,7 +58,7 @@ export function startJobs(
   instance: string | undefined,
   handlers: JobHandlers,
   bucket?: Bucket,
-  onActivity?: () => Promise<void>,
+  onActivity?: (ran: boolean) => Promise<void>,
 ): (deadline: AbortSignal) => Promise<void> {
   const registry = new Map(Object.entries(handlers));
   if (registry.size === 0) return async () => {};
@@ -78,10 +78,10 @@ export function startJobs(
       const handler = registry.get(claim.job.kind);
       if (!handler) continue;
       currentJob = claim.job.id;
-      await runLoggedEffect(tenants, handler, claim.job, lease, deps, instanceId, bucket).finally(() => {
+      const ran = await runLoggedEffect(tenants, handler, claim.job, lease, deps, instanceId, bucket).finally(() => {
         currentJob = undefined;
       });
-      if (!stopped) await onActivity?.();
+      if (!stopped) await onActivity?.(ran);
     }
     return null;
   }
@@ -139,9 +139,11 @@ async function runLoggedEffect(
   try {
     const ran = await runEffect(tenants, handler, job, lease, deps.now, bucket);
     if (ran) deps.log.info("job completed", { kind: job.kind, instanceId });
+    return ran;
   } catch (error) {
     // Leave the lease to expire. An unsuccessful transaction rolls back both consumption and the effect.
     deps.log.error("job failed", { kind: job.kind, instanceId, error: errorMessage(error) });
+    return false;
   }
 }
 

@@ -12,6 +12,7 @@ import type { Db, Dialect } from "../db.ts";
 import { PROJECTION_VERSION } from "../projection-version.ts";
 import { type Fragment, query, sql } from "../sql.ts";
 import { invitationStatements } from "./invitations.ts";
+import { activeBoardKinds } from "./jobs/writer.ts";
 import { exhaustedQuota, orgStatements } from "./orgs.ts";
 
 const notifyHead: Fragment = Object.freeze({ fragment: (dialect: Dialect) => dialect.notifyHeadSuffix });
@@ -61,6 +62,9 @@ export const TIMELINE_ADVANCE = 1_000_000;
 
 /** Statements on organizations and boards themselves. `orgBySlug` runs before any tenant is known. */
 export const boardStatements = {
+  cancelBoardJobs: sql`DELETE FROM jobs WHERE org_id = ${"orgId"} AND board_id = ${"boardId"}
+    AND id IN (SELECT id FROM jobs WHERE org_id = ${"orgId"} AND board_id = ${"boardId"}
+      AND kind IN ${activeBoardKinds} ORDER BY id LIMIT 1000)`,
   orgBySlug: sql`SELECT id FROM orgs WHERE slug = ${"slug"} AND deleted_at IS NULL`,
   boardBySlug: sql`SELECT id, deleted_at FROM boards WHERE org_id = ${"orgId"} AND slug = ${"slug"}`,
   identity: sql`SELECT orgs.slug AS org_slug, orgs.name AS org_name, boards.slug AS board_slug, boards.name AS board_name
@@ -304,6 +308,8 @@ function deleteBoard(
     admit?.();
     const [row] = await query(tx, dialect, boardStatements.softDeleteBoard, { orgId, slug, at });
     if (!row) throw new BoardError("not_found", "no such board or route");
+    // Remove the first batch with the tombstone. Retention picks up any remaining jobs.
+    await query(tx, dialect, boardStatements.cancelBoardJobs, { orgId, boardId: Number(row.id) });
     const result = { board: { slug, name: String(row.name) }, deletedAt: isoTime(at) };
     const [next] = await query(tx, dialect, invitationStatements.nextInvitationEvent, { orgId });
     await query(tx, dialect, orgStatements.insertOrgEvent, {
