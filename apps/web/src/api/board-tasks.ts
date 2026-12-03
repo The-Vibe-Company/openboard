@@ -24,14 +24,14 @@ const OPEN_STATES: readonly ConcreteTaskState[] = ["waiting", "ready", "claimed"
 const EVENT_TASK_STATES: Readonly<Record<string, readonly ConcreteTaskState[]>> = {
   "task.claimed": ["ready", "claimed"],
   "task.released": ["ready", "claimed"],
-  "task.expired": ["ready", "claimed"],
+  "task.expired": ["ready", "claimed", "blocked"],
   "task.ready": ["waiting", "ready"],
   "task.blocked": OPEN_STATES,
   "task.unblocked": ["waiting", "ready", "blocked"],
   "task.needs_changed": ["waiting", "ready", "blocked"],
   "task.completed": ["claimed", "completed"],
   "task.failed": ["claimed", "failed"],
-  "task.canceled": [...OPEN_STATES, "canceled"],
+  "task.canceled": [...OPEN_STATES, "failed", "canceled"],
   "task.reopened": ["failed", "ready", "waiting"],
 };
 
