@@ -26,7 +26,9 @@ import { watcherMatcher, watcherWriter } from "./watchers/index.ts";
 import { deliveryWriter, webhookMatcher } from "./webhooks/deliveries.ts";
 import { webhookWriter } from "./webhooks/webhooks.ts";
 
-type FindFilterActors = BoardView["findFilterActors"];
+type FindFilterActors = (
+  ...args: Parameters<BoardView["findFilterActors"]>
+) => Promise<Awaited<ReturnType<BoardView["findFilterActors"]>>["actors"]>;
 
 export interface AutomationEvent {
   readonly findFilterActors: FindFilterActors;
@@ -47,7 +49,7 @@ function automationReads(tx: Db, dialect: Dialect, keys: BoardKeys) {
           const key = JSON.stringify([author, mention?.id, mention?.handle]);
           let lookup = actors.get(key);
           if (!lookup) {
-            lookup = findFilterActors(author, mention);
+            lookup = findFilterActors(author, mention).then(({ actors }) => actors);
             actors.set(key, lookup);
           }
           return lookup;
@@ -153,7 +155,7 @@ function writer(
     ...jobs,
     ...watcherWriter(tx, dialect, keys),
     ...inboundWriter(tx, dialect, keys),
-    ...webhookWriter(tx, dialect, keys),
+    ...webhookWriter(tx, dialect, keys, enqueued),
     ...deliveryWriter(tx, dialect, keys, enqueued),
     ...schemaWriter(tx, dialect, keys),
     append: events.append,
@@ -223,6 +225,7 @@ type MessageBoardView = Pick<
   | "mentionEvidence"
   | "taskRoot"
   | "taskBatch"
+  | "nextReadyTask"
   | keyof BoardGrantReads
 >;
 

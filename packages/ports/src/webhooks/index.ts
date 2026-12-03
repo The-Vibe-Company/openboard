@@ -30,11 +30,11 @@ export interface BoardWebhookReads {
   webhookDeliveries(
     id: string,
     options: { state?: WebhookDelivery["state"]; before?: string; limit: number },
-  ): Promise<WebhookDelivery[]>;
+  ): Promise<{ record: WebhookRecord | null; deliveries: WebhookDelivery[] }>;
 }
 
 export interface BoardWebhookWriter extends BoardWebhookReads {
-  waitingWebhookDeliveries(id: string): Promise<{ id: string; nextAt: number }[]>;
+  resumeWebhookDeliveries(id: string, now: number): Promise<void>;
   webhookDeliveryChannels(id: string): Promise<(string | null)[]>;
   webhookSecret(record: WebhookRecord): Promise<WebhookSecret | null>;
   webhookQuota(): Promise<QuotaOutcome | null>;

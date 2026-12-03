@@ -82,7 +82,7 @@ export function webhooksSuite(driver: string, open: OpenStore) {
         );
         await writer.append(events);
       });
-      const [delivery] = await board.webhookDeliveries(webhook.id, { limit: 1 });
+      const [delivery] = (await board.webhookDeliveries(webhook.id, { limit: 1 })).deliveries;
       if (!delivery) throw new Error("missing queued delivery");
       // oxlint-disable-next-line no-restricted-globals -- Parsing a stored timestamp never reads the wall clock.
       const createdAt = Date.parse(delivery.createdAt);
@@ -91,7 +91,7 @@ export function webhooksSuite(driver: string, open: OpenStore) {
         expect(await begin(createdAt)).toMatchObject({ attempt });
       }
       expect(await begin(createdAt + 60_000)).toEqual({ expiredWebhookId: webhook.id });
-      expect(await board.webhookDeliveries(webhook.id, { state: "dead", limit: 1 })).toEqual([
+      expect((await board.webhookDeliveries(webhook.id, { state: "dead", limit: 1 })).deliveries).toEqual([
         { ...delivery, attempt: 10, state: "dead", doneAt: isoTime(createdAt + 60_000), lastError: "unreachable" },
       ]);
     } finally {

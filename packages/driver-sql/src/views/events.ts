@@ -19,6 +19,7 @@ import {
 import type { BoardScope, BoardView, CommittedEvents, CommittedPage } from "@openboard/ports";
 import type { Db, Dialect, Row } from "../db.ts";
 import { type Fragment, query, sql } from "../sql.ts";
+import { splice } from "./threads.ts";
 
 const NEWEST_LOOKBACK = 2000;
 /** Rows one forward feed read scans. */
@@ -32,7 +33,28 @@ const feedTypes: Fragment = {
 /** Bookkeeping: events that concern no message, served only with `all` (docs/data-model.md, `visibility` 1). */
 const bookkeepingTypes: Fragment = { fragment: () => "('actor.seen', 'channel.created')" };
 
-function eventPage(newest: boolean) {
+const CHANNEL: Fragment = { fragment: () => "" };
+const THREAD: Fragment = { fragment: () => "" };
+const BOUNDS: Fragment = { fragment: () => "" };
+const eventBounds = sql<"orgId" | "boardId" | "after">`WITH bounds AS MATERIALIZED (
+  SELECT b.org_id, b.id, b.head, COALESCE((
+    SELECT boundary.id FROM events boundary
+    WHERE boundary.org_id = ${"orgId"} AND boundary.board_id = ${"boardId"}
+      AND boundary.id > COALESCE(${"after"}, b.head) AND boundary.id <= b.head
+    ORDER BY boundary.id LIMIT 1 OFFSET ${{ fragment: () => String(FORWARD_LIMIT - 1) }}
+  ), (
+    SELECT tail.id FROM events tail
+    WHERE tail.org_id = ${"orgId"} AND tail.board_id = ${"boardId"}
+      AND tail.id > COALESCE(${"after"}, b.head) AND tail.id <= b.head
+    ORDER BY tail.id DESC LIMIT 1
+  ), b.head) AS scan_cursor
+  FROM boards b WHERE b.org_id = ${"orgId"} AND b.id = ${"boardId"}
+)`;
+const exactChannel = sql`AND e.channel = ${"channel"}`;
+const subtreeChannel = sql`AND (e.channel = ${"channel"} OR substr(e.channel, 1, length(CAST(${"prefix"} AS TEXT))) = ${"prefix"})`;
+const exactThread = sql`AND e.thread = ${"thread"}`;
+
+function eventPage(newest: boolean, filtered = false) {
   const projectedView: Fragment = { fragment: () => (newest ? ", m.view AS current" : ", NULL AS current") };
   const joins: Fragment = {
     fragment: () =>
@@ -40,8 +62,11 @@ function eventPage(newest: boolean) {
   };
   const direction: Fragment = { fragment: () => (newest ? "DESC" : "ASC") };
   const newestOnly: Fragment = { fragment: () => (newest ? "1" : "0") };
+  const source: Fragment = { fragment: () => (filtered ? "bounds" : "boards") };
+  const end: Fragment = { fragment: () => (filtered ? "b.scan_cursor" : "b.head") };
+  const scanned: Fragment = { fragment: () => (filtered ? "b.scan_cursor" : "NULL") };
   const start: Fragment = { fragment: () => (newest ? `b.head - ${NEWEST_LOOKBACK}` : "b.head") };
-  return sql`SELECT b.head, e.id, e.type, e.at, e.thread, e.message, e.channel, e.actor, e.principal,
+  const page = sql`${BOUNDS} SELECT b.head, ${scanned} AS scan_cursor, e.id, e.type, e.at, e.thread, e.message, e.channel, e.actor, e.principal,
     e.visibility, e.payload,
     CASE WHEN ${"history"} = 1 AND e.visibility = 0 AND e.type IN ('message.edited', 'message.deleted', 'labels.changed', 'task.created', 'task.claimed', 'task.completed', 'task.failed', 'task.canceled', 'task.reopened', 'task.needs_changed', 'task.blocked', 'task.unblocked', 'task.assigned', 'task.ready', 'task.expired', 'task.released') THEN (
       SELECT p.payload FROM events p
@@ -58,25 +83,62 @@ function eventPage(newest: boolean) {
         AND p.type IN ('message.posted', 'message.edited', 'message.deleted', 'labels.changed', 'task.created', 'task.claimed', 'task.completed', 'task.failed', 'task.canceled', 'task.reopened', 'task.needs_changed', 'task.blocked', 'task.unblocked', 'task.assigned', 'task.ready', 'task.expired', 'task.released')
       ORDER BY p.id DESC LIMIT 1
     ) END AS root${projectedView}
-    FROM boards b LEFT JOIN events e ON e.org_id = b.org_id AND e.board_id = b.id
-      AND e.id > COALESCE(${"after"}, ${start}) AND e.id <= b.head
+    FROM ${source} b LEFT JOIN events e ON e.org_id = b.org_id AND e.board_id = b.id
+      AND e.id > COALESCE(${"after"}, ${start}) AND e.id <= ${end}
+      ${CHANNEL} ${THREAD}
       AND (${newestOnly} = 0 OR (
         ((e.visibility = 0 AND e.type IN ${feedTypes})
           OR (${"all"} = 1 AND e.visibility = 1 AND e.type IN ${bookkeepingTypes})
           OR (${"renewals"} = 1 AND e.visibility = 0 AND e.type = 'task.renewed'))
-        AND (CAST(${"channel"} AS TEXT) IS NULL OR e.channel = ${"channel"} OR e.channel LIKE ${"under"} ESCAPE '\\')
-        AND (CAST(${"thread"} AS BIGINT) IS NULL OR e.thread = ${"thread"})
         AND (${"watchFailures"} = 1 OR e.type <> 'watch.failed')
       ))
     ${joins}
     WHERE b.org_id = ${"orgId"} AND b.id = ${"boardId"}
     ORDER BY e.id ${direction} LIMIT ${"limit"}`;
+  // The cursor counts raw log rows, including invisible events, before filtering the payloads.
+  return filtered ? splice(page, BOUNDS, eventBounds) : page;
 }
 
+function eventVariants(newest: boolean) {
+  const page = eventPage(newest);
+  const filtered = newest ? page : eventPage(false, true);
+  const channel = splice(filtered, CHANNEL, exactChannel);
+  const subtree = splice(filtered, CHANNEL, subtreeChannel);
+  return {
+    page,
+    channel,
+    subtree,
+    thread: splice(filtered, THREAD, exactThread),
+    channelThread: splice(channel, THREAD, exactThread),
+    subtreeThread: splice(subtree, THREAD, exactThread),
+  };
+}
+
+const forward = eventVariants(false);
+const latest = eventVariants(true);
+
 export const eventStatements = {
-  readEvents: eventPage(false),
-  newestEvents: eventPage(true),
+  readEvents: forward.page,
+  readChannelEvents: forward.channel,
+  readSubtreeEvents: forward.subtree,
+  readThreadEvents: forward.thread,
+  readChannelThreadEvents: forward.channelThread,
+  readSubtreeThreadEvents: forward.subtreeThread,
+  newestEvents: latest.page,
+  newestChannelEvents: latest.channel,
+  newestSubtreeEvents: latest.subtree,
+  newestThreadEvents: latest.thread,
+  newestChannelThreadEvents: latest.channelThread,
+  newestSubtreeThreadEvents: latest.subtreeThread,
 };
+
+function eventStatement(filters: NonNullable<Filters>) {
+  const variants = filters.last === undefined ? forward : latest;
+  const thread = filters.thread !== undefined;
+  if (filters.channel === undefined) return thread ? variants.thread : variants.page;
+  if (filters.channel.endsWith("/")) return thread ? variants.subtreeThread : variants.subtree;
+  return thread ? variants.channelThread : variants.channel;
+}
 
 type FeedEvent = MessagePosted | MessageEdited | MessageDeleted | LabelsChanged | TaskEvent;
 
@@ -266,29 +328,24 @@ export function eventReads(db: Db, dialect: Dialect, scope: BoardScope): Pick<Bo
           : history || filters.from !== undefined || filters.authors !== undefined
             ? NEWEST_LOOKBACK
             : last;
-      const rows = await query(
-        db,
-        dialect,
-        last === undefined ? eventStatements.readEvents : eventStatements.newestEvents,
-        {
-          orgId: scope.orgId,
-          boardId: scope.boardId,
-          after: last === undefined ? (after ?? null) : null,
-          channel: selected?.channel ?? null,
-          under: selected?.under ?? null,
-          thread: filters.thread ?? null,
-          limit,
-          history: history ? 1 : 0,
-          watchFailures: !history && filters.from === undefined && filters.authors === undefined ? 1 : 0,
-          rootLabels: filters.labels?.length ? 1 : 0,
-          all: all ? 1 : 0,
-          renewals: filters.all === true ? 1 : 0,
-        },
-      );
+      const rows = await query(db, dialect, eventStatement(filters), {
+        orgId: scope.orgId,
+        boardId: scope.boardId,
+        after: last === undefined ? (after ?? null) : null,
+        channel: selected?.channel ?? null,
+        prefix: filters.channel ?? null,
+        thread: filters.thread ?? null,
+        limit,
+        history: history ? 1 : 0,
+        watchFailures: !history && filters.from === undefined && filters.authors === undefined ? 1 : 0,
+        rootLabels: filters.labels?.length ? 1 : 0,
+        all: all ? 1 : 0,
+        renewals: filters.all === true ? 1 : 0,
+      });
       const first = rows[0];
       if (!first) throw new Error("the scoped board is missing");
       const head = Number(first.head);
-      const cursor = Number(rows.at(-1)?.id ?? head);
+      const cursor = Number(first.scan_cursor ?? rows.at(-1)?.id ?? head);
       const events = rows.flatMap((row) => filteredEvent(row, filters, all, filters.all === true));
       if (last === undefined) return { head, cursor, events };
       return { head, cursor: head, events: events.slice(0, last).reverse() };

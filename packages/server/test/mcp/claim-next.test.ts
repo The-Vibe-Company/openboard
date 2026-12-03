@@ -64,15 +64,15 @@ function queue() {
       ...store,
       board(scope) {
         const board = store.board(scope);
-        const write: typeof board.write = async (...args) => {
-          const result = await board.write(...args);
+        const nextReadyTask: typeof board.nextReadyTask = async (query) => {
+          const result = await board.nextReadyTask(query);
           // Let the empty lookup reach the tail before changing the queue or expiring the timer.
-          if (timer) setImmediate(parked.resolve);
+          if (!result.task && timer) setImmediate(parked.resolve);
           return result;
         };
         return new Proxy(board, {
           get(target, key, receiver) {
-            return key === "write" ? write : Reflect.get(target, key, receiver);
+            return key === "nextReadyTask" ? nextReadyTask : Reflect.get(target, key, receiver);
           },
         });
       },

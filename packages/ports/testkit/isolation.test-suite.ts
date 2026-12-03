@@ -58,8 +58,8 @@ const boardCases: Cases<BoardView> = {
     const [foreign] = await b.board.webhooks();
     if (!foreign) throw new Error("missing foreign webhook");
     const id = foreign.webhook.id;
-    expect(await b.board.webhookDeliveries(id, { limit: 1 })).toHaveLength(1);
-    expect(await a.board.webhookDeliveries(id, { limit: 1 })).toEqual([]);
+    expect((await b.board.webhookDeliveries(id, { limit: 1 })).deliveries).toHaveLength(1);
+    expect(await a.board.webhookDeliveries(id, { limit: 1 })).toEqual({ record: null, deliveries: [] });
   },
   takeRate: (a, b) => isolatedRates(a.board, b.board),
   identity: async (a) => {
@@ -101,8 +101,15 @@ const boardCases: Cases<BoardView> = {
   write: (a, b) => a.board.write(async (writer) => writer.actor, b.actor).then(expectNull),
   mentionEvidence: (a, b) => a.board.mentionEvidence(new Set([`${b.marker.split("-")[0]}-owner`])),
   findFilterActors: async (a, b) => {
-    expect(await a.board.findFilterActors(b.actor, { id: b.actor })).toEqual([]);
+    expect((await a.board.findFilterActors(b.actor, { id: b.actor })).actors).toEqual([]);
     return a.board.findFilterActors(a.actor);
+  },
+  nextReadyTask: async (a, b) => {
+    const root = await b.board.taskRoot(b.task);
+    if (!root?.task) throw new Error("missing foreign task");
+    const input = { channel: root.channel, actor: root.by.actor, principal: root.task.owner, now: at + 900_000 };
+    expect((await b.board.nextReadyTask(input)).task).toMatchObject({ id: root.id });
+    expectNull((await a.board.nextReadyTask(input)).task);
   },
   listActors: (a) => a.board.listActors(),
   channelMessages: async (a, b) => {
@@ -180,6 +187,10 @@ const writerCases: Cases<BoardWriter> = {
       expectNull(await writer.schema(`${b.marker}@1`));
       return writer.schema(`${a.marker}@1`);
     }),
+  schemas: (a, b) =>
+    inWrite(a, async (writer) => {
+      expect(await writer.schemas([`${b.marker}@1`, `${a.marker}@1`])).toMatchObject([{ id: `${a.marker}@1` }]);
+    }),
   schemaCount: (a) => inWrite(a, async (writer) => expect(await writer.schemaCount()).toBe(1)),
   watcherRegistrationHash: (a, b) =>
     inWrite(a, async (writer) => {
@@ -226,13 +237,11 @@ const writerCases: Cases<BoardWriter> = {
       expect(await writer.taskNeeds([b.task])).toEqual([]);
       expect(await writer.taskNeeds([a.task])).toMatchObject([{ id: String(a.task) }]);
     }),
-  taskNeedEdges: async (a, b) => {
+  walkTaskNeeds: async (a, b) => {
     const { tasks } = await b.board.listTasks({ states: ["waiting"], needs: b.task, limit: 1 });
     const id = Number(tasks[0]?.message.id);
-    expect(await inWrite(b, (writer) => writer.taskNeedEdges([id]))).toEqual([
-      { needs: b.task, channel: b.channel, completed: false },
-    ]);
-    return inWrite(a, async (writer) => expect(await writer.taskNeedEdges([id])).toEqual([]));
+    expect(await inWrite(b, (writer) => writer.walkTaskNeeds([id], b.task, "all"))).toEqual([id, b.task]);
+    return inWrite(a, async (writer) => expect(await writer.walkTaskNeeds([id], b.task, "all")).toEqual([]));
   },
   taskDependants: (a, b) =>
     inWrite(a, async (writer) => {
@@ -242,8 +251,8 @@ const writerCases: Cases<BoardWriter> = {
     const root = await b.board.taskRoot(b.task);
     if (!root?.task) throw new Error("missing foreign task");
     const input = { channel: root.channel, actor: root.by.actor, principal: root.task.owner, now: at + 900_000 };
-    expect(await inWrite(b, (writer) => writer.nextReadyTask(input))).toMatchObject({ id: root.id });
-    return inWrite(a, async (writer) => expectNull(await writer.nextReadyTask(input)));
+    expect((await inWrite(b, (writer) => writer.nextReadyTask(input))).task).toMatchObject({ id: root.id });
+    return inWrite(a, async (writer) => expectNull((await writer.nextReadyTask(input)).task));
   },
   taskClaimProof: async (a, b) => {
     expect(await inWrite(b, (writer) => writer.taskClaimProof(b.task))).toMatchObject({ until: at + 900_000 });

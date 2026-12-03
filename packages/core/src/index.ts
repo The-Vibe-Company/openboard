@@ -169,11 +169,12 @@ export {
 } from "./schemas/register.ts";
 export { checkValue } from "./schemas/value.ts";
 export {
-  advanceNeedsWalk,
+  addedNeeds,
   checkNeeds,
+  checkNeedsWalk,
   decideTaskNeedsChange,
+  NEEDS_WALK_MAX,
   needPositions,
-  startNeedsWalk,
   type TaskNeeds,
   taskForNeedsChange,
 } from "./tasks/needs.ts";

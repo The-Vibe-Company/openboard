@@ -182,7 +182,9 @@ test(`${hosted ? "Postgres: both runners poll" : "SQLite"} rolls up completed UT
   const resumedAt = nextDay + 8 * dayMs;
   clock.setTime(resumedAt);
   await store.platform().sweepExpired(resumedAt);
-  expect((await a.main.webhookDeliveries(hook.webhook.id, { limit: 10 })).map(({ id }) => id)).toEqual([duringOutage]);
+  expect((await a.main.webhookDeliveries(hook.webhook.id, { limit: 10 })).deliveries.map(({ id }) => id)).toEqual([
+    duringOutage,
+  ]);
 
   await a.org.deleteOrg(a.personId, resumedAt);
   clock.reset();
@@ -203,7 +205,7 @@ test(`${hosted ? "Postgres: both runners poll" : "SQLite"} rolls up completed UT
         active_agents: 1,
       },
     ]);
-    expect(await a.main.webhookDeliveries(hook.webhook.id, { limit: 10 })).toEqual([]);
+    expect((await a.main.webhookDeliveries(hook.webhook.id, { limit: 10 })).deliveries).toEqual([]);
 
     await clock.advance(resumedAt + 30 * dayMs);
     expect(await rollups(a.keys)).toEqual([]);

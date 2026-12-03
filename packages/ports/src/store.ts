@@ -220,6 +220,7 @@ export interface BoardWriter
     AttachmentReads {
   readonly head: number;
   schema(id: string): Promise<SchemaView | null>;
+  schemas(ids: readonly string[]): Promise<SchemaView[]>;
   schemaCount(): Promise<number>;
   nextSchedule(): Promise<number>;
   /** Read the schedule at this board-local ID under the write lock. */
@@ -365,7 +366,7 @@ export interface BoardView
   findFilterActors(
     author?: string,
     mention?: { readonly id: string; readonly handle?: string },
-  ): Promise<Pick<Actor, "id" | "kind" | "handle">[]>;
+  ): Promise<{ head: number; actors: Pick<Actor, "id" | "kind" | "handle">[] }>;
   /** Every actor the board has seen write, by handle then ID, and the board head at the time of the read. */
   listActors(): Promise<{ actors: Actor[]; head: number }>;
   /** The channel's first `limit` messages after `after`, or its latest `limit`, oldest first. Null if `after` exceeds the board head. */

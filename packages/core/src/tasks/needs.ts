@@ -45,44 +45,20 @@ export function checkNeeds(
   return { ids, waitingOn };
 }
 
-const NEEDS_WALK_MAX = 500;
+export const NEEDS_WALK_MAX = 500;
 
-interface NeedsWalk {
-  readonly frontier: readonly number[];
-  readonly seen: ReadonlySet<number>;
-}
-
-export function startNeedsWalk(ids: readonly number[], previous: readonly string[]): NeedsWalk {
+export function addedNeeds(ids: readonly number[], previous: readonly string[]): number[] {
   const kept = new Set(previous.map(Number));
-  const frontier = ids.filter((id) => !kept.has(id));
-  return { frontier, seen: new Set(frontier) };
+  return ids.filter((id) => !kept.has(id));
 }
 
-export function advanceNeedsWalk(
-  walk: NeedsWalk,
-  edges: readonly { needs: number; channel: string; completed: boolean }[],
-  target: number,
-  canRead: (channel: string) => boolean,
-): NeedsWalk {
-  const frontier: number[] = [];
-  const seen = new Set(walk.seen);
-  for (const edge of edges) {
-    // A hidden task is traversed in every state so the outcome cannot disclose its completion.
-    if (edge.completed && canRead(edge.channel)) continue;
-    if (edge.needs === target) {
-      throw new BoardError("invalid_needs", `The new prerequisites would make #${target} wait for itself.`);
-    }
-    if (seen.has(edge.needs)) continue;
-    if (seen.size >= NEEDS_WALK_MAX) {
-      throw new BoardError(
-        "invalid_needs",
-        `Too many prerequisites to check whether #${target} would wait for itself.`,
-      );
-    }
-    seen.add(edge.needs);
-    frontier.push(edge.needs);
+export function checkNeedsWalk(visited: readonly number[], target: number): void {
+  if (visited.includes(target)) {
+    throw new BoardError("invalid_needs", `The new prerequisites would make #${target} wait for itself.`);
   }
-  return { frontier, seen };
+  if (visited.length > NEEDS_WALK_MAX) {
+    throw new BoardError("invalid_needs", `Too many prerequisites to check whether #${target} would wait for itself.`);
+  }
 }
 
 export function taskForNeedsChange(

@@ -134,8 +134,9 @@ function prepareFeed(
     const lookup = () =>
       authorLookup !== undefined || mentionLookup !== undefined
         ? board.findFilterActors(authorLookup, mentionLookup)
-        : [];
-    const actors = await lookup();
+        : undefined;
+    const resolved = await lookup();
+    const actors = resolved?.actors ?? [];
     const mentionActors = everywhere
       ? actors
       : mentions === "me"
@@ -156,7 +157,10 @@ function prepareFeed(
     }
     if (wait || streaming) {
       // A write can introduce an actor between lookup and scan. Re-read without advancing the cursor in that case.
-      const latest = after === undefined && last === undefined ? actors : await lookup();
+      const latest =
+        resolved && resolved.head < head && (after !== undefined || last !== undefined)
+          ? ((await lookup())?.actors ?? [])
+          : actors;
       current = await reauthorize();
       if ((mentions !== undefined && everywhere !== canListMentionActors(current)) || !sameActors(actors, latest)) {
         return { cursor: after ?? head, head, events: [], retry: true };
@@ -182,7 +186,7 @@ function prepareFeed(
   return { position, read, newest: last !== undefined };
 }
 
-type FilterActors = Awaited<ReturnType<Parameters<typeof readEventsHandler>[0]["board"]["findFilterActors"]>>;
+type FilterActors = Awaited<ReturnType<BoardContext["board"]["findFilterActors"]>>["actors"];
 
 function sameActors(before: FilterActors, after: FilterActors): boolean {
   if (before === after) return true;

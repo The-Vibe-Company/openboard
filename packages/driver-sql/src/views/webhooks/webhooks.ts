@@ -9,26 +9,48 @@ import {
   type WebhookRecord,
 } from "@openboard/ports";
 import type { Db, Dialect, Row } from "../../db.ts";
-import { query, sql } from "../../sql.ts";
+import { type Fragment, query, sql } from "../../sql.ts";
+import type { JobWrites } from "../jobs/index.ts";
 import { exhaustedQuota } from "../orgs.ts";
+import { splice } from "../threads.ts";
+
+const ANCHOR: Fragment = { fragment: () => "" };
+const STATE: Fragment = { fragment: () => "" };
+
+// Bound history with the delivery indexes before loading the configuration used to authorize the page.
+const deliveryPage = sql`WITH page AS MATERIALIZED (
+    SELECT d.org_id, d.board_id, d.webhook, d.id, d.event, d.thread, d.state, d.attempt,
+      d.last_status, d.last_error, d.created_at, d.done_at
+    FROM webhook_deliveries d
+    WHERE d.org_id = ${"orgId"} AND d.board_id = ${"boardId"} AND d.webhook = ${"id"} ${STATE} ${ANCHOR}
+    ORDER BY d.created_at DESC, d.id DESC LIMIT ${"limit"}
+  )
+  SELECT w.config, w.secret_id, w.owner_actor, w.owner, w.directory, w.workload,
+    d.id, d.event, d.thread, d.state, d.attempt, d.last_status, d.last_error, d.created_at, d.done_at
+  FROM webhooks w LEFT JOIN page d ON d.org_id = w.org_id AND d.board_id = w.board_id AND d.webhook = w.id
+  WHERE w.org_id = ${"orgId"} AND w.board_id = ${"boardId"} AND w.id = ${"id"}
+  ORDER BY d.created_at DESC, d.id DESC`;
+const stateFilter = sql`AND d.state = ${"state"}`;
+const statePage = splice(deliveryPage, STATE, stateFilter);
+const olderPage = splice(
+  deliveryPage,
+  ANCHOR,
+  sql`AND (d.created_at, d.id) < (
+    SELECT anchor.created_at, anchor.id FROM webhook_deliveries anchor
+    WHERE anchor.org_id = ${"orgId"} AND anchor.board_id = ${"boardId"} AND anchor.webhook = ${"id"}
+      AND anchor.id = ${"before"}
+  )`,
+);
 
 export const webhookStatements = {
   webhooks: sql`SELECT config, secret_id, owner_actor, owner, directory, workload FROM webhooks
     WHERE org_id = ${"orgId"} AND board_id = ${"boardId"} ORDER BY id`,
   webhook: sql`SELECT config, secret_id, owner_actor, owner, directory, workload FROM webhooks
     WHERE org_id = ${"orgId"} AND board_id = ${"boardId"} AND id = ${"id"}`,
-  deliveryCursor: sql`SELECT created_at FROM webhook_deliveries
-    WHERE org_id = ${"orgId"} AND board_id = ${"boardId"} AND webhook = ${"id"} AND id = ${"before"}`,
-  webhookDeliveries: sql`SELECT id, event, thread, state, attempt, last_status, last_error, created_at, done_at
-    FROM webhook_deliveries
-    WHERE org_id = ${"orgId"} AND board_id = ${"boardId"} AND webhook = ${"id"}
-      AND (created_at, id) < (${"beforeAt"}, ${"beforeId"})
-    ORDER BY created_at DESC, id DESC LIMIT ${"limit"}`,
-  webhookDeliveriesByState: sql`SELECT id, event, thread, state, attempt, last_status, last_error, created_at, done_at
-    FROM webhook_deliveries
-    WHERE org_id = ${"orgId"} AND board_id = ${"boardId"} AND webhook = ${"id"} AND state = ${"state"}
-      AND (created_at, id) < (${"beforeAt"}, ${"beforeId"})
-    ORDER BY created_at DESC, id DESC LIMIT ${"limit"}`,
+  webhookDeliveries: deliveryPage,
+  webhookDeliveriesByState: statePage,
+  olderWebhookDeliveries: olderPage,
+  olderWebhookDeliveriesByState: splice(olderPage, STATE, stateFilter),
   webhookQuota: sql`SELECT o.quotas, (SELECT COUNT(*) FROM webhooks
     WHERE org_id = ${"orgId"} AND board_id = ${"boardId"}) AS count
     FROM boards b JOIN orgs o ON o.id = b.org_id WHERE b.org_id = ${"orgId"} AND b.id = ${"boardId"}`,
@@ -36,13 +58,17 @@ export const webhookStatements = {
     VALUES (${"orgId"}, ${"boardId"}, ${"id"}, ${"name"}, ${"ownerActor"}, ${"owner"}, ${"secretId"}, ${"enabled"}, ${"directory"}, ${"config"}, ${"workload"})`,
   updateWebhook: sql`UPDATE webhooks SET name = ${"name"}, secret_id = ${"secretId"}, enabled = ${"enabled"}, config = ${"config"}
     WHERE org_id = ${"orgId"} AND board_id = ${"boardId"} AND id = ${"id"}`,
-  waitingWebhookDeliveries: sql`SELECT d.id, d.next_at FROM webhook_deliveries d
+  resumeWebhookDeliveries: sql`INSERT INTO jobs (org_id, board_id, kind, available_at, payload)
+    SELECT ${"orgId"}, ${"boardId"}, ${"deliveryJob"},
+      CASE WHEN d.next_at > CAST(${"now"} AS BIGINT) THEN d.next_at ELSE ${"now"} END,
+      '{"id":"' || d.id || '"}'
+    FROM webhook_deliveries d
     WHERE d.org_id = ${"orgId"} AND d.board_id = ${"boardId"} AND d.webhook = ${"id"}
       AND (d.state = 'pending' OR (d.state = 'sending' AND d.instance IS NOT NULL)) AND NOT EXISTS (
         SELECT 1 FROM jobs j WHERE j.org_id = ${"orgId"} AND j.board_id = ${"boardId"}
           AND j.kind IN (${"deliveryJob"}, ${"resendJob"}) AND j.payload = ('{"id":"' || d.id || '"}')
       )
-    ORDER BY d.next_at, d.created_at, d.id`,
+    ORDER BY d.next_at, d.created_at, d.id RETURNING available_at`,
   webhookDeliveryChannels: sql`SELECT DISTINCT e.channel FROM webhook_deliveries d
     LEFT JOIN events e ON e.org_id = d.org_id AND e.board_id = d.board_id AND e.id = d.event
     WHERE d.org_id = ${"orgId"} AND d.board_id = ${"boardId"} AND d.webhook = ${"id"} AND d.event IS NOT NULL`,
@@ -108,23 +134,25 @@ export function webhookReads(db: Db, dialect: Dialect, keys: BoardKeys): BoardWe
       return (await query(db, dialect, webhookStatements.webhooks, keys)).map(webhookRecord);
     },
     async webhookDeliveries(id, { state, before, limit }) {
-      const scope = { ...keys, id };
-      const anchor =
+      const statement =
         before === undefined
-          ? undefined
-          : (await query(db, dialect, webhookStatements.deliveryCursor, { ...scope, before }))[0];
-      if (before !== undefined && !anchor) return [];
-      const page = {
-        ...scope,
-        beforeAt: anchor ? Number(anchor.created_at) : Number.MAX_SAFE_INTEGER,
-        beforeId: before ?? "",
+          ? state === undefined
+            ? webhookStatements.webhookDeliveries
+            : webhookStatements.webhookDeliveriesByState
+          : state === undefined
+            ? webhookStatements.olderWebhookDeliveries
+            : webhookStatements.olderWebhookDeliveriesByState;
+      const rows = await query(db, dialect, statement, {
+        ...keys,
+        id,
+        before: before ?? null,
+        state: state ?? null,
         limit,
+      });
+      return {
+        record: rows[0] ? webhookRecord(rows[0]) : null,
+        deliveries: rows.flatMap((row) => (row.id === null ? [] : [delivery(row)])),
       };
-      const rows =
-        state === undefined
-          ? await query(db, dialect, webhookStatements.webhookDeliveries, page)
-          : await query(db, dialect, webhookStatements.webhookDeliveriesByState, { ...page, state });
-      return rows.map(delivery);
     },
     async webhook(id) {
       const [row] = await query(db, dialect, webhookStatements.webhook, { ...keys, id });
@@ -137,6 +165,7 @@ export function webhookWriter(
   db: Db,
   dialect: Dialect,
   keys: BoardKeys,
+  enqueued: JobWrites["committed"],
 ): Omit<
   BoardWebhookWriter,
   | "beginWebhookPing"
@@ -147,14 +176,18 @@ export function webhookWriter(
 > {
   return {
     ...webhookReads(db, dialect, keys),
-    async waitingWebhookDeliveries(id) {
-      const rows = await query(db, dialect, webhookStatements.waitingWebhookDeliveries, {
+    async resumeWebhookDeliveries(id, now) {
+      const rows = await query(db, dialect, webhookStatements.resumeWebhookDeliveries, {
         ...keys,
         id,
+        now,
         deliveryJob: WEBHOOK_DELIVERY_JOB,
         resendJob: WEBHOOK_RESEND_JOB,
       });
-      return rows.map((row) => ({ id: String(row.id), nextAt: Number(row.next_at) }));
+      if (rows.length > 0) {
+        const earliest = rows.reduce((dueAt, row) => Math.min(dueAt, Number(row.available_at)), Infinity);
+        enqueued(WEBHOOK_DELIVERY_JOB, earliest);
+      }
     },
     async webhookDeliveryChannels(id) {
       const rows = await query(db, dialect, webhookStatements.webhookDeliveryChannels, { ...keys, id });
