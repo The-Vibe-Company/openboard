@@ -1,42 +1,23 @@
 import type { Message, Task } from "@openboard/contract";
 import { effectiveTask } from "@openboard/core";
-import type { BoardScope, BoardTaskReads } from "@openboard/ports";
+import type { BoardScope, BoardTaskReads, TaskListQuery } from "@openboard/ports";
 import type { Db, Dialect } from "../../db.ts";
 import { type Fragment, query, type Statement, sql } from "../../sql.ts";
 import { splice } from "../threads.ts";
+import { taskAssignee, taskAuthor, taskAuthorJoin, taskOwner } from "./actors.ts";
 import {
+  deletedTerminalRoot,
   everyChannel,
-  EXPIRED_TASK_CLAIM,
   expiredTaskClaim,
+  liveTaskRoot,
+  matchesTaskLabels,
   oneChannel,
   subtreeChannels,
+  type TaskChannels,
   taskChannelScope,
-  VISIBLE_TASK_ROOT,
-  visibleTaskRoot,
+  unionTaskProbes,
 } from "./filters.ts";
 
-const filterRows: Fragment = {
-  fragment: ({ name }) => (name === "sqlite" ? "json_each(filters.data)" : "jsonb_array_elements(filters.data::jsonb)"),
-};
-const rootLabels: Fragment = {
-  fragment: ({ name }) => (name === "sqlite" ? "json_each(root.labels)" : "jsonb_each_text(root.labels::jsonb)"),
-};
-const filterValues: Fragment = {
-  fragment: ({ name }) =>
-    name === "sqlite" ? "json_each(filter.value -> 1)" : "jsonb_array_elements_text(filter.value -> 1)",
-};
-export const TASK_LABELS: Fragment = { fragment: () => "" };
-export const matchesTaskLabels = sql`NOT EXISTS (
-    SELECT 1 FROM (SELECT CAST(${"labels"} AS TEXT) AS data) AS filters CROSS JOIN ${filterRows} AS filter
-    LEFT JOIN ${rootLabels} AS root_label ON root_label.key = filter.value ->> 0
-    WHERE root.board_id = ${"boardId"} AND (root_label.key IS NULL OR (
-      filter.value -> 1 IS NOT NULL AND NOT EXISTS (
-        SELECT 1 FROM ${filterValues} AS allowed WHERE root.board_id = ${"boardId"} AND allowed.value = root_label.value
-      )
-    ))
-  )`;
-
-// Include stored claims in the index lookup whenever they can supply a requested effective state.
 function bindStates(states: readonly string[]) {
   const requested = (state: Task["state"]) => (states.includes(state) ? state : null);
   const ready = requested("ready");
@@ -54,113 +35,188 @@ function bindStates(states: readonly string[]) {
   };
 }
 
-/** Where a task list names its channels; `splice` puts one of the predicates below in its place. */
+const storedStates = ["waiting", "ready", "blocked", "completed", "failed", "canceled", "storedClaimed"] as const;
+type StoredState = (typeof storedStates)[number];
+const empty = sql``;
 const CHANNELS: Fragment = { fragment: () => "" };
-const PREREQUISITE: Fragment = { fragment: () => "" };
-// Keep the prerequisite predicate optional at statement construction so the reverse index can drive filtered lists.
-const needsTask = sql`AND t.id IN (
+const ROOT: Fragment = { fragment: () => "" };
+const STATES: Fragment = { fragment: () => "" };
+const EXPIRY: Fragment = { fragment: () => "" };
+const ROOT_JOIN: Fragment = { fragment: () => "" };
+const FILTERS: Fragment = { fragment: () => "" };
+const LABEL_POSTINGS: Fragment = { fragment: () => "" };
+const PAGE: Fragment = { fragment: () => "" };
+const PROBES: Fragment = { fragment: () => "" };
+const FILTER: Fragment = { fragment: () => "" };
+const optionalNeeds = sql`AND t.id IN (
   SELECT task FROM task_needs
   WHERE org_id = ${"orgId"} AND board_id = ${"boardId"} AND needs = CAST(${"needs"} AS BIGINT)
 )`;
+// Bound common labels before the per-task checks, using the same cutoff as thread search.
+const labelPostings = sql`label_postings AS MATERIALIZED (
+  SELECT board_id, message FROM terms WHERE board_id = ${"boardId"}
+    AND term = 'label:' || CAST(${"labelKey"} AS TEXT)
+    AND (CAST(${"labelValue"} AS TEXT) IS NULL OR value = ${"labelValue"})
+  LIMIT 513
+),`;
+const labelProbe = sql`AND ((SELECT COUNT(*) FROM label_postings WHERE board_id = ${"boardId"}) = 513
+  OR t.id IN (SELECT message FROM label_postings WHERE board_id = ${"boardId"}))`;
+const anyState = sql`t.state IN (
+  ${"waiting"}, ${"ready"}, ${"blocked"}, ${"completed"}, ${"failed"}, ${"canceled"}, ${"storedClaimed"}
+)`;
+const effectiveState = splice(
+  sql`AND (t.state <> 'claimed' OR (
+  (t.claim_until IS NULL OR t.claim_until > CAST(${"now"} AS BIGINT)) AND CAST(${"claimed"} AS TEXT) IS NOT NULL
+) OR (
+  ${EXPIRY} AND (
+    (t.blocked_reason IS NULL AND CAST(${"ready"} AS TEXT) IS NOT NULL)
+    OR (t.blocked_reason IS NOT NULL AND CAST(${"blocked"} AS TEXT) IS NOT NULL)
+  )
+))`,
+  EXPIRY,
+  expiredTaskClaim,
+);
 
-/** A board's visible tasks, filtered by effective state, root labels and actors. */
-function taskList(
-  channels: Statement<"boardId" | "channel" | "under">,
-  prerequisite: Statement<"orgId" | "boardId" | "needs"> = sql``,
-  latest = false,
-  seekState = false,
-) {
-  const selectOrder: Fragment = { fragment: () => (latest ? "root.active DESC, t.id DESC" : "t.id") };
-  const resultOrder: Fragment = { fragment: () => (latest ? "page.active, page.id" : "page.id") };
-  // SQLite otherwise favors the ID range over state on sparse latest lists.
-  const joinRoot: Fragment = {
-    fragment: ({ name }) => {
-      if (name !== "sqlite" || !seekState) return "JOIN";
-      const index = channels === oneChannel ? "tasks_ready" : "tasks_board_state";
-      return `INDEXED BY ${index} CROSS JOIN`;
-    },
-  };
-  const list = sql`WITH page AS (
-      SELECT t.board_id, t.id, root.active
-      FROM tasks AS t ${joinRoot} messages AS root ON root.board_id = t.board_id AND root.id = t.id
-      WHERE t.board_id = ${"boardId"} AND ${CHANNELS} AND t.id > CAST(${"after"} AS BIGINT)
-        ${PREREQUISITE}
-        AND ${VISIBLE_TASK_ROOT}
-        AND t.state IN (
-          ${"waiting"}, ${"ready"}, ${"blocked"}, ${"completed"}, ${"failed"}, ${"canceled"}, ${"storedClaimed"}
-        )
-        AND (t.state <> 'claimed' OR (
-          (t.claim_until IS NULL OR t.claim_until > CAST(${"now"} AS BIGINT)) AND CAST(${"claimed"} AS TEXT) IS NOT NULL
-        ) OR (
-          ${EXPIRED_TASK_CLAIM} AND (
-            (t.blocked_reason IS NULL AND CAST(${"ready"} AS TEXT) IS NOT NULL)
-            OR (t.blocked_reason IS NOT NULL AND CAST(${"blocked"} AS TEXT) IS NOT NULL)
-          )
-        ))
-        AND (CAST(${"owner"} AS TEXT) IS NULL OR t.owner = ${"owner"} OR t.owner IN (
-          SELECT principal FROM actors WHERE board_id = ${"boardId"} AND lower(handle) = ${"ownerHandle"} AND id = principal
-        ))
-        AND (CAST(${"assignee"} AS TEXT) IS NULL OR t.for_actor = ${"assignee"} OR t.for_actor IN (
-          SELECT id FROM actors WHERE board_id = ${"boardId"} AND lower(handle) = ${"assigneeHandle"}
-        ))
-        AND (CAST(${"author"} AS TEXT) IS NULL OR root.actor = ${"author"} OR EXISTS (
-          SELECT 1 FROM actors AS writer WHERE writer.board_id = ${"boardId"} AND lower(writer.handle) = ${"authorHandle"}
-            AND (writer.id = root.actor OR (writer.kind = 'person' AND writer.id = root.principal))
-        ))
-        AND ${TASK_LABELS}
-      ORDER BY ${selectOrder} LIMIT CAST(${"limit"} AS BIGINT)
-    )
+// The SQLite rendering of text_pattern_ops is NOCASE. Keep exact channel equality as well.
+const sqliteChannel: Fragment = { fragment: ({ name }) => (name === "sqlite" ? " COLLATE NOCASE" : "") };
+const indexedChannel = sql`t.channel${sqliteChannel} = ${"channel"} AND t.channel = ${"channel"}`;
+// Without statistics, SQLite favors the cursor range over both the state and prefix indexes.
+const subtreeCursor: Fragment = { fragment: ({ name }) => (name === "sqlite" ? "+t.id" : "t.id") };
+const taskId: Fragment = { fragment: () => "t.id" };
+const noIndex: Fragment = { fragment: () => "" };
+const channelIndex: Fragment = {
+  fragment: ({ name }) => (name === "sqlite" ? " INDEXED BY tasks_board_channel_state_active" : ""),
+};
+const boardIndex: Fragment = {
+  fragment: ({ name }) => (name === "sqlite" ? " INDEXED BY tasks_board_state_active" : ""),
+};
+
+function taskProbe(channels: TaskChannels, latest: boolean, deleted: boolean, state?: StoredState) {
+  const order: Fragment = { fragment: () => (latest ? "t.active DESC, t.id DESC" : "t.id") };
+  const index =
+    !latest || deleted || channels === subtreeChannels ? noIndex : channels === oneChannel ? channelIndex : boardIndex;
+  const cursor = latest && channels === subtreeChannels ? subtreeCursor : taskId;
+  const probe = sql`SELECT board_id, id, active FROM (
+    SELECT t.board_id, t.id, t.active FROM tasks AS t${index} ${ROOT_JOIN}
+    WHERE t.board_id = ${"boardId"} AND ${CHANNELS} AND ${ROOT} AND ${cursor} > CAST(${"after"} AS BIGINT)
+      AND ${STATES} ${FILTERS}
+    ORDER BY ${order} LIMIT CAST(${"limit"} AS BIGINT)
+  ) AS probe WHERE board_id = ${"boardId"}`;
+  const stateFilter = state === undefined ? anyState : sql`t.state = ${state}`;
+  const effective =
+    state === undefined || state === "storedClaimed"
+      ? splice(splice(sql`${STATES} ${FILTER}`, STATES, stateFilter), FILTER, effectiveState)
+      : stateFilter;
+  const scoped = splice(
+    splice(splice(probe, ROOT, deleted ? deletedTerminalRoot : liveTaskRoot), STATES, effective),
+    CHANNELS,
+    latest && !deleted && channels === oneChannel ? indexedChannel : channels,
+  );
+  return scoped;
+}
+
+/** Bound each stored state before merging an activity page or a page filtered by owner or assignee. */
+function taskPage(channels: TaskChannels, latest: boolean, byState: boolean) {
+  const order: Fragment = { fragment: () => (latest ? "active DESC, id DESC" : "id") };
+  const live = byState
+    ? storedStates.map((state) => taskProbe(channels, latest, false, state))
+    : [taskProbe(channels, false, false)];
+  const deleted = byState
+    ? [taskProbe(channels, latest, true, "completed"), taskProbe(channels, latest, true, "canceled")]
+    : [taskProbe(channels, false, true)];
+  const probes = [...live, ...deleted].reduce(unionTaskProbes);
+  return splice(
+    sql`SELECT board_id, id, active FROM (${PROBES}) AS probes
+    WHERE board_id = ${"boardId"} ORDER BY ${order} LIMIT CAST(${"limit"} AS BIGINT)`,
+    PROBES,
+    probes,
+  );
+}
+
+function taskList(channels: TaskChannels, latest = false, byState = latest) {
+  const order: Fragment = { fragment: () => (latest ? "page.active, page.id" : "page.id") };
+  return splice(
+    sql`WITH ${LABEL_POSTINGS} page AS (${PAGE})
     SELECT boards.head, page.id, root.view, root.replies, reply.view AS last_view
     FROM boards LEFT JOIN page ON page.board_id = boards.id
     LEFT JOIN messages AS root ON root.board_id = boards.id AND root.id = page.id
     LEFT JOIN messages AS reply ON reply.board_id = boards.id AND reply.id = root.last_reply
     WHERE boards.id = ${"boardId"} AND boards.org_id = ${"orgId"}
-    ORDER BY ${resultOrder}`;
-  const filtered = splice(splice(list, VISIBLE_TASK_ROOT, visibleTaskRoot), EXPIRED_TASK_CLAIM, expiredTaskClaim);
-  return splice(
-    splice(splice(filtered, CHANNELS, channels), PREREQUISITE, prerequisite),
-    TASK_LABELS,
-    matchesTaskLabels,
+    ORDER BY ${order}`,
+    PAGE,
+    taskPage(channels, latest, byState),
   );
 }
 
-export const taskListStatements = {
-  listTasks: taskList(oneChannel),
-  listSubtreeTasks: taskList(subtreeChannels),
-  listBoardTasks: taskList(everyChannel),
-  listTasksNeeding: taskList(oneChannel, needsTask),
-  listSubtreeTasksNeeding: taskList(subtreeChannels, needsTask),
-  listBoardTasksNeeding: taskList(everyChannel, needsTask),
-  listLatestTasks: taskList(oneChannel, undefined, true),
-  listLatestSubtreeTasks: taskList(subtreeChannels, undefined, true),
-  listLatestBoardTasks: taskList(everyChannel, undefined, true),
-  listLatestTasksByState: taskList(oneChannel, undefined, true, true),
-  listLatestSubtreeTasksByState: taskList(subtreeChannels, undefined, true, true),
-  listLatestBoardTasksByState: taskList(everyChannel, undefined, true, true),
-  listLatestTasksNeeding: taskList(oneChannel, needsTask, true),
-  listLatestSubtreeTasksNeeding: taskList(subtreeChannels, needsTask, true),
-  listLatestBoardTasksNeeding: taskList(everyChannel, needsTask, true),
+type FilterParam = (
+  | typeof optionalNeeds
+  | typeof matchesTaskLabels
+  | typeof labelProbe
+  | typeof taskOwner
+  | typeof taskAssignee
+  | typeof taskAuthor
+)["slots"][number] &
+  string;
+
+function withTaskFilters<K extends string>(
+  statement: Statement<K>,
+  filters: Pick<TaskListQuery, "by" | "owner" | "for" | "labels" | "needs">,
+) {
+  const labelled = !!filters.labels?.length;
+  const clauses = [
+    filters.needs === undefined ? empty : optionalNeeds,
+    labelled ? labelProbe : empty,
+    labelled ? matchesTaskLabels : empty,
+    filters.owner === undefined ? empty : taskOwner,
+    filters.for === undefined ? empty : taskAssignee,
+    filters.by === undefined ? empty : taskAuthor,
+  ];
+  const predicate = clauses.reduce<Statement<FilterParam>>(
+    (left, right) => splice(splice(sql<FilterParam>`${FILTERS} ${FILTER}`, FILTERS, left), FILTER, right),
+    empty,
+  );
+  const withAuthor = spliceAll(statement, ROOT_JOIN, filters.by === undefined ? empty : taskAuthorJoin);
+  const withPostings = spliceAll(withAuthor, LABEL_POSTINGS, labelled ? labelPostings : empty);
+  const filtered = spliceAll(withPostings, FILTERS, predicate);
+  return filters.needs !== undefined || filters.owner !== undefined || filters.for !== undefined
+    ? spliceAll(spliceAll(filtered, channelIndex, empty), boardIndex, empty)
+    : filtered;
+}
+
+function spliceAll<K extends string, L extends string>(
+  statement: Statement<K>,
+  marker: Fragment,
+  replacement: Statement<L>,
+) {
+  let result: Statement<K | L> = statement;
+  while (result.slots.includes(marker)) result = splice(result, marker, replacement);
+  return result;
+}
+
+const lists = {
+  board: [taskList(everyChannel), taskList(everyChannel, true)],
+  channel: [taskList(oneChannel), taskList(oneChannel, true)],
+  subtree: [taskList(subtreeChannels), taskList(subtreeChannels, true)],
+} as const;
+
+const byActor = {
+  board: taskList(everyChannel, false, true),
+  channel: taskList(oneChannel, false, true),
+  subtree: taskList(subtreeChannels, false, true),
 };
 
-const taskListsByScope = {
-  board: [taskListStatements.listBoardTasks, taskListStatements.listBoardTasksNeeding],
-  channel: [taskListStatements.listTasks, taskListStatements.listTasksNeeding],
-  subtree: [taskListStatements.listSubtreeTasks, taskListStatements.listSubtreeTasksNeeding],
-} as const;
+const allFilters = { needs: 0, labels: [["key"]], owner: "", for: "", by: "" } as const;
 
-const latestTaskListsByScope = {
-  board: [taskListStatements.listLatestBoardTasks, taskListStatements.listLatestBoardTasksNeeding],
-  channel: [taskListStatements.listLatestTasks, taskListStatements.listLatestTasksNeeding],
-  subtree: [taskListStatements.listLatestSubtreeTasks, taskListStatements.listLatestSubtreeTasksNeeding],
-} as const;
+export const taskListStatements = {
+  listTasks: withTaskFilters(lists.channel[0], {}),
+  listSubtreeTasks: withTaskFilters(lists.subtree[0], {}),
+  listBoardTasks: withTaskFilters(lists.board[0], {}),
+  listLatestTasks: withTaskFilters(lists.channel[1], {}),
+  listLatestSubtreeTasks: withTaskFilters(lists.subtree[1], {}),
+  listLatestBoardTasks: withTaskFilters(lists.board[1], {}),
+  listFilteredTasks: withTaskFilters(byActor.channel, allFilters),
+};
 
-const latestTaskListsByState = {
-  board: taskListStatements.listLatestBoardTasksByState,
-  channel: taskListStatements.listLatestTasksByState,
-  subtree: taskListStatements.listLatestSubtreeTasksByState,
-} as const;
-
-/** A board's task list: one statement reads the page, each root's latest reply and the board's head together. */
 export function taskListReads(
   db: Db,
   dialect: Dialect,
@@ -183,10 +239,18 @@ export function taskListReads(
     }) {
       const now = clock();
       const scopeName = taskChannelScope(channel, under);
-      const lists = latest ? latestTaskListsByScope : taskListsByScope;
-      // Let the planner choose for broad lists, ready tasks, and prerequisite lookups.
-      const seekState = latest && needs === undefined && states.length === 1 && states[0] !== "ready";
-      const statement = seekState ? latestTaskListsByState[scopeName] : lists[scopeName][needs === undefined ? 0 : 1];
+      const list =
+        !latest && (owner !== undefined || assignee !== undefined)
+          ? byActor[scopeName]
+          : lists[scopeName][latest ? 1 : 0];
+      const statement = withTaskFilters(list, {
+        labels,
+        by,
+        owner,
+        for: assignee,
+        needs,
+      });
+      const [labelKey, values] = labels[0] ?? [];
       const rows = await query(db, dialect, statement, {
         boardId: scope.boardId,
         orgId: scope.orgId,
@@ -194,6 +258,8 @@ export function taskListReads(
         under: under ?? null,
         ...bindStates(states),
         labels: JSON.stringify(labels),
+        labelKey: labelKey ?? null,
+        labelValue: values?.length === 1 ? (values[0] ?? null) : null,
         owner: owner ?? null,
         ownerHandle: owner?.toLowerCase() ?? null,
         assignee: assignee ?? null,
@@ -205,7 +271,6 @@ export function taskListReads(
         limit,
         now,
       });
-      const head = Number(rows[0]?.head ?? 0);
       const tasks = rows
         .filter((row) => row.view != null)
         .map((row) => ({
@@ -213,7 +278,7 @@ export function taskListReads(
           replies: Number(row.replies),
           last: row.last_view == null ? null : (JSON.parse(String(row.last_view)) as Message),
         }));
-      return { tasks, head };
+      return { tasks, head: Number(rows[0]?.head ?? 0) };
     },
   };
 }

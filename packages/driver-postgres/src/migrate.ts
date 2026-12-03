@@ -1,6 +1,6 @@
 import { migrations, splitStatements } from "@openboard/driver-sql";
 import type { SQL } from "bun";
-import { backfillMessageSearchTerms } from "./backfill-search-terms.ts";
+import { backfillBoardProjection } from "./backfill-board-projection.ts";
 import { buildIndex, concurrentIndexes } from "./concurrent-indexes.ts";
 
 /**
@@ -37,18 +37,13 @@ export async function migrate(sql: SQL, now: number, onApplied?: (name: string) 
       }
       await record(sql, version, now);
       ran = true;
-    } else if (name === "0067-backfill-message-search-terms") {
+    } else if (name === "0067-backfill-message-search-terms" || name === "0070-backfill-task-root-projection") {
       if (await applied(sql, version)) continue;
-      await backfillMessageSearchTerms(sql, ddl);
+      await backfillBoardProjection(sql, ddl, version === 67 ? "messages" : "tasks");
       await record(sql, version, now);
       ran = true;
     } else {
-      ran = await sql.begin(async (tx) => {
-        if (await applied(tx, version)) return false;
-        await tx.unsafe(ddl).simple();
-        await record(tx, version, now);
-        return true;
-      });
+      ran = await migrateTransaction(sql, version, ddl, now);
     }
     if (ran) {
       done.push(name);
@@ -56,6 +51,27 @@ export async function migrate(sql: SQL, now: number, onApplied?: (name: string) 
     }
   }
   return done;
+}
+
+/** Keep queued migration locks from blocking traffic while a board replay holds a table. */
+async function migrateTransaction(sql: SQL, version: number, ddl: string, now: number): Promise<boolean> {
+  const taskProjectionDdl = version === 68 || version === 69;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await sql.begin(async (tx) => {
+        if (await applied(tx, version)) return false;
+        if (taskProjectionDdl) await tx`SELECT set_config('lock_timeout', ${LOCK_ATTEMPT}, true)`;
+        await tx.unsafe(ddl).simple();
+        await record(tx, version, now);
+        return true;
+      });
+    } catch (error) {
+      if (!taskProjectionDdl || (error as { errno?: unknown }).errno !== "55P03" || attempt >= MAX_LOCK_ATTEMPTS / 2) {
+        throw error;
+      }
+      await sql`SELECT pg_sleep(0.1)`;
+    }
+  }
 }
 
 /**

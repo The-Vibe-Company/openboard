@@ -58,6 +58,32 @@ function taskVisibilityTests(openBoard: () => Promise<BoardView>) {
     expect(tasks.map(({ message }) => message.id)).toEqual([String(kept)]);
   });
 
+  test("reorders latest tasks after replies and reply deletion", async () => {
+    const board = await openBoard();
+    const ada = person("ada");
+    const first = await createTask(board, ada, "dev", "first");
+    const second = await createTask(board, ada, "dev/web", "second");
+    const latest = async () =>
+      (
+        await board.listTasks({
+          ...channelFilter("dev/"),
+          states: OPEN_TASK_STATES,
+          latest: true,
+          limit: 1,
+        })
+      ).tasks.map(({ message }) => message.id);
+    expect(await latest()).toEqual([String(second)]);
+
+    const reply = await post(board, ada, { re: String(first) }, "more recent activity");
+    expect(await latest()).toEqual([String(first)]);
+    await board.write(async (writer) => {
+      const target = await writer.message(Number(reply.id));
+      const by = { actor: ada.id, principal: ada.id, profile: null };
+      await writer.append(decideDelete({ head: writer.head, target }, { id: reply.id }, { by, now: at }));
+    }, ada.id);
+    expect(await latest()).toEqual([String(second)]);
+  });
+
   test("counts all matching tasks independently of pagination and excludes ordinary threads", async () => {
     const board = await openBoard();
     const ada = person("ada");

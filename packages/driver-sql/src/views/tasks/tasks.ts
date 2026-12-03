@@ -4,7 +4,14 @@ import type { BoardKeys, BoardTaskReads, BoardTaskWriter } from "@openboard/port
 import type { Db, Dialect, Row } from "../../db.ts";
 import { type Fragment, query, sql } from "../../sql.ts";
 import { splice } from "../threads.ts";
-import { matchesTaskLabels, TASK_LABELS } from "./list.ts";
+import {
+  expiredTaskClaim,
+  matchesTaskLabels,
+  oneChannel,
+  subtreeChannels,
+  type TaskChannels,
+  unionTaskProbes,
+} from "./filters.ts";
 
 export const needIds = {
   fragment: ({ name }: Dialect) =>
@@ -16,33 +23,72 @@ const readRules: Fragment = {
 };
 
 const CHANNELS: Fragment = { fragment: () => "" };
-const readyTask = splice(
-  sql<
-    "owners" | "orgId" | "boardId" | "now" | "principal" | "actor"
-  >`WITH input AS (SELECT CAST(${"owners"} AS TEXT) AS ids)
-  SELECT b.head, (SELECT root.view FROM tasks t
-  JOIN messages AS root ON root.org_id = t.org_id AND root.board_id = t.board_id AND root.id = t.id
-  WHERE t.org_id = ${"orgId"} AND t.board_id = ${"boardId"} AND root.deleted = 0 AND ${TASK_LABELS}
-    AND ${CHANNELS} AND t.state IN ('ready', 'claimed')
-    AND (t.state = 'ready' OR (t.claim_until <= CAST(${"now"} AS BIGINT) AND t.blocked_reason IS NULL))
-    AND ((t.owner = ${"principal"} AND t.for_actor = ${"actor"})
-      OR (t.for_actor IS NULL AND (t.owner = ${"principal"} OR t.owner IN (
-        SELECT owner.value FROM input CROSS JOIN ${needIds} AS owner
-        WHERE t.board_id = ${"boardId"}
-      ))))
-  ORDER BY CASE WHEN t.for_actor IS NULL THEN 1 ELSE 0 END, t.id LIMIT 1) AS view
-  FROM boards b WHERE b.org_id = ${"orgId"} AND b.id = ${"boardId"}`,
-  TASK_LABELS,
-  matchesTaskLabels,
+const LABELS: Fragment = { fragment: () => "" };
+const PRIORITY: Fragment = { fragment: () => "" };
+const STATE: Fragment = { fragment: () => "" };
+const EXPIRY: Fragment = { fragment: () => "" };
+const PROBES: Fragment = { fragment: () => "" };
+const ASSIGNED: Fragment = { fragment: () => "" };
+const SHARED: Fragment = { fragment: () => "" };
+
+const assignedTask = sql`t.for_actor = ${"actor"} AND t.owner = ${"principal"}`;
+const ownTask = sql`t.for_actor IS NULL AND t.owner = ${"principal"}`;
+const sharedTask = sql<"principal" | "boardId">`t.for_actor IS NULL AND t.owner IN (
+  SELECT CAST(${"principal"} AS TEXT)
+  UNION ALL
+  SELECT owner.value FROM input CROSS JOIN ${needIds} AS owner WHERE input.board_id = ${"boardId"}
+)`;
+const expiredReady = splice(
+  sql`t.state = 'claimed' AND ${EXPIRY} AND t.blocked_reason IS NULL`,
+  EXPIRY,
+  expiredTaskClaim,
 );
 
+function readyTaskProbe(
+  channels: TaskChannels,
+  priority: typeof assignedTask | typeof sharedTask | typeof ownTask,
+  filtered: boolean,
+) {
+  const probe = sql`SELECT board_id, id FROM (
+    SELECT t.board_id, t.id FROM tasks AS t
+    WHERE t.org_id = ${"orgId"} AND t.board_id = ${"boardId"} AND t.root_deleted = 0
+      AND ${CHANNELS} AND ${PRIORITY} AND ${STATE} ${LABELS}
+    ORDER BY t.id LIMIT 1
+  ) AS candidate WHERE board_id = ${"boardId"}`;
+  const scoped = splice(
+    splice(splice(probe, CHANNELS, channels), PRIORITY, priority),
+    LABELS,
+    filtered ? matchesTaskLabels : sql``,
+  );
+  const probes = unionTaskProbes(splice(scoped, STATE, sql`t.state = 'ready'`), splice(scoped, STATE, expiredReady));
+  return splice(sql`SELECT MIN(id) FROM (${PROBES}) AS candidates WHERE board_id = ${"boardId"}`, PROBES, probes);
+}
+
+/** Evaluate the shared queue only when neither stored state supplies an assigned task. */
+function readyTask(channels: TaskChannels, filtered: boolean, shared = false) {
+  const statement = sql`WITH input AS (SELECT CAST(${"owners"} AS TEXT) AS ids, CAST(${"boardId"} AS BIGINT) AS board_id)
+    SELECT b.head, root.view FROM boards b
+    LEFT JOIN messages AS root ON root.board_id = b.id AND root.id = COALESCE((${ASSIGNED}), (${SHARED}))
+    WHERE b.org_id = ${"orgId"} AND b.id = ${"boardId"}`;
+  return splice(
+    splice(statement, ASSIGNED, readyTaskProbe(channels, assignedTask, filtered)),
+    SHARED,
+    readyTaskProbe(channels, shared ? sharedTask : ownTask, filtered),
+  );
+}
+
+const sharedReads = {
+  channel: [readyTask(oneChannel, false, true), readyTask(oneChannel, true, true)],
+  subtree: [readyTask(subtreeChannels, false, true), readyTask(subtreeChannels, true, true)],
+} as const;
+
 export const taskReadStatements = {
-  nextReadyTask: splice(readyTask, CHANNELS, sql`t.channel = ${"channel"}`),
-  nextReadySubtreeTask: splice(
-    readyTask,
-    CHANNELS,
-    sql`(t.channel = ${"channel"} OR t.channel LIKE ${"under"} ESCAPE '\\')`,
-  ),
+  nextSharedTask: sharedReads.channel[0],
+  nextSharedSubtreeTaskWithLabels: sharedReads.subtree[1],
+  nextReadyTask: readyTask(oneChannel, false),
+  nextReadySubtreeTask: readyTask(subtreeChannels, false),
+  nextReadyTaskWithLabels: readyTask(oneChannel, true),
+  nextReadySubtreeTaskWithLabels: readyTask(subtreeChannels, true),
   taskBatch: sql<"orgId" | "boardId" | "principal" | "id">`WITH input AS (
     SELECT digest, tasks AS ids FROM task_batches
     WHERE org_id = ${"orgId"} AND board_id = ${"boardId"} AND principal = ${"principal"} AND id = ${"id"}
@@ -102,8 +148,14 @@ export function taskReads(
 ): Pick<BoardTaskReads, "taskRoot" | "taskBatch" | "nextReadyTask"> {
   return {
     async nextReadyTask({ under, labels = [], from = [], ...input }) {
-      const statement =
-        under === undefined ? taskReadStatements.nextReadyTask : taskReadStatements.nextReadySubtreeTask;
+      const { nextReadyTask, nextReadySubtreeTask, nextReadyTaskWithLabels, nextReadySubtreeTaskWithLabels } =
+        taskReadStatements;
+      const [plain, filtered] =
+        under === undefined
+          ? [nextReadyTask, nextReadyTaskWithLabels]
+          : [nextReadySubtreeTask, nextReadySubtreeTaskWithLabels];
+      const shared = sharedReads[under === undefined ? "channel" : "subtree"];
+      const statement = from.length ? shared[labels.length ? 1 : 0] : labels.length ? filtered : plain;
       const [row] = await query(db, dialect, statement, {
         ...keys,
         ...input,
