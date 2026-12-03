@@ -1,33 +1,58 @@
 import { OPEN_TASK_STATES } from "@openboard/core";
 import type { BoardScope, BoardTaskReads } from "@openboard/ports";
 import type { Db, Dialect } from "../../db.ts";
-import { type Fragment, query, type Statement, sql } from "../../sql.ts";
+import { type Fragment, query, sql } from "../../sql.ts";
 import { splice } from "../threads.ts";
 import {
+  deletedTerminalRoot,
   everyChannel,
-  EXPIRED_TASK_CLAIM,
   expiredTaskClaim,
+  liveTaskRoot,
   oneChannel,
   subtreeChannels,
+  type TaskChannels,
   taskChannelScope,
-  VISIBLE_TASK_ROOT,
-  visibleTaskRoot,
+  unionTaskProbes,
 } from "./filters.ts";
 
 const CHANNELS: Fragment = { fragment: () => "" };
+const ROOT: Fragment = { fragment: () => "" };
+const STATE: Fragment = { fragment: () => "" };
+const EXPIRY: Fragment = { fragment: () => "" };
+const COUNTS: Fragment = { fragment: () => "" };
 
-function taskCounts(channels: Statement<"boardId" | "channel" | "under">) {
-  const counts = sql`SELECT CASE WHEN t.state = 'claimed' AND ${EXPIRED_TASK_CLAIM}
+function taskCounts(channels: TaskChannels) {
+  const grouped = sql`SELECT t.state AS effective_state, COUNT(*) AS total
+    FROM tasks AS t WHERE t.board_id = ${"boardId"} AND ${CHANNELS} AND ${ROOT} ${STATE}
+    GROUP BY t.state`;
+  const stored = splice(splice(grouped, ROOT, liveTaskRoot), STATE, sql`AND t.state <> 'claimed'`);
+  const deleted = splice(splice(grouped, ROOT, deletedTerminalRoot), STATE, sql``);
+  const claims = splice(
+    sql`SELECT CASE WHEN ${EXPIRY}
       THEN CASE WHEN t.blocked_reason IS NULL THEN 'ready' ELSE 'blocked' END
       ELSE t.state END AS effective_state, COUNT(*) AS total
-    FROM tasks AS t
-    JOIN boards ON boards.id = t.board_id
-    JOIN messages AS root ON root.board_id = t.board_id AND root.id = t.id
-    WHERE boards.id = ${"boardId"} AND boards.org_id = ${"orgId"}
-      AND t.board_id = ${"boardId"} AND ${CHANNELS} AND ${VISIBLE_TASK_ROOT}
-    GROUP BY effective_state`;
-  const filtered = splice(splice(counts, VISIBLE_TASK_ROOT, visibleTaskRoot), EXPIRED_TASK_CLAIM, expiredTaskClaim);
-  return splice(filtered, CHANNELS, channels);
+    FROM tasks AS t WHERE t.board_id = ${"boardId"} AND ${CHANNELS} AND t.root_deleted = 0 AND t.state = 'claimed'
+    GROUP BY effective_state`,
+    EXPIRY,
+    expiredTaskClaim,
+  );
+  // Separate the prefix from exact equality so Postgres can count both via index-only scans.
+  const live =
+    channels === subtreeChannels
+      ? unionTaskProbes(
+          splice(stored, CHANNELS, oneChannel),
+          splice(stored, CHANNELS, sql`t.channel LIKE ${"under"} ESCAPE '\\' AND t.channel <> ${"channel"}`),
+        )
+      : splice(stored, CHANNELS, channels);
+  const claimed = splice(claims, CHANNELS, channels);
+  const terminal = splice(deleted, CHANNELS, channels);
+  return splice(
+    sql`SELECT counts.effective_state, SUM(counts.total) AS total
+    FROM boards CROSS JOIN (${COUNTS}) AS counts
+    WHERE boards.id = ${"boardId"} AND boards.org_id = ${"orgId"} GROUP BY counts.effective_state`,
+    COUNTS,
+    unionTaskProbes(unionTaskProbes(live, claimed), terminal),
+  );
 }
 
 export const taskCountStatements = {

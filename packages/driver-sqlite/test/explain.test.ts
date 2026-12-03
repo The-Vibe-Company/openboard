@@ -33,10 +33,10 @@ test("replacing a task's edges also removes its legacy edges awaiting org backfi
 });
 
 test.each([
-  ["listLatestTasksByState", "tasks_ready", "board_id=? AND channel=? AND state=? AND id>?"],
-  ["listLatestSubtreeTasksByState", "tasks_board_state", "board_id=? AND state=? AND id>?"],
-  ["listLatestBoardTasksByState", "tasks_board_state", "board_id=? AND state=? AND id>?"],
-])("%s seeks stored states before sorting by activity", (name, index, keys) => {
+  ["listLatestTasks", "tasks_board_channel_state_active", "board_id=? AND channel=? AND state=?"],
+  ["listLatestSubtreeTasks", "tasks_board_state_active", "board_id=? AND state=?"],
+  ["listLatestBoardTasks", "tasks_board_state_active", "board_id=? AND state=?"],
+])("%s seeks stored states in activity order", (name, index, keys) => {
   const statement = renderStatements(sqliteDialect)[name];
   if (!statement) throw new Error(`missing statement ${name}`);
   const values: SQLQueryBindings[] = Array.from({ length: statement.params }, () => null);
@@ -49,12 +49,12 @@ test("latest task lists match expired held claims only as blocked", async () => 
   migrate(fixture, migrations, 0);
   fixture.exec(`
     INSERT INTO boards (id, org_id, slug, name, head, created_at) VALUES (1, 1, 'main', 'Main', 2, 0);
-    INSERT INTO tasks (org_id, board_id, id, channel, state, owner, by_actor, claim_until, blocked_reason, created_at)
-      VALUES (1, 1, 2, 'dev', 'claimed', 'owner', 'owner', 100, 'held', 0);
     INSERT INTO messages (org_id, board_id, id, channel, actor, principal, text, text_lower,
       no_sync, version, created_at, active, view)
       VALUES (1, 1, 2, 'dev', 'owner', 'owner', '', '', 0, 2, 0, 2,
         '{"id":"2","task":{"state":"claimed","claim":{"until":"1970-01-01T00:00:00.100Z"},"blocked":{"reason":"held"}}}');
+    INSERT INTO tasks (org_id, board_id, id, channel, state, owner, by_actor, claim_until, blocked_reason, created_at)
+      VALUES (1, 1, 2, 'dev', 'claimed', 'owner', 'owner', 100, 'held', 0);
   `);
   const db = connection(fixture, undefined, () => undefined);
   const store = createViews(db, sqliteDialect, localBroadcaster(), { now: () => 100, committed() {} });

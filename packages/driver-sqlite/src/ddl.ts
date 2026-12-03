@@ -11,7 +11,7 @@ export function renderDdl(postgres: string): string {
   return statements
     .filter(
       (statement) =>
-        (/^CREATE TRIGGER (?:sync_task_expiry_job|sync_schedule_send_job|queue_usage_|adjust_late_usage_|keep_unrolled_usage_|clear_purged_org_usage|(?:insert|update)_message_search_terms|update_message_label_terms)/i.test(
+        (/^CREATE TRIGGER (?:sync_task_expiry_job|sync_schedule_send_job|queue_usage_|adjust_late_usage_|keep_unrolled_usage_|clear_purged_org_usage|(?:insert|update)_message_search_terms|update_message_label_terms|(?:insert|update)_task_root_projection)/i.test(
           statement,
         ) ||
           !/^CREATE (?:EXTENSION|FUNCTION|TRIGGER)\b/i.test(statement)) &&
@@ -27,6 +27,9 @@ export function renderDdl(postgres: string): string {
 
 /** Rebuild the table for system SQLite versions without ALTER COLUMN DROP NOT NULL. */
 export function renderMigration(migration: Migration): string {
+  if (migration.name === "0070-backfill-task-root-projection") {
+    return renderDdl(migration.sql.replace(/^ {2}AND tasks.board_id = .*\n/m, ""));
+  }
   if (migration.name === "0060-reproject-job-guards") {
     const triggers = migrations
       .filter(({ version }) => version === 30 || version === 57)

@@ -66,6 +66,10 @@ import pgTrgmExtension from "../migrations/0064-pg-trgm-extension.sql" with { ty
 import searchAndSubtreeIndexes from "../migrations/0065-search-and-subtree-indexes.sql" with { type: "text" };
 import messageSearchTerms from "../migrations/0066-message-search-terms.sql" with { type: "text" };
 import backfillMessageSearchTerms from "../migrations/0067-backfill-message-search-terms.sql" with { type: "text" };
+import taskRootProjection from "../migrations/0068-task-root-projection.sql" with { type: "text" };
+import syncTaskRootProjection from "../migrations/0069-sync-task-root-projection.sql" with { type: "text" };
+import backfillTaskRootProjection from "../migrations/0070-backfill-task-root-projection.sql" with { type: "text" };
+import taskActivityIndexes from "../migrations/0071-task-activity-indexes.sql" with { type: "text" };
 import type { Db, Dialect } from "./db.ts";
 import { checkSchema } from "./readiness.ts";
 import { accountView } from "./views/accounts.ts";
@@ -197,6 +201,10 @@ export const migrations: readonly Migration[] = Object.freeze([
   { version: 65, name: "0065-search-and-subtree-indexes", sql: searchAndSubtreeIndexes },
   { version: 66, name: "0066-message-search-terms", sql: messageSearchTerms },
   { version: 67, name: "0067-backfill-message-search-terms", sql: backfillMessageSearchTerms },
+  { version: 68, name: "0068-task-root-projection", sql: taskRootProjection },
+  { version: 69, name: "0069-sync-task-root-projection", sql: syncTaskRootProjection },
+  { version: 70, name: "0070-backfill-task-root-projection", sql: backfillTaskRootProjection },
+  { version: 71, name: "0071-task-activity-indexes", sql: taskActivityIndexes },
 ]);
 
 /** The store's views over one engine: the driver adds its connection, lock and lifecycle. */
