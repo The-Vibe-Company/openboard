@@ -1,18 +1,22 @@
 import { QueryClient } from "@tanstack/react-query";
 
 type Board = { org: string; board: string };
-const DEFAULT_STALE_MS = 30_000;
+const LIVE_BOARD_STALE_MS = 30_000;
+const LIVE_KINDS = new Set(["channels", "threads", "thread", "tasks", "all-tasks", "actors", "activity", "schedules"]);
 const healthyStreams = new Map<string, Set<symbol>>();
+
+function liveBoardOf([scope, org, board, kind]: readonly unknown[]): Board | undefined {
+  if (scope !== "board" || typeof org !== "string" || typeof board !== "string" || typeof kind !== "string") return;
+  return LIVE_KINDS.has(kind) ? { org, board } : undefined;
+}
 
 export function markBoardLiveHealth({ org, board }: Board, token: symbol, healthy: boolean): void {
   const key = `${org}/${board}`;
-  let active = healthyStreams.get(key);
+  const active = healthyStreams.get(key);
   if (healthy) {
-    if (!active) {
-      active = new Set();
-      healthyStreams.set(key, active);
-    }
-    active.add(token);
+    const next = active ?? new Set<symbol>();
+    if (!active) healthyStreams.set(key, next);
+    next.add(token);
   } else if (active) {
     active.delete(token);
     if (active.size === 0) healthyStreams.delete(key);
@@ -27,14 +31,11 @@ export function createWebQueryClient(): QueryClient {
   return new QueryClient({
     defaultOptions: {
       queries: {
-        staleTime: DEFAULT_STALE_MS,
-        refetchOnWindowFocus: ({ queryKey: [scope, org, board] }) =>
-          !(
-            scope === "board" &&
-            typeof org === "string" &&
-            typeof board === "string" &&
-            isBoardLiveHealthy({ org, board })
-          ),
+        staleTime: ({ queryKey }) => (liveBoardOf(queryKey) ? LIVE_BOARD_STALE_MS : 0),
+        refetchOnWindowFocus: ({ queryKey }) => {
+          const board = liveBoardOf(queryKey);
+          return board ? !isBoardLiveHealthy(board) : true;
+        },
       },
     },
   });

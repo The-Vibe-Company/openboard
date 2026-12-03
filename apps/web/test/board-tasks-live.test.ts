@@ -153,13 +153,15 @@ test("boardsQuery fetches listBoards directly without redundant getSession calls
   }) as typeof fetch);
   try {
     const query = boardsQuery("ob:user:ada", "acme");
-    const result = await query.queryFn?.({
+    const ctx = {
       client: { invalidateQueries: mock(async () => {}) },
       signal: new AbortController().signal,
       queryKey: query.queryKey,
       meta: undefined,
-    } as unknown as Parameters<NonNullable<typeof query.queryFn>>[0]);
-    expect(result).toEqual({ boards: [{ slug: "main", name: "Main" }] });
+    };
+    expect(await query.queryFn?.(ctx as unknown as Parameters<NonNullable<typeof query.queryFn>>[0])).toEqual({
+      boards: [{ slug: "main", name: "Main" }],
+    });
     expect(paths).toEqual(["/api/x/orgs/acme/boards"]);
   } finally {
     fetchMock.mockRestore();

@@ -377,19 +377,23 @@ test("planned SSE 280s resume skips blanket board invalidation while real outage
   expect(isBoardLiveHealthy(board)).toBe(false);
 });
 
-test("web QueryClient uses 30s staleTime and skips board focus refetches while SSE is healthy", () => {
+test("web QueryClient scopes 30s staleTime and SSE focus suppression to live board queries", () => {
   const defaults = createWebQueryClient().getDefaultOptions().queries;
-  expect(defaults?.staleTime).toBe(30_000);
+  const staleTime = defaults?.staleTime;
   const refetchOnFocus = defaults?.refetchOnWindowFocus;
-  if (typeof refetchOnFocus !== "function") throw new Error("expected function refetchOnWindowFocus");
+  if (typeof staleTime !== "function" || typeof refetchOnFocus !== "function") {
+    throw new Error("expected function QueryClient defaults");
+  }
   const asQuery = (queryKey: string[]) => ({ queryKey }) as unknown as Parameters<typeof refetchOnFocus>[0];
   const boardQ = asQuery(["board", "acme", "main", "tasks", "dev"]);
+  const grantsQ = asQuery(["board", "acme", "main", "grants"]);
   const sessionQ = asQuery(["session"]);
-  expect([refetchOnFocus(boardQ), refetchOnFocus(sessionQ)]).toEqual([true, true]);
+  expect([staleTime(boardQ), staleTime(grantsQ), staleTime(sessionQ)]).toEqual([30_000, 0, 0]);
+  expect([refetchOnFocus(boardQ), refetchOnFocus(grantsQ), refetchOnFocus(sessionQ)]).toEqual([true, true, true]);
   const live = fixture();
   try {
     live.source.dispatchEvent(new Event("open"));
-    expect([refetchOnFocus(boardQ), refetchOnFocus(sessionQ)]).toEqual([false, true]);
+    expect([refetchOnFocus(boardQ), refetchOnFocus(grantsQ), refetchOnFocus(sessionQ)]).toEqual([false, true, true]);
     live.source.dispatchEvent(new Event("error"));
     expect(refetchOnFocus(boardQ)).toBe(true);
   } finally {
