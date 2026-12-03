@@ -13,16 +13,16 @@ function queue() {
       ...store,
       board(scope) {
         const board = store.board(scope);
-        const write: typeof board.write = async (run, actor, id) => {
-          const result = await board.write(run, actor, id);
-          const next = timers.size ? parked[lookups++] : undefined;
+        const nextReadyTask: typeof board.nextReadyTask = async (query) => {
+          const result = await board.nextReadyTask(query);
+          const next = !result.task && timers.size ? parked[lookups++] : undefined;
           // Let the empty lookup reach the tail before the test changes the queue.
           if (next) setImmediate(next.resolve);
           return result;
         };
         return new Proxy(board, {
           get(target, key, receiver) {
-            return key === "write" ? write : Reflect.get(target, key, receiver);
+            return key === "nextReadyTask" ? nextReadyTask : Reflect.get(target, key, receiver);
           },
         });
       },

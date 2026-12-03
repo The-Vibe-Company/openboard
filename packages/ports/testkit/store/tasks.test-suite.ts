@@ -192,9 +192,9 @@ function taskBatchReplay(driver: string, open: OpenStore) {
         expect(restored).toEqual(await source.taskBatch(ada.id, key.id));
         expect(restored?.digest).toBe(key.digest);
         expect(restored?.roots.map(({ text }) => text)).toEqual(["review", "fix"]);
-        expect(await target.write((writer) => writer.taskNeedEdges([Number(restored?.roots[0]?.id)]))).toEqual([
-          { needs: Number(restored?.roots[1]?.id), channel: "dev", completed: false },
-        ]);
+        const [waiter, needed] = restored?.roots.map(({ id }) => Number(id)) ?? [];
+        if (waiter === undefined || needed === undefined) throw new Error("missing restored prerequisites");
+        expect(await target.write((writer) => writer.walkTaskNeeds([waiter], needed, "all"))).toEqual([waiter, needed]);
       } finally {
         await replay.close();
       }

@@ -25,6 +25,8 @@ export interface TaskListQuery {
 }
 
 export interface BoardTaskReads {
+  /** The board head and oldest claimable root from the same snapshot, with actor assignments first. */
+  nextReadyTask(query: ReadyTaskQuery): Promise<{ head: number; task: Message | null }>;
   /** The root of a task on this board, or null when this board has no such task. */
   taskRoot(id: number): Promise<Message | null>;
   taskBatch(principal: string, id: string): Promise<{ digest: string; roots: Message[] } | null>;
@@ -32,12 +34,6 @@ export interface BoardTaskReads {
   countTasks(query: Pick<TaskListQuery, "channel" | "under">): Promise<OutputOf<typeof countTasks>["counts"]>;
   /** A page of matching tasks as thread summaries, with the snapshot's head. */
   listTasks(query: TaskListQuery): Promise<{ tasks: ThreadSummary[]; head: number }>;
-}
-
-export interface TaskNeedEdge {
-  readonly needs: number;
-  readonly channel: string;
-  readonly completed: boolean;
 }
 
 export interface ReadyTaskQuery {
@@ -50,11 +46,13 @@ export interface ReadyTaskQuery {
   readonly now: number;
 }
 
+/** An exact channel, a subtree (root and prefix), or the default rule (both null). */
+type TaskNeedReadRule = readonly [channel: string | null, prefix: string | null, read: 0 | 1];
+
 /** What a write reads of tasks under the board's lock. */
-export interface BoardTaskWriter extends Pick<BoardTaskReads, "taskRoot" | "taskBatch"> {
-  /** Oldest ready root assigned to the actor, then oldest unassigned root owned by the principal or a principal in from. */
-  nextReadyTask(query: ReadyTaskQuery): Promise<Message | null>;
-  taskNeedEdges(ids: readonly number[]): Promise<TaskNeedEdge[]>;
+export interface BoardTaskWriter extends Pick<BoardTaskReads, "taskRoot" | "taskBatch" | "nextReadyTask"> {
+  /** Walk added prerequisites up to the first excess task, stopping at the target or a readable completed task. */
+  walkTaskNeeds(ids: readonly number[], target: number, read: "all" | readonly TaskNeedReadRule[]): Promise<number[]>;
   taskNeeds(ids: readonly number[]): Promise<Message[]>;
   taskDependants(id: number): Promise<{ any: boolean; ready: Message[] }>;
   /** The private token hash for the current claim, read under the board lock. */

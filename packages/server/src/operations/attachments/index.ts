@@ -132,16 +132,21 @@ export const downloadHandler: Handler<typeof download> = async (ctx, { id }) => 
 };
 
 export async function resolveAttachments(writer: AttachmentReads, by: Principal, ids: readonly string[]) {
-  const unique = [...new Set(ids)];
-  const found = new Map((await writer.attachments(unique)).map((record) => [record.attachment.id, record]));
-  return unique.map((id) => {
-    const record = found.get(id);
-    if (
-      !record ||
-      (record.uploader !== by.principal && !record.channels.some((channel) => canReadChannel(by, channel)))
-    ) {
-      throw attachmentNotFound(id);
-    }
-    return record.attachment;
-  });
+  return (await loadAttachments(writer, by, ids))(ids);
+}
+
+export async function loadAttachments(writer: AttachmentReads, by: Principal, ids: readonly string[]) {
+  const records = ids.length ? await writer.attachments([...new Set(ids)]) : [];
+  const found = new Map(records.map((record) => [record.attachment.id, record]));
+  return (requested: readonly string[]) =>
+    [...new Set(requested)].map((id) => {
+      const record = found.get(id);
+      if (
+        !record ||
+        (record.uploader !== by.principal && !record.channels.some((channel) => canReadChannel(by, channel)))
+      ) {
+        throw attachmentNotFound(id);
+      }
+      return record.attachment;
+    });
 }

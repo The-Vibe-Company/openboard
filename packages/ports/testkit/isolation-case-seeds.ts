@@ -10,7 +10,7 @@ import { seedWebhook } from "./store/webhooks.test-suite.ts";
 export async function seedCase(method: string, a: StoreTenant, b: StoreTenant) {
   if (method === "listSchedules" || method === "schedule" || method === "scheduledPost")
     await checkScheduleIsolation(b, a);
-  if (method === "taskNeedEdges") {
+  if (method === "walkTaskNeeds") {
     await b.board.write(async (writer) => {
       const by = { actor: b.actor, principal: b.actor, profile: null };
       const { events } = decideCreateTask(
@@ -53,7 +53,7 @@ export async function seedCase(method: string, a: StoreTenant, b: StoreTenant) {
       ),
     );
     if (method === "countRecentDeadWebhookDeliveries") {
-      const [delivery] = await b.board.webhookDeliveries(webhook.id, { limit: 1 });
+      const [delivery] = (await b.board.webhookDeliveries(webhook.id, { limit: 1 })).deliveries;
       if (!delivery) throw new Error("missing foreign delivery");
       await b.board.write(async (writer) => {
         await writer.beginWebhookAttempt(delivery.id, "fixture", at);
@@ -61,11 +61,11 @@ export async function seedCase(method: string, a: StoreTenant, b: StoreTenant) {
       });
     }
   }
-  if (["webhookDeliveries", "retryWebhookDelivery", "waitingWebhookDeliveries"].includes(method)) {
+  if (["webhookDeliveries", "retryWebhookDelivery", "resumeWebhookDeliveries"].includes(method)) {
     const foreign = await seedWebhook(b.board, b.marker, b.actor);
     await b.board.write(async (writer) => {
       await writer.beginWebhookPing(foreign, "foreign-ping", at);
-      if (method === "waitingWebhookDeliveries") {
+      if (method === "resumeWebhookDeliveries") {
         await writer.finishWebhookAttempt("foreign-ping", 1, {
           state: "pending",
           status: 503,

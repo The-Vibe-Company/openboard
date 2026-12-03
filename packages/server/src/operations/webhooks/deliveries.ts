@@ -7,10 +7,8 @@ export const listWebhookDeliveriesHandler: Handler<typeof listWebhookDeliveries>
   ctx,
   { id, state, before, limit = 50 },
 ) => {
-  const rows = await ctx.board.write(async (writer) => {
-    requireWebhook(ctx, await writer.webhook(id));
-    return writer.webhookDeliveries(id, { state, before, limit: limit + 1 });
-  });
+  const { record, deliveries: rows } = await ctx.board.webhookDeliveries(id, { state, before, limit: limit + 1 });
+  requireWebhook(ctx, record);
   const deliveries = rows.slice(0, limit);
   return { deliveries, older: rows.length > limit ? (deliveries.at(-1)?.id ?? null) : null };
 };

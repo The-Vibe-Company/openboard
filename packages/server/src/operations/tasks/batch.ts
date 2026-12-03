@@ -3,9 +3,9 @@ import { batchNeedPositions, decideTaskBatch, effectiveTask, messages, taskAssig
 import { canReadChannel, keepInsideCan } from "../../auth/access.ts";
 import { authorOf } from "../../auth/author.ts";
 import { hashToken } from "../../auth/secrets.ts";
-import { resolveAttachments } from "../attachments/index.ts";
+import { loadAttachments } from "../attachments/index.ts";
 import type { BoardContext, Handler } from "../index.ts";
-import { resolvePostMentions, visibleReplay, writeWithMentionVisibility } from "../messages.ts";
+import { loadBatchMentions, visibleReplay, writeWithMentionVisibility } from "../messages.ts";
 
 const duplicate = () => new BoardError("duplicate_id", "That ID already names a different batch.");
 
@@ -56,6 +56,7 @@ export const createTaskBatchHandler: Handler<typeof createTaskBatch> = async (ct
   ctx.debitWrite();
   const handlesByTask = tasks.map(({ text }) => messages.mentionedHandles(text));
   const handles = new Set(handlesByTask.flatMap((perTask) => [...perTask]));
+  const attachmentIds = tasks.flatMap(({ attachments }) => attachments ?? []);
   const answer = await writeWithMentionVisibility(
     ctx,
     handles,
@@ -67,18 +68,10 @@ export const createTaskBatchHandler: Handler<typeof createTaskBatch> = async (ct
         return { roots: landed.roots };
       }
       const existing = await writer.taskNeeds(batchNeedPositions(tasks));
-      const mentions = [];
-      const entries = [];
-      for (const [index, task] of tasks.entries()) {
-        const files = task.attachments?.length ? await resolveAttachments(writer, ctx.by, task.attachments) : [];
-        entries.push({ ...task, files });
-        mentions.push(
-          await resolvePostMentions(writer, ctx, task.text, channel, undefined, {
-            ...visibility,
-            handles: handlesByTask[index] ?? new Set(),
-          }),
-        );
-      }
+      const resolveFiles = await loadAttachments(writer, ctx.by, attachmentIds);
+      const entries = tasks.map((task) => ({ ...task, files: resolveFiles(task.attachments ?? []) }));
+      const resolveMentions = await loadBatchMentions(writer, ctx, channel, visibility);
+      const mentions = tasks.map(({ text }, index) => resolveMentions(text, handlesByTask[index] ?? new Set()));
       const canRead = (root: Message) => canReadChannel(ctx.by, root.channel);
       const context = { by: ctx.by, author: authorOf(ctx.by), now: ctx.now(), blind: !canReadChannel(ctx.by, channel) };
       const batch = decideTaskBatch(writer, channel, entries, context, existing, canRead, mentions, key);
