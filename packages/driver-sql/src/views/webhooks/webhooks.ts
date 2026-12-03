@@ -58,6 +58,7 @@ export const webhookStatements = {
     AND kind IN (${"deliveryJob"}, ${"resendJob"}) AND payload IN (
       SELECT '{"id":"' || d.id || '"}' FROM webhook_deliveries d
       WHERE d.org_id = ${"orgId"} AND d.board_id = ${"boardId"} AND d.webhook = ${"id"}
+        AND d.state IN ('pending', 'sending')
     )`,
   webhookSecret: sql`SELECT ciphertext, key_version FROM webhook_secrets
     WHERE org_id = ${"orgId"} AND board_id = ${"boardId"} AND webhook_id = ${"id"} AND id = ${"secretId"}`,

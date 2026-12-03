@@ -57,8 +57,10 @@ export const watcherStatements = {
   discardDirectoryMatches: sql`DELETE FROM watcher_matches
     WHERE org_id = ${"orgId"} AND board_id = ${"boardId"} AND owner = ${"owner"} AND needs_actor_directory = 1
       AND state = 'pending' AND (lease_until IS NULL OR lease_until <= ${"now"})`,
-  leaseWatcherMatch: sql`UPDATE watcher_matches SET lease = ${"lease"}, lease_until = ${"until"}, attempt = ${"attempt"}
-    WHERE org_id = ${"orgId"} AND board_id = ${"boardId"} AND owner = ${"owner"} AND id = ${"id"}`,
+  leaseWatcherMatches: sql`WITH input AS (SELECT CAST(${"rows"} AS TEXT) AS data)
+    UPDATE watcher_matches AS m SET lease = value ->> 1, lease_until = ${"until"}, attempt = CAST(value ->> 2 AS BIGINT)
+    FROM input CROSS JOIN ${matchRows}
+    WHERE m.org_id = ${"orgId"} AND m.board_id = ${"boardId"} AND m.owner = ${"owner"} AND m.id = value ->> 0`,
   watcherLease: sql`SELECT m.lease, m.attempt, m.watcher, m.thread, e.channel
     FROM watcher_matches m JOIN events e ON e.org_id = m.org_id AND e.board_id = m.board_id AND e.id = m.event
     WHERE m.org_id = ${"orgId"} AND m.board_id = ${"boardId"} AND m.owner = ${"owner"} AND m.id = ${"id"}`,
@@ -223,14 +225,6 @@ export function watcherWriter(
             continue scan;
           }
           const lease = mintLease();
-          await query(db, dialect, watcherStatements.leaseWatcherMatch, {
-            ...keys,
-            owner,
-            id,
-            lease,
-            attempt,
-            until: now + WATCHER_LEASE_MS,
-          });
           matches.push({ id, lease, watcher: String(row.watcher), attempt, event: messageEvent(row) });
           if (matches.length === limit) break;
         }
@@ -238,6 +232,14 @@ export function watcherWriter(
         if (rows.length < 50 || !last) break;
         afterEvent = Number(last.id);
         afterId = String(last.match_id);
+      }
+      if (matches.length > 0) {
+        await query(db, dialect, watcherStatements.leaseWatcherMatches, {
+          ...keys,
+          owner,
+          rows: JSON.stringify(matches.map(({ id, lease, attempt }) => [id, lease, attempt])),
+          until: now + WATCHER_LEASE_MS,
+        });
       }
       return matches;
     },

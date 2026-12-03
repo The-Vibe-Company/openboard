@@ -121,4 +121,30 @@ if (url) {
       expect(claimed).toEqual([{ delivery: "flood-1" }]);
     });
   });
+
+  test("claiming a ready webhook job leaves a blocked follower unlocked", async () => {
+    if (!sql || !clone) throw new Error("the migrated database is not open");
+    await sql`INSERT INTO webhooks (id, org_id, board_id, name, owner_actor, owner, secret_id, enabled, directory, config)
+      VALUES ('locking-hook', 1, 1, 'locking-hook', 'owner', 'owner', 'secret', 1, 0, '{}')`;
+    await sql`INSERT INTO webhook_deliveries
+      (id, org_id, board_id, webhook, thread, event, state, next_at, created_at)
+      VALUES ('locking-head', 1, 1, 'locking-hook', 1, 1, 'pending', 100, 1),
+        ('locking-follower', 1, 1, 'locking-hook', 1, 2, 'pending', -2, 2),
+        ('locking-ready', 1, 1, 'locking-hook', 2, 3, 'pending', -1, 3)`;
+    const payload = (id: string) => JSON.stringify({ id });
+    await sql`INSERT INTO jobs (org_id, board_id, kind, available_at, payload)
+      VALUES (1, 1, ${WEBHOOK_RESEND_JOB}, -2, ${payload("locking-follower")}),
+        (1, 1, ${WEBHOOK_RESEND_JOB}, -1, ${payload("locking-ready")})`;
+    await using peer = new SQL(clone.url);
+    const statement = renderStatements(postgresText).claimJob;
+    if (!statement) throw new Error("missing claimJob statement");
+    await sql.begin(async (tx) => {
+      await tx.unsafe(statement.text, [JSON.stringify([WEBHOOK_RESEND_JOB]), 0, 60_000, 30_000, "lock-test"]);
+      const [claimed] = await tx`SELECT payload FROM jobs WHERE instance_id = 'lock-test'`;
+      expect(claimed?.payload).toBe(payload("locking-ready"));
+      const [unlocked] = await peer`SELECT payload FROM jobs
+        WHERE kind = ${WEBHOOK_RESEND_JOB} AND payload = ${payload("locking-follower")} FOR UPDATE NOWAIT`;
+      expect(unlocked?.payload).toBe(payload("locking-follower"));
+    });
+  });
 }

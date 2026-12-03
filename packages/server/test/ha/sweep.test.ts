@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import type { createInbound, listWebhookDeliveries, Message, OutputOf } from "@openboard/contract";
-import type { JobSchedule, Store } from "@openboard/ports";
+import type { JobSchedule, PlatformView, Store } from "@openboard/ports";
 import { seedWebhook, testScope } from "@openboard/ports/testkit";
 import { createApp, type JobHandler } from "../../src/index.ts";
 import { call, LOCAL_OWNER, NOW, OWNER, PUBLIC_URL } from "../support/app.ts";
@@ -47,6 +47,7 @@ function runner(
   polls: string[],
   sweeps: string[],
   run: JobHandler = async () => {},
+  swept?: () => void,
 ) {
   const platform = store.platform();
   let request = 0;
@@ -67,9 +68,10 @@ function runner(
           new Proxy(platform, {
             get(target, property, receiver) {
               if (property !== "sweepExpired") return Reflect.get(target, property, receiver);
-              return async (now: number) => {
-                await target.sweepExpired(now);
-                sweeps.push(instanceId);
+              return async (...args: Parameters<PlatformView["sweepExpired"]>) => {
+                await target.sweepExpired(...args);
+                if (args[1] === undefined) sweeps.push(instanceId);
+                swept?.();
               };
             },
           }),
@@ -180,7 +182,7 @@ test(`${hosted ? "Postgres: both runners poll" : "SQLite"} due work sweeps bound
       sessions: ["live"],
       devices: ["live"],
       invitations: ["accepted-young", "expired-young", "live"],
-      // The older 1,001 rows have priority over the expired real delivery.
+      // The older 11,001 rows have priority over the expired real delivery.
       backlog: 1,
       inboundTimes: [String(NOW)],
     });
@@ -231,6 +233,23 @@ test("a continuously active runner sweeps again without another timer wake", asy
     await clock.armed;
     await clock.advance(due);
     expect(sweeps).toEqual(["one", "one"]);
+  } finally {
+    await app.close();
+  }
+});
+
+test("mutating request traffic drives retention without a scheduled job", async () => {
+  const clock = fakeClock(1);
+  const store = openStore(clock.now);
+  await store.platform().takeRate("expired-rate-fixture", 1, 60_000, NOW);
+  const swept = Promise.withResolvers<void>();
+  const app = runner(store, "one", clock, [], [], undefined, swept.resolve);
+  try {
+    await clock.advance(NOW + 120_000);
+    // Even a rejected write is activity. No job effect runs in this fixture.
+    expect((await call(app, "POST", "/messages", {})).status).toBe(400);
+    await swept.promise;
+    expect(await store.platform().takeRate("expired-rate-fixture", 1, 60_000, NOW)).toBeUndefined();
   } finally {
     await app.close();
   }

@@ -181,7 +181,7 @@ test("a new writer counts events appended by a pre-quota writer during an upgrad
   }
 });
 
-test("a new rate window prunes expired counters after the clock-skew grace period", async () => {
+test("the sweep prunes rates after the clock-skew grace period, outside new rate windows", async () => {
   const dir = mkdtempSync("openboard-rate-counters-");
   try {
     const store = sqliteDriver({ dir });
@@ -192,6 +192,8 @@ test("a new rate window prunes expired counters after the clock-skew grace perio
       await limits.takeRate("sign-in:new", 30, 60_000, 60_000);
       expect(await limits.takeRate("sign-in:old", 1, 60_000, 59_999)).toBe(1);
       await limits.takeRate("sign-in:new", 30, 60_000, 120_000);
+      expect(await limits.takeRate("sign-in:old", 1, 60_000, 59_999)).toBe(1);
+      await limits.sweepExpired(120_000);
     } finally {
       await store.close();
     }

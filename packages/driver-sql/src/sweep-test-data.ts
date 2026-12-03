@@ -20,7 +20,7 @@ const devices = sql`INSERT INTO device_codes (device_hash, user_code, client_nam
 const invite = sql`INSERT INTO invitations
   (org_id, id, token_hash, role, created_by, created_at, expires_at, accepted_at)
   VALUES (${"orgId"}, ${"id"}, ${"hash"}, 'member', 1, 0, ${"expiry"}, ${"accepted"})`;
-const backlog = sql`WITH RECURSIVE batch(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM batch WHERE n < 1001)
+const backlog = sql`WITH RECURSIVE batch(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM batch WHERE n < 11001)
   INSERT INTO inbound_seen (org_id, board_id, endpoint, event_id, at, result)
   SELECT ${"orgId"}, ${"boardId"}, 'fixture-backlog', CAST(n AS TEXT), ${"at"}, '{}' FROM batch`;
 

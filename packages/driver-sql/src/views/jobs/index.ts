@@ -1,24 +1,24 @@
 import { ORG_PURGE_RETENTION_MS } from "@openboard/core";
 import {
   BACKFILL_BOARD_ORG_JOB,
-  type BoardJobWriter,
   type BoardKeys,
   JOB_LEASE_MS,
   type JobLease,
-  type JobPayload,
   type Jobs,
   PURGE_ORG_JOB,
-  SCHEDULE_SEND_JOB,
   WEBHOOK_DELIVERY_JOB,
   WEBHOOK_RESEND_JOB,
 } from "@openboard/ports";
 import type { Db, Dialect } from "../../db.ts";
-import { type Fragment, forUpdate, query, sql } from "../../sql.ts";
+import { type Fragment, query, sql } from "../../sql.ts";
 import { rateView } from "../rates/index.ts";
 import { backfillBoardOrgIds, backfillPlatformStatements, backfillStatements } from "./backfill-board-org.ts";
 import { dispatchAt, readyDeliveryLane, webhookJobKinds } from "./dispatch-deliveries.ts";
 import { dueMetricDeliveries, metricDeliveryId } from "./due-metrics.ts";
+import { activeBoardKinds, jobWriter } from "./writer.ts";
 import { claimLegacyPurge, unqueued } from "./legacy-purge.ts";
+
+export { extendLeasedJob, jobStatements, jobWriter, readLeasedJob } from "./writer.ts";
 
 const contentionRetryMs = 100;
 const kinds: Fragment = {
@@ -26,10 +26,8 @@ const kinds: Fragment = {
     name === "postgres" ? "jsonb_array_elements_text(input.kinds::jsonb)" : "json_each(input.kinds)",
 };
 
-// A tombstone cannot run board writes. Skip its expiry jobs in both dispatch and the next timer.
-const activeExpiryBoard: Fragment = {
-  fragment:
-    () => `(jobs.kind NOT IN ('task-expiry', '${SCHEDULE_SEND_JOB}', 'webhook-delivery', 'webhook-resend') OR EXISTS (
+const activeJobBoard: Fragment = {
+  fragment: (dialect) => `(jobs.kind NOT IN ${activeBoardKinds.fragment(dialect)} OR EXISTS (
   SELECT 1 FROM boards b JOIN orgs o ON o.id = b.org_id
   WHERE b.id = jobs.board_id AND b.org_id = jobs.org_id AND b.deleted_at IS NULL AND o.deleted_at IS NULL
 ))`,
@@ -78,7 +76,7 @@ function dispatchLookup(body: (dialect: Dialect, filter: string) => string): Fra
 }
 
 function scopeFilter(dialect: Dialect, filter: string) {
-  return `jobs.kind = scopes.kind ${filter} AND ${activeExpiryBoard.fragment(dialect)}`;
+  return `jobs.kind = scopes.kind ${filter} AND ${activeJobBoard.fragment(dialect)}`;
 }
 
 const scopePick = dispatchLookup((dialect, filter) => {
@@ -98,9 +96,9 @@ const scopePick = dispatchLookup((dialect, filter) => {
   ) jobs
   CROSS JOIN LATERAL (
     SELECT target.id FROM jobs target WHERE target.id = jobs.id AND target.available_at = jobs.available_at
+    AND ${eligible}
     FOR UPDATE SKIP LOCKED
   ) claimed
-  WHERE ${eligible}
   ORDER BY jobs.available_at, jobs.id LIMIT 1`;
 });
 const scopeDue = dispatchLookup(
@@ -128,7 +126,7 @@ export const jobPlatformStatements = {
     eligible_jobs AS MATERIALIZED (
       SELECT jobs.kind, jobs.available_at, jobs.org_id, jobs.board_id,
         ${metricDeliveryId} AS delivery_id
-      FROM scoped_jobs jobs WHERE jobs.available_at <= (SELECT at FROM input) AND ${activeExpiryBoard}
+      FROM scoped_jobs jobs WHERE jobs.available_at <= (SELECT at FROM input) AND ${activeJobBoard}
     ),
     ${dueMetricDeliveries}
     SELECT kind, COUNT(*) AS count, MIN(available_at) AS oldest
@@ -180,20 +178,6 @@ export function dueJobMetrics(db: Db, dialect: Dialect): Jobs["dueMetrics"] {
     });
   };
 }
-
-export const jobStatements = {
-  enqueueJob: sql`INSERT INTO jobs (org_id, board_id, kind, available_at, payload)
-    VALUES (${"orgId"}, ${"boardId"}, ${"kind"}, ${"dueAt"}, ${"payload"})`,
-  // Keep the lease fenced through any state change made before takeJob in the same transaction.
-  readLeasedJob: sql`SELECT payload FROM jobs WHERE org_id = ${"orgId"} AND board_id = ${"boardId"} AND id = ${"id"}
-    AND instance_id = ${"instanceId"} AND available_at = ${"until"} AND available_at > ${"now"}${forUpdate}`,
-  extendJob: sql`UPDATE jobs SET available_at = ${"extendedUntil"}
-    WHERE org_id = ${"orgId"} AND board_id = ${"boardId"} AND id = ${"id"}
-    AND instance_id = ${"instanceId"} AND available_at = ${"until"} AND available_at > ${"now"} RETURNING payload`,
-  takeJob: sql`DELETE FROM jobs WHERE org_id = ${"orgId"} AND board_id = ${"boardId"} AND id = ${"id"}
-    AND instance_id = ${"instanceId"} AND available_at = ${"until"} AND available_at > ${"now"}
-    RETURNING payload`,
-};
 
 export function claimJob(db: Db, dialect: Dialect): Jobs["claim"] {
   return async (kinds, lease) => {
@@ -264,67 +248,6 @@ export interface JobWrites {
   readonly now: () => number;
   readonly committed: (kind: string, dueAt: number) => void;
   readonly refresh?: (kind: string) => void;
-}
-
-export async function readLeasedJob(
-  tx: Db,
-  dialect: Dialect,
-  keys: BoardKeys,
-  id: string,
-  lease: JobLease,
-  now: number,
-): Promise<JobPayload | null> {
-  const [row] = await query(tx, dialect, jobStatements.readLeasedJob, {
-    ...keys,
-    id,
-    instanceId: lease.instanceId,
-    until: lease.claimedAt + JOB_LEASE_MS,
-    now,
-  });
-  return row ? (JSON.parse(String(row.payload)) as JobPayload) : null;
-}
-
-export async function extendLeasedJob(
-  tx: Db,
-  dialect: Dialect,
-  keys: BoardKeys,
-  id: string,
-  lease: JobLease,
-  now: number,
-  extendedUntil: number,
-): Promise<{ payload: JobPayload; lease: JobLease } | null> {
-  const { instanceId, claimedAt } = lease;
-  const [row] = await query(tx, dialect, jobStatements.extendJob, {
-    ...keys,
-    id,
-    instanceId,
-    until: claimedAt + JOB_LEASE_MS,
-    now,
-    extendedUntil,
-  });
-  return row
-    ? { payload: JSON.parse(String(row.payload)), lease: { instanceId, claimedAt: extendedUntil - JOB_LEASE_MS } }
-    : null;
-}
-
-export function jobWriter(tx: Db, dialect: Dialect, keys: BoardKeys, enqueued: JobWrites["committed"]): BoardJobWriter {
-  return {
-    async enqueue(kind, dueAt, payload) {
-      await query(tx, dialect, jobStatements.enqueueJob, { ...keys, kind, dueAt, payload: JSON.stringify(payload) });
-      enqueued(kind, dueAt);
-    },
-    readJob: (id, lease, now) => readLeasedJob(tx, dialect, keys, id, lease, now),
-    async takeJob(id, { instanceId, claimedAt }, now) {
-      const [row] = await query(tx, dialect, jobStatements.takeJob, {
-        ...keys,
-        id,
-        instanceId,
-        until: claimedAt + JOB_LEASE_MS,
-        now,
-      });
-      return row ? JSON.parse(String(row.payload)) : null;
-    },
-  };
 }
 
 /** Queue one job per affected board, serializing concurrent startups against each other and the runner. */
