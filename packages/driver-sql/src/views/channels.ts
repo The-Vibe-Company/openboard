@@ -12,6 +12,7 @@ export const codePointOrder: Fragment = Object.freeze({
 /**
  * The page's filters sit in the join, so the board's row (and its head) comes back even when no channel matches.
  * An absent prefix or `after` is bound as "": every path starts with it and sorts after it.
+ * Only the bounded variant adds an upper comparison so both bounds can be index conditions.
  */
 export const channelStatements = {
   findChannel: sql`SELECT path, last_index, messages, threads FROM channels
@@ -20,9 +21,25 @@ export const channelStatements = {
     VALUES (${"orgId"}, ${"boardId"}, ${"path"}, ${"at"})`,
   listChannels: sql`SELECT boards.head, channels.path, channels.last_index, channels.messages, channels.threads
     FROM boards LEFT JOIN channels ON channels.board_id = boards.id AND channels.path${codePointOrder} > ${"after"}
-      AND substr(channels.path, 1, ${"prefixLength"}) = ${"prefix"}
+      AND channels.path${codePointOrder} >= ${"prefix"}
+    WHERE boards.id = ${"boardId"} AND boards.org_id = ${"orgId"} ORDER BY channels.path${codePointOrder} LIMIT ${"limit"}`,
+  listChannelsBounded: sql`SELECT boards.head, channels.path, channels.last_index, channels.messages, channels.threads
+    FROM boards LEFT JOIN channels ON channels.board_id = boards.id AND channels.path${codePointOrder} > ${"after"}
+      AND channels.path${codePointOrder} >= ${"prefix"} AND channels.path${codePointOrder} < ${"prefixEnd"}
     WHERE boards.id = ${"boardId"} AND boards.org_id = ${"orgId"} ORDER BY channels.path${codePointOrder} LIMIT ${"limit"}`,
 };
+
+/** Advance the last scalar that can be incremented, discarding any trailing U+10FFFFs. */
+function channelPrefixEnd(prefix: string): string | undefined {
+  const scalars = [...prefix];
+  while (scalars.length) {
+    const scalar = scalars.pop()?.codePointAt(0);
+    if (scalar === undefined || scalar === 0x10ffff) continue;
+    // U+D800 through U+DFFF are surrogate code units, outside the scalar range.
+    return scalars.join("") + String.fromCodePoint(scalar === 0xd7ff ? 0xe000 : scalar + 1);
+  }
+  return undefined;
+}
 
 function channelView(row: Row): Channel | null {
   if (typeof row.path !== "string") return null;
@@ -46,15 +63,21 @@ export async function foldChannelCreated(tx: Db, dialect: Dialect, keys: BoardKe
 /** Read the counts and the board head from the same snapshot, including for an empty board. */
 export function channelReads(db: Db, dialect: Dialect, scope: BoardScope): Pick<BoardView, "listChannels"> {
   return {
-    async listChannels({ prefix = "", after = "", limit }: ChannelsQuery) {
-      const rows = await query(db, dialect, channelStatements.listChannels, {
+    async listChannels({ prefix: input = "", after = "", limit }: ChannelsQuery) {
+      // The Postgres client replaces lone surrogates when it encodes text as UTF-8.
+      const prefix = dialect.name === "postgres" ? input.toWellFormed() : input;
+      const prefixEnd = channelPrefixEnd(prefix);
+      const params = {
         after,
-        prefixLength: [...prefix].length,
         prefix,
         boardId: scope.boardId,
         orgId: scope.orgId,
         limit,
-      });
+      };
+      const rows =
+        prefixEnd === undefined
+          ? await query(db, dialect, channelStatements.listChannels, params)
+          : await query(db, dialect, channelStatements.listChannelsBounded, { ...params, prefixEnd });
       const channels = rows.map(channelView).filter((channel) => channel !== null);
       return { channels, head: Number(rows[0]?.head ?? 0) };
     },
