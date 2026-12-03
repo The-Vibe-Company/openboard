@@ -56,8 +56,13 @@ async function readEvent(tail: Tail, decoder: TextDecoder): Promise<string> {
 }
 
 /** Measure each post through the last of the local tails, including in-process write and stream delivery. */
-export async function runSseWorkload(server: Server): Promise<SseResult> {
-  const [instance] = server.instances;
+export async function runSseWorkload(
+  server: Pick<Server, "board" | "instances"> & Partial<Pick<Server, "tailBoards">>,
+  scale?: { events: number; measure: (deliver: () => Promise<number>) => Promise<number> },
+): Promise<SseResult> {
+  const [instance, receiving] = server.instances;
+  const distinctTails = scale && receiving ? server.tailBoards : undefined;
+  if (scale && receiving && distinctTails?.length !== SSE_TAILS) throw new Error("missing hosted tail credentials");
   if (!instance) throw new Error("no instance to run the SSE workload on");
 
   const post = async (text: string) => {
@@ -72,7 +77,8 @@ export async function runSseWorkload(server: Server): Promise<SseResult> {
 
   const cursor = await post("warm-up");
   const tails: Tail[] = [];
-  const signal = AbortSignal.timeout(30_000);
+  const abort = new AbortController();
+  const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(scale ? 120_000 : 30_000)]);
   const decoder = new TextDecoder();
   let sent = 0;
   const deliver = async () => {
@@ -87,19 +93,24 @@ export async function runSseWorkload(server: Server): Promise<SseResult> {
     return performance.now() - started;
   };
   try {
-    for (let i = 0; i < SSE_TAILS; i++) tails.push(await openTail(instance, server.board, cursor, signal));
-    for (let i = 0; i < WARMUP; i++) await deliver();
+    for (let i = 0; i < SSE_TAILS; i++) {
+      const board = distinctTails?.[i] ?? server.board;
+      tails.push(await openTail(distinctTails && receiving ? receiving : instance, board, cursor, signal));
+    }
+    for (let i = 0; i < (scale ? 5 : WARMUP); i++) await deliver();
 
     let best: SseResult | undefined;
-    for (let round = 0; round < ROUNDS; round++) {
+    const events = scale?.events ?? EVENTS;
+    for (let round = 0; round < (scale ? 1 : ROUNDS); round++) {
       const times: number[] = [];
-      for (let i = 0; i < EVENTS; i++) times.push(await deliver());
-      const result = { tails: SSE_TAILS, events: EVENTS, p50: percentile(times, 50), p99: percentile(times, 99) };
+      for (let i = 0; i < events; i++) times.push(await (scale ? scale.measure(deliver) : deliver()));
+      const result = { tails: SSE_TAILS, events, p50: percentile(times, 50), p99: percentile(times, 99) };
       if (best === undefined || result.p99 < best.p99) best = result;
     }
     if (best === undefined) throw new Error("the SSE workload measured no round");
     return best;
   } finally {
+    abort.abort();
     await Promise.all(tails.map((tail) => tail.cancel()));
   }
 }

@@ -49,8 +49,13 @@ function deps(now: () => number): Deps {
   };
 }
 
+/** Scale drives jobs explicitly so runner wakes cannot pollute request counter deltas. */
+function appJobs(jobs: Parameters<typeof createApp>[1]["jobs"], scale: boolean) {
+  return scale ? { ...jobs, watch: () => () => {} } : jobs;
+}
+
 /** Local mode: one app on in-memory SQLite, accepting a fresh local owner token. */
-function bootLocal() {
+function bootLocal(scale: boolean) {
   const owner = mintLocalOwnerToken(crypto.getRandomValues(new Uint8Array(42)));
   const config: ServerConfig = {
     mode: "local",
@@ -62,9 +67,10 @@ function bootLocal() {
   const counters = Object.assign(statementCounter(), { roundTrips: 0 });
   const { now, advanceWriteClock } = workloadClock();
   const store = sqliteDriver({ memory: true }, now, counters);
-  const app = createApp(config, { store, blobs: store.blobs, jobs: store.jobs }, deps(now));
+  const app = createApp(config, { store, blobs: store.blobs, jobs: appJobs(store.jobs, scale) }, deps(now));
   return {
-    instances: [{ app, counters, advanceWriteClock }],
+    instances: [{ app, counters, advanceWriteClock, store }],
+    tailBoards: [],
     board: { url: `${ORIGIN}/api/local/main`, token: owner.token },
   };
 }
@@ -74,7 +80,7 @@ function bootLocal() {
  * from a migrated template on the Postgres at `OPENBOARD_TEST_DATABASE_URL`, and the board of a signed-in person's
  * new organization. `cleanup` collects what to close and drop, so a failed boot leaves nothing behind.
  */
-async function bootHosted(cleanup: (() => Promise<void>)[]) {
+async function bootHosted(cleanup: (() => Promise<void>)[], scale: boolean) {
   const url = process.env.OPENBOARD_TEST_DATABASE_URL;
   if (!url)
     throw new Error("hosted mode needs OPENBOARD_TEST_DATABASE_URL, a Postgres the bench may create databases on");
@@ -83,32 +89,32 @@ async function bootHosted(cleanup: (() => Promise<void>)[]) {
   const database = await databases.create();
   cleanup.push(() => database.drop());
   const config = { mode: "hosted", publicUrl: ORIGIN, localOwner: "ob:user:local-tools", ...hostedConfig } as const;
-  const instances: Instance[] = [];
+  const instances = [];
   const { now, advanceWriteClock } = workloadClock();
   for (let at = 0; at < 2; at++) {
     const counters = postgresCounter();
     const store = await postgresDriver({ url: database.url }, now, counters);
     let app: App;
     try {
-      app = createApp(config, { store, blobs: store.blobs, jobs: store.jobs }, deps(now));
+      app = createApp(config, { store, blobs: store.blobs, jobs: appJobs(store.jobs, scale) }, deps(now));
     } catch (error) {
       await store.close();
       throw error;
     }
     // Closing the app closes its store.
     cleanup.push(() => app.close());
-    instances.push({ app, counters, advanceWriteClock });
+    instances.push({ app, counters, advanceWriteClock, store });
   }
   const [first] = instances;
   if (!first) throw new Error("hosted mode booted no instance");
-  return { instances, board: await hostedBoard(first.app, ORIGIN) };
+  return { instances, ...(await hostedBoard(first.app, ORIGIN, scale ? SSE_TAILS : 0)) };
 }
 
 /**
  * Boots every instance of `mode` in this process, and returns them with the board's URL and a token that may write
  * there, and one `close` for all. The token lives only in this process's memory and is never printed.
  */
-export async function boot(mode: Mode) {
+export async function boot(mode: Mode, scale = false) {
   const cleanup: (() => Promise<void>)[] = [];
   const close = async () => {
     // In reverse: apps close before their database is dropped, and the clone before its template. Every step runs.
@@ -117,8 +123,8 @@ export async function boot(mode: Mode) {
     if (failures.length > 0) throw failures[0];
   };
   try {
-    if (mode === "hosted") return { ...(await bootHosted(cleanup)), close };
-    const local = bootLocal();
+    if (mode === "hosted") return { ...(await bootHosted(cleanup, scale)), close };
+    const local = bootLocal(scale);
     cleanup.push(() => local.instances[0]?.app.close() ?? Promise.resolve());
     return { ...local, close };
   } catch (error) {
