@@ -23,6 +23,20 @@ async function withHome(check: (home: string) => Promise<void>) {
   }
 }
 
+async function withWorkerInput(home: string, check: (command: string[], fd: number) => Promise<void>) {
+  const fifo = join(home, "worker-input");
+  expect(spawnSync("mkfifo", [fifo]).status).toBe(0);
+  const fd = openSync(fifo, constants.O_RDWR);
+  try {
+    await check(["--", "/bin/bash", "-c", 'read -r -t 0.5 marker < "$1"', "check", fifo], fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+const untilChildExits = (signal?: AbortSignal) =>
+  new Promise<void>((resolve) => signal?.addEventListener("abort", () => resolve(), { once: true }));
+
 function harness(home: string, respond?: (path: string) => Response | undefined, options?: CliOptions) {
   const out: string[] = [];
   const err: string[] = [];
@@ -85,6 +99,136 @@ test("a missing executable releases the claim", () =>
     expect(cli.saved()).toEqual({});
   }));
 
+test.each(["text", "json"])("a request timeout uses the %s CLI error format and exits 1", (format) =>
+  withHome(async (home) => {
+    const timeout = AbortSignal.abort(new DOMException("request expired", "TimeoutError"));
+    const cli = harness(home, undefined, {
+      timeoutSignal: () => timeout,
+      fetch: async (request) => {
+        request.signal.throwIfAborted();
+        throw new Error("expected a timed-out request");
+      },
+    });
+    const json = format === "json";
+    expect(await cli.run(...(json ? ["--json"] : []), id, "--", "/bin/sh", "-c", "exit 0")).toBe(1);
+    expect(cli.out).toEqual([]);
+    const message = "the board did not answer before the request timed out";
+    if (json)
+      expect(cli.err.map((line) => JSON.parse(line))).toEqual([{ status: 502, reason: "unreachable", message }]);
+    else {
+      expect(cli.err[0]).toBe(`error: unreachable: ${message}`);
+      expect(cli.err[1]).toContain("Run ob doctor");
+    }
+  }),
+);
+
+test("renewal retries timeouts, throttling and server errors while the child keeps running", () =>
+  withHome((home) =>
+    withWorkerInput(home, async (command, fd) => {
+      const delays: number[] = [];
+      let time = now();
+      let renewals = 0;
+      let requestTimer = new AbortController();
+      const cli = harness(
+        home,
+        (path) => {
+          if (!path.endsWith("/renew")) return;
+          switch (++renewals) {
+            case 1:
+              time += 5000;
+              requestTimer.abort(new DOMException("request expired", "TimeoutError"));
+              throw new TypeError("fetch aborted");
+            case 2:
+              return new Response(null, { status: 429, headers: { "retry-after": "3" } });
+            case 3:
+              return new Response(null, { status: 429, headers: { "retry-after": "60" } });
+            case 4:
+              return new Response(null, { status: 500 });
+            default:
+              writeSync(fd, "renewed\n");
+              return Response.json({ task, until: new Date(time + 90_000).toISOString() });
+          }
+        },
+        {
+          now: () => time,
+          timeoutSignal: () => {
+            requestTimer = new AbortController();
+            return requestTimer.signal;
+          },
+          wait: async (ms, signal) => {
+            if (renewals >= 5) return untilChildExits(signal);
+            delays.push(ms);
+            time += ms;
+          },
+        },
+      );
+      expect(await cli.run(id, "--lease", "90", ...command)).toBe(0);
+      expect(renewals).toBe(5);
+      expect(delays).toEqual([30_000, 1000, 3000, 30_000, 1000]);
+      expect(cli.calls.at(-1)?.[0]).toBe("/tasks/42/complete");
+      expect(cli.out).toEqual(["completed 42"]);
+      expect(cli.saved()).toEqual({});
+    }),
+  ));
+
+test.each([
+  ["timeout", 5000, 409, [10_000]],
+  ["timeout", 5500, 503, [10_000, 500]],
+  ["429", 5000, undefined, [10_000, 5000]],
+] as const)("stops at lease expiry after renewal %s with %i ms left", (failure, timeLeft, releaseStatus, delays) =>
+  withHome((home) =>
+    withWorkerInput(home, async (command) => {
+      const expiry = Date.parse(claim.until);
+      let time = expiry - 10_000 - timeLeft;
+      const waited: number[] = [];
+      let requestTimer = new AbortController();
+      const cli = harness(
+        home,
+        (path) => {
+          if (path.endsWith("/renew")) {
+            if (failure === "429") return new Response(null, { status: 429, headers: { "retry-after": "60" } });
+            time += 5000;
+            requestTimer.abort(new DOMException("request expired", "TimeoutError"));
+            throw new TypeError("fetch aborted");
+          }
+          if (path.endsWith("/release")) return releaseStatus === 409 ? lost() : new Response(null, { status: 503 });
+          if (path === "/messages/42") return Response.json({ message: taskState("ready") });
+        },
+        {
+          now: () => time,
+          timeoutSignal: () => {
+            requestTimer = new AbortController();
+            return requestTimer.signal;
+          },
+          wait: async (ms, signal) => {
+            if (time >= expiry) return untilChildExits(signal);
+            waited.push(ms);
+            time += ms;
+          },
+        },
+      );
+      expect(await cli.run(id, "--json", "--lease", "30", ...command)).toBe(1);
+      const timedOut = failure === "timeout";
+      expect(cli.err.map((line) => JSON.parse(line))).toEqual([
+        {
+          status: timedOut ? 502 : 409,
+          reason: timedOut ? "unreachable" : "claim_lost",
+          message: timedOut
+            ? "the board timed out while renewing the task lease"
+            : "the task lease expired while the command ran",
+        },
+      ]);
+      expect(waited).toEqual([...delays]);
+      expect(cli.calls.map(([path]) => path)).toEqual([
+        "/tasks/42/claim",
+        "/tasks/42/renew",
+        timedOut ? "/tasks/42/release" : "/messages/42",
+      ]);
+      expect(Object.values(cli.saved())).toEqual(releaseStatus === 503 ? [claim] : []);
+    }),
+  ),
+);
+
 test.each([
   ["completed", 90, "worker"],
   ["blocked", 30, "worker"],
@@ -118,7 +262,7 @@ test.each([
             return;
           }
           // Keep the forced kill timer pending until the child exits.
-          await new Promise<void>((resolve) => signal?.addEventListener("abort", () => resolve(), { once: true }));
+          await untilChildExits(signal);
         },
       },
     );

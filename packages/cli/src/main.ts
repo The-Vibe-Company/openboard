@@ -180,6 +180,9 @@ async function commandError(
   error: unknown,
 ) {
   if (error instanceof Misuse) return usage(output, json, `${error.message}: ${command.usage}`);
+  if (error instanceof DOMException && error.name === "TimeoutError") {
+    error = new BoardError("unreachable", "the board did not answer before the request timed out");
+  }
   if (!(error instanceof BoardError) && !(error instanceof (await import("@the-vibe-company/openboard")).BoardError)) {
     throw error;
   }

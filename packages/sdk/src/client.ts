@@ -245,8 +245,7 @@ function operationCaller(options: ClientOptions, send: NonNullable<ClientOptions
         )
           throw error;
         const retryAfter = (error.retryAfter ?? 0) * 1000;
-        // JavaScript timers cannot represent a larger delay.
-        if (retryAfter > 2_147_483_647) throw error;
+        if (retryAfter > 10_000) throw error;
         await pause(Math.max(retryDelayMs(attempt, random), retryAfter), request.signal);
         request.signal.throwIfAborted();
       }
