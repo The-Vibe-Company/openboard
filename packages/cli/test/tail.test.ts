@@ -100,6 +100,74 @@ test("ob tail --last 1 prints a watcher failure", async () => {
   expect(printed.err).toEqual([]);
 });
 
+test("ob tail keeps filters on both the --last request and the live stream", async () => {
+  const { code, printed, requests } = run(
+    [
+      "dev/",
+      "--re",
+      "2",
+      "--label",
+      "status=open|blocked",
+      "--label",
+      "project",
+      "--by",
+      "@builder",
+      "--mentions",
+      "@reader",
+      "--text",
+      "release notes",
+      "--from",
+      "board",
+      "--all",
+      "--last",
+      "1",
+    ],
+    [Response.json({ events: [event("7", "release notes")], cursor: "7" }), stream(event("8", "more release notes"))],
+    2,
+  );
+  expect(await code).toBe(130);
+  expect(printed).toEqual({
+    out: ["#7  dev  fixer-2: release notes", "#8  dev  fixer-2: more release notes"],
+    err: [],
+  });
+  const filters: [string, string][] = [
+    ["channel", "dev/"],
+    ["re", "2"],
+    ["label", "status=open|blocked"],
+    ["label", "project"],
+    ["by", "builder"],
+    ["mentions", "@reader"],
+    ["text", "release notes"],
+    ["from", "board"],
+    ["all", "true"],
+  ];
+  expect(requests.map(({ url }) => [...new URL(url, env.BOARD_URL).searchParams])).toEqual([
+    [...filters, ["last", "1"]],
+    filters,
+  ]);
+  expect(requests.map(({ lastEventId }) => lastEventId)).toEqual([null, "7"]);
+});
+
+test.each([
+  { args: ["--mentions"], mentions: "me", channel: null, warning: false },
+  { args: ["--mentions", "dev"], mentions: "me", channel: "dev", warning: true },
+  { args: ["--mentions", "--json", "me"], mentions: "me", channel: "me", warning: true },
+  { args: ["--mentions=me"], mentions: "me", channel: null, warning: false },
+  { args: ["--mentions=reader"], mentions: "reader", channel: null, warning: false },
+  { args: ["--mentions", "--", "dev"], mentions: "me", channel: "dev", warning: false },
+])("ob tail resolves --mentions with $args", async ({ args, mentions, channel, warning }) => {
+  const { code, printed, requests } = run(
+    ["--last", "1", ...args],
+    [Response.json({ events: [event("4", "hi")], cursor: "4" })],
+  );
+  expect(await code).toBe(130);
+  const query = new URL(requests[0]?.url ?? "/", env.BOARD_URL).searchParams;
+  expect(query.get("channel")).toBe(channel);
+  expect(query.get("mentions")).toBe(mentions);
+  if (warning) expect(printed.err[0]).toContain("Use --mentions @handle");
+  else expect(printed.err).toEqual([]);
+});
+
 test("ob tail --json prints one event per line as the board serves it", async () => {
   const posted = event("4", "hi");
   const { code, printed } = run(["--json", "dev"], [Response.json({ events: [], cursor: "3" }), stream(posted)]);
@@ -115,12 +183,12 @@ test("ob tail exits 1 with the board's error", async () => {
 });
 
 test.each([
-  ["no channel", []],
   ["two channels", ["dev", "ops"]],
   ["--last 0", ["dev", "--last", "0"]],
   ["--last over 100", ["dev", "--last", "101"]],
   ["--last without its value", ["dev", "--last"]],
   ["an unknown option", ["dev", "--after", "3"]],
+  ["--label before the option terminator", ["--label", "--", "status=open"]],
 ])("ob tail exits 2 for %s, without calling the board", async (_, argv) => {
   const { code, requests, printed } = run(argv, []);
   expect(await code).toBe(2);
