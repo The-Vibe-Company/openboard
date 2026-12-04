@@ -16,7 +16,8 @@
   list-style: none;
 }
 
-.shell-channels a {
+.shell-channels a,
+.shell-channel-group {
   display: block;
   padding: 4px 10px;
   overflow: hidden;
@@ -35,7 +36,8 @@
   color: var(--board-faint);
 }
 
-.shell-channels a[aria-current="page"] {
+.shell-channels a[aria-current="page"],
+.shell-channel-group[aria-current] {
   background: var(--border);
   color: var(--text);
   font-weight: 600;
@@ -46,14 +48,16 @@
 }
 
 @media (max-width: 48rem), (pointer: coarse) {
-  .shell-channels a {
+  .shell-channels a,
+  .shell-channel-group {
     min-block-size: 44px;
     align-content: center;
   }
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .shell-channels a:hover {
+  .shell-channels a:hover,
+  .shell-channel-group:hover {
     color: var(--text);
     text-decoration: none;
   }
@@ -62,7 +66,40 @@
     color: inherit;
   }
 
-  .shell-channels a:not([aria-current="page"]):hover {
+  .shell-channels a:not([aria-current="page"]):hover,
+  .shell-channel-group:not([aria-current]):hover {
     background: var(--board-shade);
   }
+}
+
+.shell-channels ul ul {
+  padding-inline-start: 10px;
+}
+
+.shell-channel-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space);
+  color: var(--muted);
+}
+
+.shell-channel-row a {
+  flex: 1;
+}
+
+.shell-channel-group {
+  inline-size: 100%;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: start;
+}
+
+.shell-channel-unread {
+  display: inline-block;
+  inline-size: 6px;
+  block-size: 6px;
+  margin-inline: var(--space);
+  border-radius: 50%;
+  background: var(--text);
 }

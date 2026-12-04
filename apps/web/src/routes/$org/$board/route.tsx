@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
+import type { Channel } from "@openboard/contract";
 import { BoardError } from "@the-vibe-company/openboard";
 import {
   createContext,
@@ -14,9 +15,8 @@ import {
 } from "react";
 import { boardErrorText, boardKeys, channelsQuery } from "../../../api/board.ts";
 import { browserClient } from "../../../api/client.ts";
-import { useBoardLive } from "../../../api/live.ts";
 import { sessionQuery } from "../../../api/session.ts";
-import { ChannelList } from "../../../components/ChannelList.tsx";
+import { ChannelList, useChannelLive } from "../../../components/ChannelList.tsx";
 import { CommandPalette } from "../../../components/CommandPalette.tsx";
 import { ConnectionBanner } from "../../../components/ConnectionBanner.tsx";
 import {
@@ -52,8 +52,7 @@ export function useSelectedChannel() {
 }
 
 function useChannelFromUrl(channels: readonly { path: string }[]) {
-  const search = useLocation({ select: (location) => location.searchStr });
-  const requested = new URLSearchParams(search).get("channel");
+  const requested = useLocation({ select: ({ searchStr }) => new URLSearchParams(searchStr).get("channel") });
   const parsed = Route.useSearch().channel;
   return channels.find(({ path }) => path === requested || path === parsed)?.path ?? channels[0]?.path ?? "";
 }
@@ -174,7 +173,7 @@ interface BoardSidebarProps {
   sidebarId: string;
   sidebarOpen: boolean;
   params: { org: string; board: string };
-  channels: readonly { path: string }[];
+  channels: readonly Channel[];
   selected: string;
   onOpenPalette: () => void;
   onCloseSidebar: () => void;
@@ -246,9 +245,10 @@ function BoardSidebar({
           <TerminalIcon /> Guide
         </Link>
       </nav>
-      {(!mobile || sidebarOpen) && (
-        <ChannelList params={params} channels={channels} selected={selected} onNavigate={onCloseSidebar} />
-      )}
+      <ChannelList
+        key={`${params.org}/${params.board}`}
+        {...{ params, channels, selected, onNavigate: onCloseSidebar, visible: !mobile || sidebarOpen }}
+      />
       {session?.signedIn && (
         <NewChannelControl params={params} csrf={session.csrf ?? undefined} onCreated={onCreatedChannel} />
       )}
@@ -302,7 +302,7 @@ function MobileBottomNav({
 
 function useBoardShortcuts(onTogglePalette: () => void, onCloseSidebar: () => void) {
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+    if ((event.metaKey || event.ctrlKey) && ["k", "p"].includes(event.key.toLowerCase())) {
       event.preventDefault();
       onCloseSidebar();
       onTogglePalette();
@@ -332,7 +332,7 @@ function BoardLayout() {
   const { error } = channels;
   const denied = error instanceof BoardError && ["unauthorized", "forbidden", "not_found"].includes(error.code);
   const fatalError = channels.isLoadingError || denied ? error : null;
-  const reconnecting = useBoardLive(params, channels.data !== undefined && !fatalError);
+  const reconnecting = useChannelLive(params, channels.data !== undefined && !fatalError);
   const selected = useChannelFromUrl(channels.data ?? []);
   const isChannelRoute = useIsChannelRoute(params);
   useBoardShortcuts(() => setPaletteOpen((c) => !c), closeSidebar);

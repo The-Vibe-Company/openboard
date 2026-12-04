@@ -4,6 +4,7 @@ import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useId, u
 import { browserClient } from "../api/client.ts";
 import { markdownPreview } from "../markdown.ts";
 import { ActivityIcon, BotIcon, ClockIcon, HashIcon, SearchIcon, SettingsIcon, TasksIcon, XIcon } from "../ui/index.ts";
+import { fuzzyChannels } from "./CommandPalette-match.ts";
 import "./CommandPalette.css";
 
 type Board = { org: string; board: string };
@@ -75,9 +76,8 @@ function paletteGroups(
     icon: <Icon />,
     run: () => navigate({ to, params: board }),
   }));
-  const matchingChannels = channels.filter(({ path }) => path.toLowerCase().includes(needle)).slice(0, 12);
+  const matchingChannels = fuzzyChannels(channels, needle);
   return [
-    { label: "Views", options: views },
     {
       label: "Channels",
       options: matchingChannels.map(({ path }) => ({
@@ -88,6 +88,7 @@ function paletteGroups(
         run: () => navigate({ to: "/$org/$board", params: board, search: { channel: path } }),
       })),
     },
+    { label: "Views", options: views },
     {
       label: "Messages",
       options: messages.map((message) => ({
@@ -204,7 +205,7 @@ function usePaletteNavigation(groups: readonly Group[], onClose: () => void) {
   const selectedOption = useRef<HTMLButtonElement>(null);
   const [selectedId, setSelectedId] = useState<string>();
   const options = groups.flatMap((group) => group.options);
-  const active = options.find((option) => option.id === selectedId);
+  const active = options.find((option) => option.id === selectedId) ?? options[0];
   const activeDomId = active && `${listId}-${active.id}`;
   useEffect(() => {
     if (activeDomId) selectedOption.current?.scrollIntoView({ block: "nearest" });
@@ -216,13 +217,13 @@ function usePaletteNavigation(groups: readonly Group[], onClose: () => void) {
   }
 
   function handleKeys(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.nativeEvent.isComposing || !options.length) return;
-    if (event.key === "Enter" && active) {
+    if (event.nativeEvent.isComposing || !active) return;
+    if (event.key === "Enter") {
       event.preventDefault();
       activate(active);
     } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      const index = active ? options.indexOf(active) : event.key === "ArrowDown" ? -1 : 0;
+      const index = options.indexOf(active);
       const step = event.key === "ArrowDown" ? 1 : -1;
       setSelectedId(options[(index + step + options.length) % options.length]?.id);
     }

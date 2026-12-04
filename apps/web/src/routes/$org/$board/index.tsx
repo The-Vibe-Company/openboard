@@ -13,10 +13,11 @@ import {
 import { browserClient } from "../../../api/client.ts";
 import { useChannelEvents } from "../../../api/live.ts";
 import { sessionQuery } from "../../../api/session.ts";
-import { channelTaskCountsQuery, tasksQuery } from "../../../api/tasks.ts";
+import { actorsQuery, channelTaskCountsQuery, tasksQuery } from "../../../api/tasks.ts";
 import { Composer, type ComposerDraft, type TaskComposerDraft } from "../../../components/Composer.tsx";
 import { EmptyChannel } from "../../../components/EmptyChannel.tsx";
 import { channelPills, channelTaskLists, type TaskFilter, useChannelTasks } from "../../../components/TaskList.tsx";
+import { filterKeys, searchText, useFilterDraft, validateFilters } from "../../../components/channel-tree-feed.ts";
 import { ThreadList } from "../../../components/ThreadList.tsx";
 import { Button, FilterIcon, SearchIcon, XIcon } from "../../../ui/index.ts";
 import { ActivityFeed } from "../../../components/ActivityFeed.tsx";
@@ -24,6 +25,7 @@ import { CATEGORIES, type Category, mergeBoardEvents } from "./activity.tsx";
 import { useSelectedChannel } from "./route.tsx";
 
 export const Route = createFileRoute("/$org/$board/")({
+  validateSearch: validateFilters,
   component: BoardThreads,
 });
 
@@ -73,23 +75,15 @@ async function postToChannel(
   }
 }
 
-function ChannelHeader({
-  channel,
-  tabs,
-  heading,
-  searchDraft,
-  labelDraft,
-  activeSearch,
-  activeLabel,
-  onSearchDraft,
-  onLabelDraft,
-  onApply,
-  onClear,
-}: {
+type ChannelHeaderProps = {
   channel: string;
   tabs: ReturnType<typeof channelTabs>;
   heading: RefObject<HTMLHeadingElement | null>;
-} & ReturnType<typeof useChannelFilters>) {
+} & ReturnType<typeof useChannelFilters>;
+
+function ChannelHeader({ channel, tabs, heading, ...filters }: ChannelHeaderProps) {
+  const { searchDraft, labelDraft, fromDraft, active, onRemove, onApply, onClear } = filters;
+  const { onSearchDraft, onLabelDraft, onFromDraft } = filters;
   return (
     <>
       <div className="channel-header">
@@ -101,6 +95,7 @@ function ChannelHeader({
               type="search"
               aria-label="Search threads"
               placeholder="Search text…"
+              maxLength={200}
               value={searchDraft}
               onChange={(event) => onSearchDraft(event.currentTarget.value)}
             />
@@ -115,11 +110,17 @@ function ChannelHeader({
               onChange={(event) => onLabelDraft(event.currentTarget.value)}
             />
           </label>
-          {(searchDraft.trim() !== activeSearch || labelDraft.trim() !== activeLabel) && (
-            <Button type="submit" size="small" variant="secondary">
-              Filter
-            </Button>
-          )}
+          <label className="channel-filter-input">
+            <input
+              aria-label="Filter by author"
+              placeholder="Author"
+              value={fromDraft}
+              onChange={(event) => onFromDraft(event.currentTarget.value)}
+            />
+          </label>
+          <Button type="submit" size="small" variant="secondary">
+            Filter
+          </Button>
         </form>
         <span className="channel-live">
           <span className="channel-live-dot" aria-hidden="true" />
@@ -127,75 +128,91 @@ function ChannelHeader({
         </span>
       </div>
       {tabs}
-      {(activeSearch || activeLabel) && (
-        <div className="channel-filter-active">
-          <span>
-            Filtering
-            {activeSearch ? (
-              <>
-                {" "}
-                text <code>{activeSearch}</code>
-              </>
-            ) : null}
-            {activeLabel ? (
-              <>
-                {" "}
-                label <code>{activeLabel}</code>
-              </>
-            ) : null}
-          </span>
+      {filterKeys.some((key) => active[key]) && (
+        <section className="channel-filter-active" aria-label="Active filters">
+          {filterKeys.map(
+            (key) =>
+              active[key] && (
+                <Button
+                  key={key}
+                  type="button"
+                  size="small"
+                  variant="secondary"
+                  aria-label={`Remove ${key} filter`}
+                  onClick={() => onRemove(key)}
+                >
+                  {key} <code>{active[key]}</code> <XIcon width={14} height={14} />
+                </Button>
+              ),
+          )}
           <Button type="button" size="small" variant="tertiary" onClick={onClear}>
             <XIcon width={14} height={14} /> Clear
           </Button>
-        </div>
+        </section>
       )}
     </>
   );
 }
 
 function useChannelFilters() {
-  const [searchDraft, setSearchDraft] = useState("");
-  const [labelDraft, setLabelDraft] = useState("");
-  const [activeSearch, setActiveSearch] = useState("");
-  const [activeLabel, setActiveLabel] = useState("");
+  const { from, label, text } = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const [searchDraft, setSearchDraft] = useFilterDraft(
+    text,
+    (next) => void navigate({ search: (current) => ({ ...current, text: next }), replace: true, resetScroll: false }),
+  );
+  const [labelDraft, setLabelDraft] = useFilterDraft(label);
+  const [fromDraft, setFromDraft] = useFilterDraft(from);
+  const active = { from, label, text };
+
   const filters = useMemo(() => {
-    const label = activeLabel
-      .split(",")
+    const labels = label
+      ?.split(",")
       .map((entry) => entry.trim())
       .filter(Boolean);
-    return activeSearch || label.length ? { text: activeSearch || undefined, label } : undefined;
-  }, [activeSearch, activeLabel]);
+    return from || text || labels?.length ? { by: from, text, label: labels } : undefined;
+  }, [from, text, label]);
+  const apply = (patch: Partial<ReturnType<typeof validateFilters>>) =>
+    void navigate({ search: (current) => ({ ...current, ...patch }), resetScroll: false });
+
   return {
     searchDraft,
     labelDraft,
-    activeSearch,
-    activeLabel,
+    fromDraft,
+    active,
     filters,
-    onSearchDraft: (v: string) => {
-      setSearchDraft(v);
-      if (v === "" && activeSearch) setActiveSearch("");
-    },
-    onLabelDraft: (v: string) => {
-      setLabelDraft(v);
-      if (v === "" && activeLabel) setActiveLabel("");
-    },
+    onSearchDraft: setSearchDraft,
+    onLabelDraft: setLabelDraft,
+    onFromDraft: setFromDraft,
     onApply: (e: FormEvent) => {
       e.preventDefault();
-      setActiveSearch(searchDraft.trim());
-      setActiveLabel(labelDraft.trim());
+      apply({ from: searchText(fromDraft), label: searchText(labelDraft), text: searchText(searchDraft) });
     },
+    onRemove: (key: keyof ReturnType<typeof validateFilters>) => apply({ [key]: undefined }),
     onClear: () => {
       setSearchDraft("");
       setLabelDraft("");
-      setActiveSearch("");
-      setActiveLabel("");
+      setFromDraft("");
+      apply({ text: undefined, label: undefined, from: undefined });
     },
   };
 }
 
-function useChannelThreads(board: Board, channel: string, filters?: ThreadFilters) {
+function useChannelThreads(board: Board, channel: string, filters?: ThreadFilters & { by?: string }) {
   const options = useMemo(() => threadsQuery(board, channel, filters), [board, channel, filters]);
-  return useInfiniteQuery(options);
+  const query = { by: filters?.by, text: filters?.text, label: filters?.label?.slice() };
+  // Keep the live refresh key shape so it also forwards the author to listThreads.
+  return useInfiniteQuery({
+    ...options,
+    ...(query.by && {
+      queryKey: [...boardKeys.threads(board), channel, query] as const,
+      queryFn: async ({ pageParam, signal }: { pageParam: string | undefined; signal: AbortSignal }) => {
+        const client = browserClient(window.location.origin, board);
+        const page = await client.listThreads({ channel, before: pageParam, ...query }, { signal });
+        return { ...page, threads: page.threads.toReversed() };
+      },
+    }),
+  });
 }
 
 function useChannelScrollRestoration(hasRows: boolean) {
@@ -218,12 +235,27 @@ function ChannelView({ board, selectedChannel }: { board: Board; selectedChannel
   const writeScope = { ...board, csrf: session?.csrf ?? undefined };
   const canCompose = view !== "activity" && (!session || session.signedIn);
   const loadDone = view === "tasks" && taskFilter !== "Open";
-  const tasks = useChannelTasks(board, channel, f.filters, loadDone);
+  const by = f.filters?.by;
+  const { data: actors } = useQuery({ ...actorsQuery(board), enabled: Boolean(by && by !== "me") });
+  const { data: self } = useQuery({
+    queryKey: ["board", board.org, board.board, "current-actor"],
+    queryFn: ({ signal }) => browserClient(window.location.origin, board).getMe({ signal }),
+    enabled: by === "me",
+  });
+  const matched = actors?.actors.filter(({ handle }) => by !== "me" && handle.toLowerCase() === by?.toLowerCase());
+  const matchesAuthor = ({ message }: ThreadSummary) =>
+    message.by.actor === (by === "me" ? self?.actor : by) ||
+    matched?.some(({ id, kind }) => id === message.by.actor || (kind === "person" && id === message.by.principal));
+  const allTasks = useChannelTasks(board, channel, f.filters, loadDone);
+  const tasks = by
+    ? { ...allTasks, open: allTasks.open.filter(matchesAuthor), done: allTasks.done.filter(matchesAuthor) }
+    : allTasks;
   const heading = useRef<HTMLHeadingElement>(null);
   const composer = useRef<HTMLFormElement>(null);
   const switchView = (next: typeof view, filter: typeof taskFilter = "Open") => {
     setTaskFilter(filter);
-    void navigate({ search: { channel: selectedChannel || undefined, view: next === "all" ? undefined : next } });
+    const view = next === "all" ? undefined : next;
+    void navigate({ search: (current) => ({ ...current, channel: selectedChannel || undefined, view }) });
   };
   async function handleCreateTask(draft: TaskComposerDraft) {
     await browserClient(window.location.origin, writeScope).createTask({ channel, ...draft });
@@ -292,7 +324,7 @@ function channelTabs(board: Board, channel: string, view: View, count: string | 
 function ChannelMessages(props: {
   board: Board;
   channel: string;
-  filters?: ThreadFilters;
+  filters?: ThreadFilters & { by?: string };
   tasks: ReturnType<typeof useChannelTasks>;
 }) {
   const { board, channel, filters, tasks } = props;
