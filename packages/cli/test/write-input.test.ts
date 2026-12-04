@@ -1,7 +1,11 @@
 import { expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import process from "node:process";
+import { Misuse } from "../src/commands/index.ts";
+import { readText, writeText } from "../src/commands/input/write.ts";
 import { runCli } from "../src/main.ts";
 
 const env = { BOARD_URL: "https://board.example/api/acme/main" };
@@ -33,6 +37,85 @@ test.each([
     expect(await run("unquoted", "words")).toBe(2);
     expect(await run("text", "--file", file)).toBe(2);
     expect(bodies.map((body) => body.text)).toEqual([text, ["```json#sandbox@1", text.trim(), "```"].join("\n"), text]);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test("the file cap counts bytes and accepts exactly the limit", () => {
+  const temp = mkdtempSync(join(tmpdir(), "ob-write-"));
+  const file = join(temp, "text");
+  try {
+    const text = "é".repeat(32 * 1024);
+    writeFileSync(file, text);
+    expect(writeText(undefined, file, undefined)).toBe(text);
+    writeFileSync(file, `${text}a`);
+    expect(() => writeText(undefined, file, undefined)).toThrow(
+      new Misuse("the text file exceeds the 65536-byte limit"),
+    );
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test("the injected stdin cap counts UTF-8 bytes", () => {
+  const text = "é".repeat(32 * 1024);
+  expect(writeText("-", undefined, undefined, () => text)).toBe(text);
+  expect(() => writeText("-", undefined, undefined, () => `${text}a`)).toThrow(
+    new Misuse("stdin exceeds the 65536-byte limit"),
+  );
+});
+
+function runRead(path: string, input: string, maxBytes: number) {
+  const writeModule = new URL("../src/commands/input/write.ts", import.meta.url).href;
+  const commandModule = new URL("../src/commands/index.ts", import.meta.url).href;
+  const script = `
+    import { readText } from ${JSON.stringify(writeModule)};
+    import { Misuse } from ${JSON.stringify(commandModule)};
+    try {
+      process.stdout.write(readText(${JSON.stringify(path)}, undefined, ${maxBytes}));
+    } catch (error) {
+      if (!(error instanceof Misuse)) throw error;
+      process.stderr.write(error.message);
+      process.exitCode = 2;
+    }
+  `;
+  const result = spawnSync(process.execPath, ["-e", script], { input, encoding: "utf8", timeout: 1000 });
+  if (result.error) throw result.error;
+  return result;
+}
+
+test("bounded stdin reads preserve UTF-8 characters split across chunks", () => {
+  const text = `${"a".repeat(65535)}é`;
+  const result = runRead("-", text, 65537);
+  expect(result.status).toBe(0);
+  expect(result.stdout).toBe(text);
+});
+
+test("bounded stdin reads reject input one byte over the cap", () => {
+  const result = runRead("-", "a".repeat(65537), 65536);
+  expect(result.status).toBe(2);
+  expect(result.stdout).toBe("");
+  expect(result.stderr).toBe("stdin exceeds the 65536-byte limit");
+});
+
+test("a directory is rejected as a non-regular file", () => {
+  const temp = mkdtempSync(join(tmpdir(), "ob-write-"));
+  try {
+    expect(() => readText(temp, undefined, 64)).toThrow(new Misuse("the text file must be a regular file"));
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test("a FIFO with no writer is rejected without blocking", () => {
+  const temp = mkdtempSync(join(tmpdir(), "ob-write-"));
+  const fifo = join(temp, "fifo");
+  try {
+    expect(spawnSync("mkfifo", [fifo]).status).toBe(0);
+    const result = runRead(fifo, "", 64);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toBe("the text file must be a regular file");
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }

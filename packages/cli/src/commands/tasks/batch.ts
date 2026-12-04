@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { createTaskBatch, BoardError as LocalError } from "@openboard/contract";
+import { createTaskBatch, getTaskBatch, BoardError as LocalError } from "@openboard/contract";
 import { reportMentions } from "../../format-mentions.ts";
 import { shellWord, terminalLine } from "../../output.ts";
 import { type CommandContext, Misuse } from "../index.ts";
@@ -12,6 +12,9 @@ type Draft = Parameters<Client["createTaskBatch"]>[0]["tasks"][number];
 type Answer = Awaited<ReturnType<Client["createTaskBatch"]>>;
 const planSchema = createTaskBatch.input.body.properties.tasks;
 const chunkLimit = planSchema.maxItems ?? 100;
+const batchIdLimit = getTaskBatch.input.params.properties.id.maxLength ?? 200;
+const maxReadChunks = 10_000;
+const planMaxBytes = 10 * 1024 * 1024;
 
 function parsePlan(source: string): Draft[] {
   let plan: unknown;
@@ -102,8 +105,32 @@ async function savedChunk(ctx: CommandContext, id: string, request?: string) {
   }
 }
 
+function chunkTasks(chunk: Awaited<ReturnType<Client["getTaskBatch"]>>) {
+  const tasks = chunk?.tasks;
+  if (!Array.isArray(tasks) || tasks.some((task) => typeof task?.id !== "string")) {
+    throw new LocalError("remote_error", "the board returned an invalid batch result");
+  }
+  return tasks;
+}
+
 export async function readBatch(ctx: CommandContext, id: string) {
-  return (await savedChunk(ctx, id)) ?? ctx.client.getTaskBatch({ id: `${id}/0` });
+  const atomic = await savedChunk(ctx, id);
+  if (atomic) return atomic;
+  if (id.length + "/0".length > batchIdLimit) return ctx.client.getTaskBatch({ id });
+
+  const first = await ctx.client.getTaskBatch({ id: `${id}/0` });
+  const tasks = [...chunkTasks(first)];
+  for (let chunks = 1; tasks.length > 0; chunks++) {
+    const suffix = `/${tasks.length}`;
+    if (id.length + suffix.length > batchIdLimit) break;
+    const next = await savedChunk(ctx, id + suffix);
+    if (next === undefined) break;
+    const nextTasks = chunkTasks(next);
+    if (!nextTasks.length) break;
+    if (chunks >= maxReadChunks) throw new LocalError("remote_error", "the batch has too many chunks to read");
+    for (const task of nextTasks) tasks.push(task);
+  }
+  return { tasks };
 }
 
 async function submitPlan(
@@ -178,7 +205,7 @@ export async function runTaskBatch(ctx: CommandContext, input: Record<string, un
   if (typeof channel !== "string" || typeof file !== "string" || Object.keys(extra).length) {
     throw new Misuse("a batch takes a channel, --file and an optional --idempotency-key. Use --single for one task");
   }
-  const inputOrder = parsePlan(readText(file, ctx.readStdin));
+  const inputOrder = parsePlan(readText(file, ctx.readStdin, planMaxBytes));
   const drafts = orderPlan(inputOrder);
   const key = typeof id === "string" ? id : ctx.randomId();
   const length = [...key].length;

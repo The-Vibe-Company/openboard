@@ -99,7 +99,7 @@ export const downloadCommand: Command = {
     try {
       target = path ?? downloadName(response);
       const name = target.split(/[\\/]/).at(-1);
-      if (path !== "-" && (!name || name.startsWith(".") || /[\p{Cc}\p{Cf}]/u.test(target))) {
+      if (path !== "-" && (!name?.trim() || name.startsWith(".") || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(target))) {
         throw new Misuse("unsafe output filename. Choose a visible filename without control characters");
       }
       if (path === "-") {
