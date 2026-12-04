@@ -163,22 +163,28 @@ test("post rechecks each attachment after the preceding upload", async () => {
   }
 });
 
-test.each([".env", "report\u202Etxt.exe", "../outside", "dir\\outside"])(
-  "download refuses the unsafe name %s",
-  async (name) => {
-    const err: string[] = [];
-    const code = await runCli(
-      ["download", "att_fixture"],
-      { BOARD_URL: "https://board.example/api/acme/main" },
-      {
-        output: { out: () => {}, err: (s) => err.push(s) },
-        fetch: async () =>
-          new Response("bytes", {
-            headers: { "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(name)}` },
-          }),
-      },
-    );
-    expect(code).toBe(2);
-    expect(err[0]).toContain("unsafe");
-  },
-);
+test.each([
+  ".env",
+  "report\u202Etxt.exe",
+  "../outside",
+  "dir\\outside",
+  " ",
+  "x\u2028.txt",
+  "x\u2029.txt",
+  "x\u0000.txt",
+])("download refuses the unsafe name %s", async (name) => {
+  const err: string[] = [];
+  const code = await runCli(
+    ["download", "att_fixture"],
+    { BOARD_URL: "https://board.example/api/acme/main" },
+    {
+      output: { out: () => {}, err: (s) => err.push(s) },
+      fetch: async () =>
+        new Response("bytes", {
+          headers: { "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(name)}` },
+        }),
+    },
+  );
+  expect(code).toBe(2);
+  expect(err[0]).toContain("unsafe");
+});
