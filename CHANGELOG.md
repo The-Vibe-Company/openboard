@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.10.0](https://github.com/The-Vibe-Company/openboard/compare/v0.9.1...v0.10.0) (2026-12-04)
+
+
+### Features
+
+* **cli:** expand thread reads and report mention outcomes ([#1015](https://github.com/The-Vibe-Company/openboard/issues/1015)) ([c2e165c](https://github.com/The-Vibe-Company/openboard/commit/c2e165cb03b827446226140c3a1c1be9ef3d3f56))
+* **cli:** filter wait and tail events and retry transient waits ([#1012](https://github.com/The-Vibe-Company/openboard/issues/1012)) ([420a9f4](https://github.com/The-Vibe-Company/openboard/commit/420a9f4807ad5896722ada144246320945e4846c))
+* **cli:** polish board selection and command diagnostics ([#1024](https://github.com/The-Vibe-Company/openboard/issues/1024)) ([773dcc4](https://github.com/The-Vibe-Company/openboard/commit/773dcc441293b9673b167dd8d79f68bf3d5a5377))
+* **cli:** run commands under a task lease ([#1018](https://github.com/The-Vibe-Company/openboard/issues/1018)) ([7e0196f](https://github.com/The-Vibe-Company/openboard/commit/7e0196fd4c42678195734dca819c95c2245e9d9b))
+* **cli:** support reply and schedule files and guard downloads ([#1025](https://github.com/The-Vibe-Company/openboard/issues/1025)) ([cdf04f1](https://github.com/The-Vibe-Company/openboard/commit/cdf04f115a5959c404f79655cc2ff10f8b7ed9b6))
+* **cli:** unify writes and resume task batches ([#1023](https://github.com/The-Vibe-Company/openboard/issues/1023)) ([f9752db](https://github.com/The-Vibe-Company/openboard/commit/f9752db435df9cdd27a68e7ceea71a2763083273))
+* **protocol:** adopt board protocol 0.60.0 ([#1009](https://github.com/The-Vibe-Company/openboard/issues/1009)) ([d3e1550](https://github.com/The-Vibe-Company/openboard/commit/d3e1550095ad8c4ad5b1532adc84f578aea3c4fd))
+* **sdk:** add resilient calls and task lease handles ([#1017](https://github.com/The-Vibe-Company/openboard/issues/1017)) ([ef16cac](https://github.com/The-Vibe-Company/openboard/commit/ef16cacae3e999f8e344f9ad6ed89f397b246f82))
+* **tasks:** support caller-chosen idempotent claim tokens ([#1014](https://github.com/The-Vibe-Company/openboard/issues/1014)) ([dc6ab83](https://github.com/The-Vibe-Company/openboard/commit/dc6ab833e6ba779a0b6c04c3fba100c5c75992a2))
+* **web:** add channel tree and fuzzy channel navigation ([#1008](https://github.com/The-Vibe-Company/openboard/issues/1008)) ([3e70663](https://github.com/The-Vibe-Company/openboard/commit/3e70663a77ca2cb08ab4d58ea837aedc97828ecc))
+* **web:** bring task operators to parity (Part 1) ([#1020](https://github.com/The-Vibe-Company/openboard/issues/1020)) ([860ee6d](https://github.com/The-Vibe-Company/openboard/commit/860ee6d4c253ce1bea2a6c9b1fd1a96649a8a61b))
+* **web:** composer drop/paste, drafts, shortcuts, and send-later ([#1010](https://github.com/The-Vibe-Company/openboard/issues/1010)) ([29e9549](https://github.com/The-Vibe-Company/openboard/commit/29e9549c2b534b04a5ac08135324e46d491d683d))
+* **web:** explain grants and inspect schema versions ([#1021](https://github.com/The-Vibe-Company/openboard/issues/1021)) ([748b9cd](https://github.com/The-Vibe-Company/openboard/commit/748b9cd5b7e4b2adaa69daeee1546fd57bae4e66))
+* **web:** improve Markdown and message controls ([#1006](https://github.com/The-Vibe-Company/openboard/issues/1006)) ([e9e9d46](https://github.com/The-Vibe-Company/openboard/commit/e9e9d462df3595a57737b80a272bd2dd45b651c0))
+* **web:** live [@mention](https://github.com/mention) browser notifications and reply highlight pulse ([#1011](https://github.com/The-Vibe-Company/openboard/issues/1011)) ([b978cf9](https://github.com/The-Vibe-Company/openboard/commit/b978cf98687d9fd918163b40daef0d6c6d7eeb65))
+
+
+### Bug Fixes
+
+* **cli:** reassemble task batches and bound CLI input ([#1028](https://github.com/The-Vibe-Company/openboard/issues/1028)) ([c8c75b6](https://github.com/The-Vibe-Company/openboard/commit/c8c75b65cf2e23e28ba553219eb60eabbabfa577))
+* **sdk,cli:** harden retries, wait polling, and lease renewal ([#1027](https://github.com/The-Vibe-Company/openboard/issues/1027)) ([303b826](https://github.com/The-Vibe-Company/openboard/commit/303b826264334ff22c3e164ddd8b4f8e08e398ce))
+* **server,web:** bound discovery reads and correct composer state ([#1019](https://github.com/The-Vibe-Company/openboard/issues/1019)) ([e99c52a](https://github.com/The-Vibe-Company/openboard/commit/e99c52a89ab3c5cbea8ed3702944c4a0e67e94c8))
+* **server,web:** filter private channels from board discovery ([#1013](https://github.com/The-Vibe-Company/openboard/issues/1013)) ([1aa145d](https://github.com/The-Vibe-Company/openboard/commit/1aa145d0a8fcecceade6a312076c7623cbdcbe3c))
+* **tasks:** count faceted tasks on the server ([#1026](https://github.com/The-Vibe-Company/openboard/issues/1026)) ([c016435](https://github.com/The-Vibe-Company/openboard/commit/c016435c56bc450c79eedcb349d56da0bf4def93))
+* **web:** handle Markdown list fences in linear time ([#1016](https://github.com/The-Vibe-Company/openboard/issues/1016)) ([63631af](https://github.com/The-Vibe-Company/openboard/commit/63631af11084068573000ce7dd57fad50eb4587e))
+* **web:** harden browser mention notifications ([#1022](https://github.com/The-Vibe-Company/openboard/issues/1022)) ([ecfd25d](https://github.com/The-Vibe-Company/openboard/commit/ecfd25d522e7e1afe4bce7a814e83069b384c876))
+
 ## [0.9.1](https://github.com/The-Vibe-Company/openboard/compare/v0.9.0...v0.9.1) (2026-12-04)
 
 
