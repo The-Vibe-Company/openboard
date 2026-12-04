@@ -1,11 +1,11 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { BoardError } from "@the-vibe-company/openboard";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { boardErrorText, boardKeys, threadsQuery } from "../../../../api/board.ts";
 import { browserClient } from "../../../../api/client.ts";
 import { sessionQuery } from "../../../../api/session.ts";
-import { type ThreadMessage, threadErrorText, threadQuery } from "../../../../api/thread.ts";
+import { type ThreadMessage, threadErrorText, threadKeys, threadQuery } from "../../../../api/thread.ts";
 import { Composer, type ComposerDraft } from "../../../../components/Composer.tsx";
 import { MessageView } from "../../../../components/MessageView.tsx";
 import { TaskState } from "../../../../components/TaskState.tsx";
@@ -104,7 +104,7 @@ function ThreadDetail({ params }: { params: { org: string; board: string; id: st
       </h1>
       {data && (
         <>
-          <ThreadTask board={board} message={data.message} />
+          <ThreadTask board={board} message={data.message} csrf={csrf} />
           <ThreadMessages
             root={data.message}
             replies={data.replies}
@@ -154,8 +154,17 @@ function ThreadDetail({ params }: { params: { org: string; board: string; id: st
   );
 }
 
-function ThreadTask({ board, message }: { board: { org: string; board: string }; message: ThreadMessage }) {
-  if (message.deleted || !message.task) return null;
+function ThreadTask({
+  board,
+  message,
+  csrf,
+}: {
+  board: { org: string; board: string };
+  message: ThreadMessage;
+  csrf?: string | null;
+}) {
+  if (message.deleted) return null;
+  if (!message.task) return csrf ? <PromoteTask board={board} message={message} csrf={csrf} /> : null;
   return (
     <TaskState
       key={message.id}
@@ -165,6 +174,35 @@ function ThreadTask({ board, message }: { board: { org: string; board: string };
       task={message.task}
       recordedState={message.labels["board.task"]}
     />
+  );
+}
+
+function PromoteTask({
+  board,
+  message,
+  csrf,
+}: {
+  board: { org: string; board: string };
+  message: ThreadMessage;
+  csrf: string;
+}) {
+  const cache = useQueryClient();
+  const promote = useMutation({
+    mutationFn: () => browserClient(window.location.origin, { ...board, csrf }).createTask({ re: message.id }),
+    onSuccess: () =>
+      Promise.all([
+        cache.invalidateQueries({ queryKey: threadKeys.all(board) }),
+        cache.invalidateQueries({ queryKey: boardKeys.allTasks(board) }),
+        cache.invalidateQueries({ queryKey: threadsQuery(board, message.channel).queryKey }),
+      ]),
+  });
+  return (
+    <>
+      <Button size="small" variant="secondary" pending={promote.isPending} onClick={() => promote.mutate()}>
+        Promote to task
+      </Button>
+      {promote.isError && <p role="alert">{boardErrorText(promote.error)}</p>}
+    </>
   );
 }
 

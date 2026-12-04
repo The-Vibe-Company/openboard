@@ -1,6 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
 import { type Task, type TaskActor, taskActorsQuery } from "../api/tasks.ts";
+import { type ThreadMessage, threadKeys, threadQuery } from "../api/thread.ts";
+import { markdownPreview } from "../markdown.ts";
 import { Badge } from "../ui/index.ts";
 import { TaskActionBar } from "./TaskActions.tsx";
 import "./TaskState.css";
@@ -34,6 +37,47 @@ export function TaskStateBadge({
   );
 }
 
+function useLeaseSeconds(board: Board, taskId?: string, until?: string) {
+  const [now, setNow] = useState(Date.now);
+  const cache = useQueryClient();
+  const { org, board: slug } = board;
+  const seconds = until === undefined ? undefined : Math.max(0, Math.ceil((Date.parse(until) - now) / 1000));
+  const expired = seconds === 0;
+  useEffect(() => {
+    if (!until) return;
+    const sync = () =>
+      void cache.invalidateQueries(
+        {
+          queryKey: threadKeys.all({ org, board: slug }),
+          type: "active",
+          predicate: ({ state }) => (state.data as { message: ThreadMessage } | undefined)?.message.id === taskId,
+        },
+        { cancelRefetch: false },
+      );
+    if (expired) sync();
+    const tick = expired ? undefined : window.setInterval(() => setNow(Date.now()), 1000);
+    // The shared stream discards task.renewed. Refresh just this thread while it is claimed.
+    const refresh = window.setInterval(sync, 10_000);
+    return () => {
+      window.clearInterval(tick);
+      window.clearInterval(refresh);
+    };
+  }, [cache, expired, org, slug, taskId, until]);
+  return seconds;
+}
+
+function NeedChip({ board, id }: { board: Board; id: string }) {
+  const { data, isError, isPending } = useQuery(threadQuery(board, id));
+  const message = !isError && data ? data.message : undefined;
+  const state = message?.deleted ? undefined : message?.task?.state;
+  const title = state && message ? markdownPreview(message.text, message.mentions) : undefined;
+  return (
+    <Link to="/$org/$board/t/$id" params={{ ...board, id }} search={true} title={title || undefined}>
+      #{id} {state ?? (isPending ? "loading" : "unavailable")}
+    </Link>
+  );
+}
+
 export function TaskState({
   board,
   taskId,
@@ -47,6 +91,7 @@ export function TaskState({
   task: Task;
   recordedState?: string;
 }) {
+  const seconds = useLeaseSeconds(board, taskId, task.claim?.until);
   const { data: actors } = useQuery(taskActorsQuery(board, true));
   const maker = task.by.startsWith(`${task.owner}+`) ? actors?.get(task.by) : undefined;
   const owner = actors?.get(task.owner)?.name ?? maker?.via?.name ?? task.owner;
@@ -63,8 +108,18 @@ export function TaskState({
         holder={holder}
         assignee={assignee}
         recordedState={recordedState}
+        seconds={seconds}
       />
-      {taskId && <TaskActionBar board={board} taskId={taskId} channel={channel} task={task} actors={actors} />}
+      {taskId && (
+        <TaskActionBar
+          board={board}
+          taskId={taskId}
+          channel={channel}
+          task={task}
+          actors={actors}
+          expired={seconds === 0}
+        />
+      )}
     </section>
   );
 }
@@ -76,12 +131,14 @@ function TaskDetailsList({
   holder,
   assignee,
   recordedState,
+  seconds,
 }: {
   board: Board;
   task: Task;
   owner: string;
   holder?: TaskActor;
   assignee?: TaskActor;
+  seconds?: number;
   recordedState?: string;
 }) {
   return (
@@ -105,7 +162,7 @@ function TaskDetailsList({
           <dt>Until</dt>
           <dd>
             <time dateTime={task.claim.until} title={task.claim.until}>
-              {new Date(task.claim.until).toLocaleString()}
+              {seconds === 0 ? "Checking lease…" : `${seconds}s remaining`}
             </time>
           </dd>
         </>
@@ -115,9 +172,7 @@ function TaskDetailsList({
           <dt>Needs</dt>
           <dd className="task-needs">
             {task.needs.map((need) => (
-              <Link key={need} to="/$org/$board/t/$id" params={{ ...board, id: need }} search={true}>
-                #{need}
-              </Link>
+              <NeedChip key={need} board={board} id={need} />
             ))}
           </dd>
         </>
