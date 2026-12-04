@@ -342,7 +342,9 @@ test("loads URL facets together and creates an assigned task under a subtree", a
       text: "Prepare rollout",
       labels: { region: "east,west" },
     });
+    const live = page.waitForResponse(/\/events\?all=true$/);
     await page.goto(`${app.url}/acme/main/tasks?channel=dev/&label=region%3Deast%2Cwest&label=123&owner=ada&state=all`);
+    await live;
     await page.getByRole("button", { name: "New task" }).click();
     await page.getByLabel("Channel", { exact: true }).fill("dev/rollout");
     await page.getByLabel("Task description").fill("Ship rollout");
@@ -351,6 +353,8 @@ test("loads URL facets together and creates an assigned task under a subtree", a
     const created = page.waitForResponse((response) => response.status() === 201 && response.url().endsWith("/tasks"));
     await page.getByRole("button", { name: "Create task" }).click();
     const createdTask = (await (await created).json()).task;
+    await expect(page.getByRole("button", { name: "Create task" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "all 0", exact: true })).toBeVisible();
     await owner.labelMessage({ id: createdTask.id, set: { region: "east,west", "123": "yes" } });
     await expect(page.getByRole("button", { name: "all 1", exact: true })).toBeVisible();
     await page.getByLabel("Assignee", { exact: true }).fill(`${prerequisite.task.owner}+reviewer`);

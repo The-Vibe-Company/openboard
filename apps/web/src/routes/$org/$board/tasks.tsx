@@ -1,5 +1,5 @@
 import { type QueryClient, type QueryKey, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, useLocation } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import type { BoardEvent } from "@the-vibe-company/openboard";
 import { useEffect, useMemo, useState } from "react";
 import { channelsQuery, type ThreadSummary } from "../../../api/board.ts";
@@ -23,7 +23,6 @@ import {
   hasTaskFacets,
   TaskFacetForm,
   type TaskFacets,
-  taskLabelFilters,
   validateTaskSearch,
 } from "../../../components/TaskStateFilters.tsx";
 import { Button, EmptyState, PlusIcon, Select } from "../../../ui/index.ts";
@@ -330,12 +329,14 @@ function BoardTasksPage() {
   const board = useMemo(() => ({ org, board: boardSlug }), [org, boardSlug]);
   const { data: session } = useQuery(sessionQuery);
   const { data: channels = [] } = useQuery(channelsQuery(board));
-  const { channel: channelFilter = "", state, label, owner, for: assignee } = Route.useSearch();
-  const labels = useLocation({
-    select: ({ searchStr }) => taskLabelFilters(searchStr, label),
-    structuralSharing: true,
-  });
-  const facets = useMemo(() => ({ label: labels, owner, for: assignee }), [labels, owner, assignee]);
+  const {
+    channel: channelFilter = "",
+    state,
+    label,
+    owner,
+    for: assignee,
+  } = Route.useSearch({ structuralSharing: true });
+  const facets = useMemo(() => ({ label, owner, for: assignee }), [label, owner, assignee]);
   const navigate = Route.useNavigate();
   const layout = state ? "list" : "board";
   const [creating, setCreating] = useState(false);

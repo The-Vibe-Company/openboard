@@ -26,19 +26,23 @@ export function validateTaskSearch({
   owner,
   for: assignee,
 }: Record<string, unknown>): TaskFacets & { state?: StateFilter } {
-  const labels = Array.isArray(label) ? label.filter((value) => typeof value === "string") : undefined;
+  // The router canonicalizes search before the route renders, including number-like label keys.
+  const raw =
+    typeof label === "number" && typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search).get("label")
+      : null;
+  const decoded = raw && Number(raw) === label ? raw : label;
+  const labels = (Array.isArray(decoded) ? decoded : [decoded])
+    .flatMap((value) =>
+      value === null || ["string", "number", "boolean"].includes(typeof value) ? [String(value)] : [],
+    )
+    .filter(Boolean);
   return {
     state: STATE_FILTERS.find((item) => item === state),
-    label: labels,
+    label: labels.length ? labels : undefined,
     owner: textFilter(owner),
     for: textFilter(assignee),
   };
-}
-
-// Preserve repeatable raw keys that the router would otherwise decode as numbers or booleans.
-export function taskLabelFilters(search: string, parsed?: string[]) {
-  const labels = new URLSearchParams(search).getAll("label");
-  return labels.length === 1 && labels[0]?.startsWith("[") ? parsed : labels.length ? labels : undefined;
 }
 
 export function hasTaskFacets(facets: TaskFacets) {
