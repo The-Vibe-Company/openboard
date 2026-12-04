@@ -78,11 +78,14 @@ export function rejectedInput(error: unknown, operation: Operation, raw: RawInpu
     }
     try {
       const input = decodeInput(operation, correctedParts(raw, channel, corrected));
-      return channelInputError("invalid_request", `Use the corrected channel ${corrected}.`, {
-        kind: "call",
-        operation: operation.name,
-        input,
-      });
+      // A suggested call can be recorded in a transcript, so never copy a token into it.
+      if (!Object.hasOwn(input as object, "token")) {
+        return channelInputError("invalid_request", `Use the corrected channel ${corrected}.`, {
+          kind: "call",
+          operation: operation.name,
+          input,
+        });
+      }
     } catch (failure) {
       if (!(failure instanceof BoardError)) throw failure;
     }

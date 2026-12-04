@@ -3,16 +3,19 @@ import { isoTime, parseId } from "../ids.ts";
 import { actorSeen, type PostContext } from "../messages/post.ts";
 import type { TaskClaimed } from "./events.ts";
 import { expireTask } from "./expire.ts";
+import type { ClaimProof } from "./fence.ts";
 import { withTask } from "./view.ts";
 
 interface ClaimState {
   readonly head: number;
   readonly target: Message | null;
   readonly actor?: Actor | null;
+  /** Undefined when no token was supplied, null when the presented token has no stored proof to check. */
+  readonly proof?: ClaimProof | null;
 }
 
 export function decideClaimTask(
-  { head, target: stored, actor }: ClaimState,
+  { head, target: stored, actor, proof }: ClaimState,
   { id, lease = 900, tokenHash }: { id: string; lease?: number; tokenHash: string },
   context: PostContext,
 ) {
@@ -27,8 +30,16 @@ export function decideClaimTask(
   if (task.state === "blocked") throw new BoardError("task_blocked", `#${id} is blocked.`);
   if (task.state !== "ready" && task.state !== "claimed")
     throw new BoardError("task_finished", `#${id} is ${task.state}.`);
-  if (task.for !== null && (task.owner !== context.by.principal || task.for !== context.by.actor))
+  if (task.state === "claimed" && task.claim && proof?.tokenMatches && proof.until > context.now) {
+    return { task: { ...target, task }, claim: { epoch: task.epoch, until: task.claim.until }, events: [] };
+  }
+  if (
+    (task.state === "ready" || proof === undefined) &&
+    task.for !== null &&
+    (task.owner !== context.by.principal || task.for !== context.by.actor)
+  ) {
     throw new BoardError("task_assigned", `#${id} is assigned to ${task.for}.`);
+  }
   if (task.state === "claimed") throw new BoardError("task_claimed", `#${id} is claimed until ${task.claim?.until}.`);
   const message = parseId(target.id);
   if (message === null) throw new Error("invalid stored task position");

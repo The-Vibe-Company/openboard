@@ -9,7 +9,7 @@ type Input = InputOf<typeof claimNextTask>;
 type Answer = OutputOf<typeof claimNextTask>;
 type Claimed = Extract<Answer, { claim: unknown }>;
 
-function claimAttempt(ctx: BoardContext, { channel, label, lease, from }: Input, mayClaim: () => boolean) {
+function claimAttempt(ctx: BoardContext, { channel, label, lease, from, token }: Input, mayClaim: () => boolean) {
   const labels =
     label === undefined || Array.isArray(label)
       ? labelFilters(label)
@@ -30,6 +30,7 @@ function claimAttempt(ctx: BoardContext, { channel, label, lease, from }: Input,
         target.id,
         now,
         lease,
+        token,
       );
       ctx.debitWrite();
       await writer.append(events);

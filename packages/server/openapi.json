@@ -3184,6 +3184,11 @@
                     "maximum": 3600,
                     "description": "Lease in seconds, default 900.",
                     "type": "integer"
+                  },
+                  "token": {
+                    "pattern": "^[A-Za-z0-9_-]{43}$",
+                    "description": "Use this token for the claim, or repeat it to recover the live claim for this task ID. Use a secret derived from 32 cryptographically strong bytes, encoded as unpadded base64url.",
+                    "type": "string"
                   }
                 }
               }
@@ -3815,6 +3820,11 @@
                     "maximum": 3600,
                     "description": "Lease in seconds, default 900.",
                     "type": "integer"
+                  },
+                  "token": {
+                    "pattern": "^[A-Za-z0-9_-]{43}$",
+                    "description": "Use this token for the selected task. Repeating this request can claim another task. Use a secret derived from 32 cryptographically strong bytes, encoded as unpadded base64url.",
+                    "type": "string"
                   },
                   "from": {
                     "maxItems": 32,
@@ -11200,6 +11210,11 @@
                     "maximum": 3600,
                     "description": "Lease in seconds, default 900.",
                     "type": "integer"
+                  },
+                  "token": {
+                    "pattern": "^[A-Za-z0-9_-]{43}$",
+                    "description": "Use this token for the new claim when claim is true. Use a secret derived from 32 cryptographically strong bytes, encoded as unpadded base64url.",
+                    "type": "string"
                   },
                   "noSync": {
                     "type": "boolean"
