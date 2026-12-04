@@ -1,6 +1,6 @@
+import type { Channel } from "@openboard/contract";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
-import type { Channel } from "@openboard/contract";
 import { BoardError } from "@the-vibe-company/openboard";
 import {
   createContext,
@@ -74,18 +74,19 @@ function NewChannelControl({ params, onCreated, csrf }: NewChannelProps) {
     if (restoreFocus.current) button?.focus();
   }, []);
 
-  async function submit(event: FormEvent) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const cleaned = path.trim();
-    if (!cleaned || pending) return;
+    const input = { path: path.trim(), private: new FormData(event.currentTarget).has("private") };
+    if (!input.path || pending) return;
     setPending(true);
     setError("");
     try {
-      await browserClient(window.location.origin, { ...params, csrf }).createChannel({ path: cleaned });
+      const { created } = await browserClient(window.location.origin, { ...params, csrf }).createChannel(input);
+      if (input.private && !created) throw new Error("That channel already exists. Choose a new path.");
       await queryClient.invalidateQueries({ queryKey: boardKeys.channels(params), exact: true });
       setPath("");
       setOpen(false);
-      onCreated(cleaned);
+      onCreated(input.path);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not create channel.");
     } finally {
@@ -93,17 +94,13 @@ function NewChannelControl({ params, onCreated, csrf }: NewChannelProps) {
     }
   }
 
-  if (!open) {
-    return (
-      <div className="shell-new-channel">
-        <button type="button" className="shell-new-channel-btn" ref={focusTrigger} onClick={() => setOpen(true)}>
-          <PlusIcon /> New channel
-        </button>
-      </div>
-    );
-  }
-
-  return (
+  return !open ? (
+    <div className="shell-new-channel">
+      <button type="button" className="shell-new-channel-btn" ref={focusTrigger} onClick={() => setOpen(true)}>
+        <PlusIcon /> New channel
+      </button>
+    </div>
+  ) : (
     <div className="shell-new-channel">
       <form className="shell-new-channel-form" onSubmit={submit}>
         <Input
@@ -114,6 +111,9 @@ function NewChannelControl({ params, onCreated, csrf }: NewChannelProps) {
           disabled={pending}
           onChange={(event) => setPath(event.currentTarget.value)}
         />
+        <label>
+          <input type="checkbox" name="private" disabled={pending} /> Private
+        </label>
         {error && (
           <p className="shell-new-channel-error" role="alert">
             {error}

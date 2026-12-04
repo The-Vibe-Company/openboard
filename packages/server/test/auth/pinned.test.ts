@@ -139,20 +139,21 @@ test("a reply in a channel the pin reads but may not post in is 403 forbidden, a
   expect(await (await as(app, token, null, "GET", `/messages/${id}`)).json()).toMatchObject({ replies: [] });
 });
 
-test("a token without a permission at * cannot use what spans every channel, which nothing narrows yet", async () => {
+test("restricted discovery is available while the board-wide actor directory still requires read everywhere", async () => {
   app = makeApp();
   const token = await readerToken(app, { ops: ["read"] });
-  for (const path of ["/channels", "/actors", "/events"]) {
-    expect(await codeOf(await as(app, token, null, "GET", path))).toEqual([403, "forbidden"]);
+  expect(await codeOf(await as(app, token, null, "GET", "/actors"))).toEqual([403, "forbidden"]);
+  for (const path of ["/channels", "/events"]) {
+    expect((await as(app, token, null, "GET", path)).status).toBe(200);
   }
   const everywhere = await readerToken(app, { "*": ["read"] }, "watchers");
   expect((await as(app, everywhere, null, "GET", "/channels")).status).toBe(200);
 });
 
-test("a token missing a permission under any one pattern cannot use what spans every channel", async () => {
+test("a token cannot read events directly in a subtree where it only has post", async () => {
   app = makeApp();
   const token = await readerToken(app, { "*": ["read", "post"], "secrets/": ["post"] });
-  expect(await codeOf(await as(app, token, null, "GET", "/events"))).toEqual([403, "forbidden"]);
+  expect(await codeOf(await as(app, token, null, "GET", "/events?channel=secrets/"))).toEqual([403, "forbidden"]);
   expect((await as(app, token, null, "POST", "/messages", { channel: "secrets/a", text: "x" })).status).toBe(201);
 });
 

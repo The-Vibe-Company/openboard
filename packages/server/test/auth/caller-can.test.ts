@@ -68,7 +68,7 @@ test("a direct connection reacting to a message it may only read answers 403 for
 test("a direct connection reaching every channel needs the permission everywhere", async () => {
   app = makeApp();
   const narrow = await direct(app, { dev: ["read"] });
-  const refused = await as(app, narrow, "GET", "/channels");
+  const refused = await as(app, narrow, "GET", "/actors");
   expect(await errorOf(refused)).toEqual([403, "forbidden", "this connection's grant lacks read on every channel"]);
 });
 

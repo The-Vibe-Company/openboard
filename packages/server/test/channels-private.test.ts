@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { CanInput, createConnection, listGrants, OutputOf } from "@openboard/contract";
+import type { CanInput, createConnection, createTask, listGrants, listTasks, OutputOf } from "@openboard/contract";
 import { BOARD_URL, call, LOCAL_OWNER, makeApp } from "./support/app.ts";
 
 async function direct(app: ReturnType<typeof makeApp>, name: string, can: CanInput) {
@@ -113,6 +113,103 @@ test("a connection can create a private channel using its own exact manage grant
     expect((await manager.send("POST", "/channels", { path, private: true })).status).toBe(201);
     expect((await manager.send("POST", "/messages", { channel: path, text: "private" })).status).toBe(201);
     await expectError(await other.send("GET", `/messages?channel=${path}`), 403, "forbidden");
+  } finally {
+    await app.close();
+  }
+});
+
+test("board discovery pages over hidden channels and tasks without returning their paths or IDs", async () => {
+  const app = makeApp();
+  try {
+    const member = await direct(app, "member", { "*": ["read"] });
+    const denied = await direct(app, "writer", { "*": ["post"] });
+    const hidden = "work/a-private";
+    expect((await call(app, "POST", "/channels", { path: hidden, private: true })).status).toBe(201);
+    const tasksByPath = new Map<string, string>();
+    for (const channel of [hidden, "work/b-public", "work/c-public"]) {
+      const response = await call(app, "POST", "/tasks", { channel, text: channel });
+      expect(response.status).toBe(201);
+      const { task } = (await response.json()) as OutputOf<typeof createTask>;
+      tasksByPath.set(channel, task.id);
+    }
+    for (const channel of ["work/b-public", hidden]) {
+      const response = await call(app, "POST", "/messages", { re: tasksByPath.get(channel), text: "reply" });
+      expect(response.status).toBe(201);
+    }
+
+    const first = await member.send("GET", "/channels?prefix=work/&limit=1");
+    expect(first.status).toBe(200);
+    expect(await first.json()).toMatchObject({ channels: [{ path: "work/b-public" }], next: "work/b-public" });
+    const second = await member.send("GET", "/channels?prefix=work/&limit=1&after=work/b-public");
+    expect(second.status).toBe(200);
+    expect(await second.json()).toMatchObject({ channels: [{ path: "work/c-public" }], next: null });
+
+    const tasks = await member.send("GET", "/tasks?limit=1");
+    expect(tasks.status).toBe(200);
+    const firstTask = (await tasks.json()) as OutputOf<typeof listTasks>;
+    expect(firstTask).toMatchObject({ tasks: [{ message: { channel: "work/b-public" } }] });
+    const { cursor } = firstTask;
+    expect(await (await member.send("GET", `/tasks?limit=1&after=${cursor}`)).json()).toMatchObject({
+      tasks: [{ message: { channel: "work/c-public" } }],
+    });
+    expect(await (await member.send("GET", "/tasks?latest=true&limit=1")).json()).toMatchObject({
+      tasks: [{ message: { channel: "work/b-public" }, last: { text: "reply" } }],
+    });
+    expect(await (await member.send("GET", "/tasks/counts")).json()).toMatchObject({
+      counts: { all: 2, ready: 2 },
+    });
+    for (const path of ["/channels", "/events", "/tasks", "/tasks/counts"]) {
+      await expectError(await denied.send("GET", path), 403, "forbidden");
+    }
+    for (const path of ["/threads", "/tasks", "/tasks/counts", "/events"]) {
+      await expectError(await member.send("GET", `${path}?channel=${hidden}`), 403, "forbidden");
+    }
+  } finally {
+    await app.close();
+  }
+});
+
+test("an open board stream skips private creation and posts and follows public activity", async () => {
+  const app = makeApp({ schedule: () => () => {} });
+  try {
+    const member = await direct(app, "member", { "*": ["read"] });
+    const response = await member.send("GET", "/events?all=true", undefined, { accept: "text/event-stream" });
+    expect(response.status).toBe(200);
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error("Expected an event stream");
+    const frame = async () => new TextDecoder().decode((await reader.read()).value);
+    try {
+      expect(await frame()).toBe(": connected\n\n");
+      await frame();
+      const path = "ops/private";
+      expect((await call(app, "POST", "/channels", { path, private: true })).status).toBe(201);
+      expect(await frame()).toMatch(/^id: \d+\n\n$/);
+      expect((await call(app, "POST", "/messages", { channel: path, text: "private text" })).status).toBe(201);
+      expect(await frame()).toMatch(/^id: \d+\n\n$/);
+      expect((await call(app, "POST", "/messages", { channel: "general", text: "public text" })).status).toBe(201);
+      expect(await frame()).toContain("public text");
+
+      const replay = await member.send("GET", "/events?after=0&all=true");
+      expect(replay.status).toBe(200);
+      const payload = await replay.text();
+      expect(payload).toContain("public text");
+      expect(payload).not.toContain(path);
+      expect(payload).not.toContain("private text");
+      expect(payload).not.toContain("actor.seen");
+      expect((await call(app, "POST", "/messages", { channel: path, text: "newest private text" })).status).toBe(201);
+      const newest = await member.send("GET", "/events?last=1&all=true");
+      expect(newest.status).toBe(200);
+      expect(await newest.json()).toMatchObject({
+        events: [{ type: "message.posted", message: { channel: "general", text: "public text" } }],
+      });
+      await expectError(
+        await member.send("GET", `/events?channel=${path}`, undefined, { accept: "text/event-stream" }),
+        403,
+        "forbidden",
+      );
+    } finally {
+      await reader.cancel();
+    }
   } finally {
     await app.close();
   }

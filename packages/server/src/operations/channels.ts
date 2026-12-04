@@ -1,6 +1,7 @@
-import { BoardError, type createChannel, type listChannels } from "@openboard/contract";
+import { BoardError, type Channel, type createChannel, type listChannels } from "@openboard/contract";
 import { channels, formatId } from "@openboard/core";
-import { keepInsideCan } from "../auth/access.ts";
+import type { BoardView, ChannelsQuery } from "@openboard/ports";
+import { canReadChannel, keepInsideCan, unrestrictedLocalOwner } from "../auth/access.ts";
 import { credentialKind, memberOf, type Principal } from "../deps.ts";
 import { currentAuthority } from "./grants/authority.ts";
 import type { Handler } from "./index.ts";
@@ -8,11 +9,14 @@ import type { Handler } from "./index.ts";
 /** One page of channels; `next` is the last path shown when one more matched, as upstream pages them. */
 export const listChannelsHandler: Handler<typeof listChannels> = async (ctx, input) => {
   const limit = input.limit ?? 100;
-  const { channels, head } = await ctx.board.listChannels({
+  const query = {
     ...(input.prefix === undefined ? {} : { prefix: input.prefix }),
     ...(input.after === undefined ? {} : { after: input.after }),
     limit: limit + 1,
-  });
+  };
+  const { channels, head } = unrestrictedLocalOwner(ctx.by)
+    ? await ctx.board.listChannels(query)
+    : await readableChannels(ctx.board, query, ctx.reauthorize);
   const page = channels.slice(0, limit);
   return { channels: page, cursor: formatId(head), next: channels.length > limit ? (page.at(-1)?.path ?? null) : null };
 };
@@ -52,3 +56,22 @@ export const createChannelHandler: Handler<typeof createChannel> = async (ctx, {
     return result;
   });
 };
+
+export async function readableChannels(
+  board: Pick<BoardView, "listChannels">,
+  query: ChannelsQuery,
+  reauthorize: () => Promise<Principal>,
+) {
+  let channels: Channel[] = [];
+  let after = query.after;
+  let head = 0;
+  do {
+    const fetched = await board.listChannels({ ...query, after });
+    head = fetched.head;
+    const by = await reauthorize();
+    channels = channels.concat(fetched.channels).filter(({ path }) => canReadChannel(by, path));
+    if (channels.length >= query.limit || fetched.channels.length < query.limit) break;
+    after = fetched.channels.at(-1)?.path;
+  } while (after !== undefined);
+  return { channels: channels.slice(0, query.limit), head };
+}

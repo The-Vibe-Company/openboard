@@ -40,7 +40,10 @@ test("counts exact channels and subtrees with the same read grants as task lists
   const exact = await read("?channel=dev");
   expect(exact.status).toBe(200);
   expect(await exact.json()).toMatchObject({ counts: { all: 1 } });
-  for (const query of ["", "?channel=dev/", "?channel=dev/private", "?channel=device"]) {
+  const discovery = await read("");
+  expect(discovery.status).toBe(200);
+  expect(await discovery.json()).toMatchObject({ counts: { all: 1 } });
+  for (const query of ["?channel=dev/", "?channel=dev/private", "?channel=device"]) {
     expect((await read(query)).status).toBe(403);
   }
 });

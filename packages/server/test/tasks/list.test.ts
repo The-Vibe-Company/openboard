@@ -67,7 +67,7 @@ test("lists a subtree, the whole board, one state, or tasks with a label", async
   expect(await wrong.json()).toMatchObject({ error: { code: "invalid_request" } });
 });
 
-test("a caller lists tasks only where it reads throughout", async () => {
+test("board-wide task discovery respects exact permissions and explicit subtrees require read throughout", async () => {
   app = makeApp();
   const dev = await createTask("dev", "dev");
   await createTask("dev/secret", "secret");
@@ -83,7 +83,10 @@ test("a caller lists tasks only where it reads throughout", async () => {
   const own = await as("?channel=dev");
   expect(own.status).toBe(200);
   expect(ids((await own.json()) as Page)).toEqual([dev]);
-  for (const query of ["", "?channel=dev/", "?channel=ops"]) {
+  const discovery = await as("");
+  expect(discovery.status).toBe(200);
+  expect(ids((await discovery.json()) as Page)).toEqual([dev]);
+  for (const query of ["?channel=dev/", "?channel=ops"]) {
     const refused = await as(query);
     expect(refused.status).toBe(403);
     expect(await refused.json()).toMatchObject({ error: { code: "forbidden" } });
