@@ -4,7 +4,7 @@ import { ChannelPath, Labels, MESSAGE_TEXT_MAX } from "../../entities/messages.t
 import { defineOperation, Ref } from "../../operation.ts";
 
 import { TaskAssignee } from "./assign.ts";
-import { TaskClaim, TaskLease, TaskRoot } from "./claim.ts";
+import { TaskClaim, taskClaimToken, TaskLease, TaskRoot } from "./claim.ts";
 
 export const createTask = defineOperation({
   name: "createTask",
@@ -26,6 +26,7 @@ export const createTask = defineOperation({
         attachments: Type.Optional(AttachmentIds),
         claim: Type.Optional(Type.Boolean({ description: "Claim the task in the same write." })),
         lease: TaskLease,
+        token: taskClaimToken("Use this token for the new claim when claim is true."),
         noSync: Type.Optional(Type.Boolean()),
         id: Type.Optional(
           Type.String({ minLength: 1, maxLength: 200, description: "An idempotency key for a new task thread." }),
@@ -61,6 +62,7 @@ export const createTask = defineOperation({
     command: ["tasks", "create"],
     args: ["channel", "text"],
     alternative: ["re"],
+    implicit: ["token"],
     options: { attachments: "attach", id: "idempotency-key", labels: "label", noSync: "no-sync", claim: "claim" },
   },
   mcp: { tool: "task_create" },

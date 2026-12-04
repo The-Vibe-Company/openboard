@@ -1,6 +1,6 @@
 import { type Actor, BoardError, type Message } from "@openboard/contract";
 
-interface ClaimProof {
+export interface ClaimProof {
   readonly tokenMatches: boolean;
   readonly until: number;
 }

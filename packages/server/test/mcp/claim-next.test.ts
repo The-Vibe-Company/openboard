@@ -15,7 +15,7 @@ async function connect(app: App, permission: "read" | "all") {
   return ((await response.json()) as OutputOf<typeof createConnection>).secret;
 }
 
-async function claimNext(app: App, secret: string) {
+async function claimNext(app: App, secret: string, token?: string, channel = "work/fix/") {
   const response = await app.fetch(
     new Request(`${PUBLIC_URL}/mcp/local/main`, {
       method: "POST",
@@ -28,7 +28,7 @@ async function claimNext(app: App, secret: string) {
         jsonrpc: "2.0",
         id: 1,
         method: "tools/call",
-        params: { name: "task_claim_next", arguments: { channel: "work/fix/", from: [LOCAL_OWNER], wait: 60 } },
+        params: { name: "task_claim_next", arguments: { channel, from: [LOCAL_OWNER], wait: 60, token } },
       }),
     }),
   );
@@ -42,12 +42,12 @@ async function createReadyTask(app: App) {
   return ((await response.json()) as OutputOf<typeof createTask>).task.id;
 }
 
-function expectClaim(answer: unknown, id: string) {
+function expectClaim(answer: unknown, id: string, token = expect.stringMatching(/.+/)) {
   expect(answer).toMatchObject({
     result: {
       structuredContent: {
         task: { id, channel: "work/fix/web" },
-        claim: { epoch: 1, token: expect.stringMatching(/.+/), until: isoTime(NOW + 900_000) },
+        claim: { epoch: 1, token, until: isoTime(NOW + 900_000) },
       },
     },
   });
@@ -131,14 +131,15 @@ test("MCP task_claim_next returns no task after 25 seconds with wait: 60", async
   }
 });
 
-test("MCP task_claim_next wakes when a write makes a task ready", async () => {
+test("MCP task_claim_next uses the supplied token when a write makes a task ready", async () => {
   const { app, reader, writer, untilParked } = queue();
   try {
     const secret = await connect(writer, "all");
-    const pending = claimNext(reader, secret);
+    const token = "-".repeat(43);
+    const pending = claimNext(reader, secret, token);
     await untilParked(pending);
     const id = await createReadyTask(writer);
-    expectClaim(await pending, id);
+    expectClaim(await pending, id, token);
   } finally {
     await app.close();
   }
@@ -154,6 +155,29 @@ test("MCP task_claim_next returns a forbidden tool error for a read-only connect
         isError: true,
         structuredContent: { code: "forbidden" },
         content: [{ type: "text", text: expect.stringMatching(/^error: forbidden: [^\n]+/) }],
+      },
+    });
+  } finally {
+    await app.close();
+  }
+});
+
+test("MCP channel corrections keep a claim token out of structured and text errors", async () => {
+  const app = makeApp();
+  try {
+    const secret = await connect(app, "all");
+    const token = "_".repeat(43);
+    const answer = await claimNext(app, secret, token, "Work/Fix/");
+    expect(JSON.stringify(answer).includes(token)).toBe(false);
+    expect(answer).toMatchObject({
+      result: {
+        isError: true,
+        structuredContent: {
+          code: "invalid_request",
+          reason: "invalid_channel",
+          hint: expect.stringContaining("work/fix/"),
+          next: [{ kind: "run" }],
+        },
       },
     });
   } finally {

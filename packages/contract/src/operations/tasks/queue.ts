@@ -2,7 +2,7 @@ import { Type } from "@sinclair/typebox";
 import { LabelKey } from "../../entities/messages.ts";
 import { defineOperation } from "../../operation.ts";
 import { ChannelFilter, labelFilter } from "../thread-filters.ts";
-import { TaskClaim, TaskLease, TaskRoot } from "./claim.ts";
+import { TaskClaim, taskClaimToken, TaskLease, TaskRoot } from "./claim.ts";
 
 // Upstream's exact-match values must be representable in the board's label store.
 const exactLabels = Type.Record(
@@ -22,6 +22,7 @@ export const claimNextTask = defineOperation({
       {
         channel: ChannelFilter,
         lease: TaskLease,
+        token: taskClaimToken("Use this token for the selected task. Repeating this request can claim another task."),
         from: Type.Optional(
           Type.Array(Type.String({ minLength: 1, maxLength: 256 }), {
             maxItems: 32,
@@ -49,7 +50,7 @@ export const claimNextTask = defineOperation({
   errors: ["invalid_request", "invalid_from", "forbidden"],
   access: { permission: "label", channel: "fromInput" },
   effects: { readOnly: false, idempotent: false, emits: ["task.expired", "task.claimed"], meter: "task_claims" },
-  cli: { command: ["tasks", "claim"], args: [] },
+  cli: { command: ["tasks", "claim"], args: [], implicit: ["token"] },
   mcp: { tool: "task_claim_next" },
   upstream: true,
 });

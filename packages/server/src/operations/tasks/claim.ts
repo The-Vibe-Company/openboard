@@ -6,6 +6,7 @@ import { authorOf } from "../../auth/author.ts";
 import { hashToken } from "../../auth/secrets.ts";
 import { base64url } from "../../auth/sessions.ts";
 import type { BoardContext, Handler } from "../index.ts";
+import { readClaimState } from "./claim-proof.ts";
 
 export function makeClaim(
   ctx: BoardContext,
@@ -13,8 +14,8 @@ export function makeClaim(
   id: string,
   now: number,
   lease?: number,
+  token = base64url(ctx.randomBytes(32)),
 ) {
-  const token = base64url(ctx.randomBytes(32));
   const decided = decideClaimTask(
     state,
     { id, lease, tokenHash: hashToken(token) },
@@ -32,20 +33,17 @@ export function makeClaim(
   };
 }
 
-export const claimTaskHandler: Handler<typeof claimTask> = async (ctx, { id, lease }) => {
+export const claimTaskHandler: Handler<typeof claimTask> = async (ctx, { id, lease, token }) => {
   const position = parseId(id);
   return ctx.board.write(
     async (writer) => {
-      const target = position === null ? null : await writer.message(position);
-      const { events, ...answer } = makeClaim(
-        ctx,
-        { head: writer.head, actor: writer.actor, target },
-        id,
-        ctx.now(),
-        lease,
-      );
-      ctx.debitWrite();
-      await writer.append(events);
+      const { proof, ...stored } = await readClaimState(writer, position, token);
+      const state = { ...stored, proof: token === undefined ? undefined : proof };
+      const { events, ...answer } = makeClaim(ctx, state, id, ctx.now(), lease, token);
+      if (events.length > 0) {
+        ctx.debitWrite();
+        await writer.append(events);
+      }
       return answer;
     },
     ctx.by.actor,
@@ -61,12 +59,20 @@ export async function writeNewTask(
   claim: boolean | undefined,
   now: number,
   lease?: number,
+  token?: string,
 ) {
   if (!claim) {
     await writer.append(events);
     return { task };
   }
-  const { events: claimed, ...answer } = makeClaim(ctx, { head: task.version, target: task }, task.id, now, lease);
+  const { events: claimed, ...answer } = makeClaim(
+    ctx,
+    { head: task.version, target: task },
+    task.id,
+    now,
+    lease,
+    token,
+  );
   await writer.append([...events, ...claimed]);
   return answer;
 }
