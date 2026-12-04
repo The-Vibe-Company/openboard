@@ -181,43 +181,41 @@ test("the Agents view receives sightings on the existing board stream", async ({
 });
 
 function installMockNotification(page: Page) {
-  return page.addInitScript(() => {
-    let perm: NotificationPermission = "default";
-    const state = {
-      requests: 0,
-      focused: 0,
-      shown: [] as { title: string; body: string; closed: boolean; onclick: (() => void) | null }[],
-    };
-    window.focus = () => {
-      state.focused += 1;
-    };
-    function MockNotification(
-      this: { onclick: (() => void) | null; close: () => void },
-      title: string,
-      opts?: NotificationOptions,
-    ) {
-      const rec = { title, body: opts?.body ?? "", closed: false, onclick: null as (() => void) | null };
+  return page.addInitScript(`(() => {
+    let perm = "default";
+    const state = { requests: 0, focused: 0, shown: [] };
+    window.focus = () => { state.focused += 1; };
+    function MockNotification(title, opts) {
+      const rec = { title, body: (opts && opts.body) || "", closed: false, onclick: null };
       state.shown.push(rec);
-      Object.defineProperty(this, "onclick", {
-        get: () => rec.onclick,
-        set: (fn: (() => void) | null) => {
-          rec.onclick = fn;
-        },
-      });
-      this.close = () => {
-        rec.closed = true;
-      };
+      Object.defineProperty(this, "onclick", { get: () => rec.onclick, set: (fn) => { rec.onclick = fn; } });
+      this.close = () => { rec.closed = true; };
     }
     Object.defineProperty(MockNotification, "permission", { get: () => perm });
-    Object.assign(MockNotification, {
-      requestPermission: async () => {
-        state.requests += 1;
-        perm = "granted";
-        return perm;
-      },
-    });
-    Object.defineProperty(window, "Notification", { configurable: true, value: MockNotification });
-    (window as unknown as Record<string, unknown>).__obNotify = state;
+    MockNotification.requestPermission = async () => { state.requests += 1; perm = "granted"; return perm; };
+    Object.defineProperty(window, "Notification", { configurable: true, writable: true, value: MockNotification });
+    window.__obNotify = state;
+  })();`);
+}
+
+function readNotifyState(page: Page) {
+  return page.evaluate(() => {
+    const s = (
+      window as unknown as {
+        __obNotify: {
+          requests: number;
+          focused: number;
+          shown: { title: string; body: string; closed: boolean }[];
+        };
+      }
+    ).__obNotify;
+    return {
+      requests: s.requests,
+      focused: s.focused,
+      perm: Notification.permission,
+      pref: localStorage.getItem("ob:notify:mentions"),
+      shown: s.shown.map(({ title, body, closed }) => ({ title, body, closed })),
+    };
   });
 }
 
@@ -247,44 +245,35 @@ test("opt-in @mention notifications fire for live mentions, skip self, and highl
     expect((await stream).ok()).toBe(true);
     const alerts = page.getByRole("button", { name: /^Alerts/ });
     await expect(alerts).toBeVisible();
-    const readState = () =>
-      page.evaluate(() => {
-        const s = (
-          window as unknown as {
-            __obNotify: {
-              requests: number;
-              focused: number;
-              shown: { title: string; body: string; closed: boolean }[];
-            };
-          }
-        ).__obNotify;
-        return {
-          requests: s.requests,
-          focused: s.focused,
-          shown: s.shown.map(({ title, body, closed }) => ({ title, body, closed })),
-        };
-      });
-    expect((await readState()).requests).toBe(0);
+    expect((await readNotifyState(page)).requests).toBe(0);
 
     await alerts.click();
     await expect(alerts).toHaveAttribute("aria-pressed", "true");
-    expect((await readState()).requests).toBe(1);
+    expect((await readNotifyState(page)).requests).toBe(1);
 
     await page.getByRole("textbox", { name: "Message" }).fill("Self ping @grace");
     await page.getByRole("button", { name: "Post", exact: true }).click();
     await expect(page.getByRole("list", { name: "Latest threads" })).toContainText("Self ping @grace");
-    expect((await readState()).shown).toHaveLength(0);
+    expect((await readNotifyState(page)).shown).toHaveLength(0);
 
     const { message: reply } = await write("/messages", { re: root.id, text: "@grace please review deploy" });
+    await expect(page.getByRole("link", { name: /Launch thread/ })).toContainText("1 reply");
     await expect
-      .poll(async () => (await readState()).shown)
-      .toEqual([
-        {
-          title: expect.stringMatching(/mentioned you in #dev/),
-          body: expect.stringContaining("@grace please review deploy"),
-          closed: false,
-        },
-      ]);
+      .poll(async () => {
+        const st = await readNotifyState(page);
+        return { perm: st.perm, pref: st.pref, shown: st.shown };
+      })
+      .toEqual({
+        perm: "granted",
+        pref: "on",
+        shown: [
+          {
+            title: expect.stringMatching(/mentioned you in #dev/),
+            body: expect.stringContaining("@grace please review deploy"),
+            closed: false,
+          },
+        ],
+      });
 
     await page.evaluate(() => {
       const s = (window as unknown as { __obNotify: { shown: { onclick: (() => void) | null }[] } }).__obNotify;
@@ -292,7 +281,7 @@ test("opt-in @mention notifications fire for live mentions, skip self, and highl
     });
     await expect(page).toHaveURL(new RegExp(`/acme/main/t/${reply.id}#reply-${reply.id}$`));
     await expect(page.locator(`#reply-${reply.id}`)).toHaveClass(/reply-highlight/);
-    const after = await readState();
+    const after = await readNotifyState(page);
     expect({ focused: after.focused, closed: after.shown.at(-1)?.closed }).toEqual({ focused: 1, closed: true });
   } finally {
     await server.stop();

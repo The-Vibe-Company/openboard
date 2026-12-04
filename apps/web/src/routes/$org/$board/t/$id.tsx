@@ -90,7 +90,6 @@ function ThreadDetail({ params }: { params: { org: string; board: string; id: st
   const { csrf, person } = session ?? {};
   const root = data?.message;
   const { title, heading } = useThreadHeading(root, id, thread.isError ? thread.error : null);
-  const highlightedId = useReplyHighlight(root?.id, data?.replies);
   if (title === null) return <p role="status">Loading thread…</p>;
 
   return (
@@ -112,7 +111,6 @@ function ThreadDetail({ params }: { params: { org: string; board: string; id: st
             board={board}
             principal={person?.principal}
             csrf={session?.signedIn ? (csrf ?? undefined) : undefined}
-            highlightedId={highlightedId}
             loadOlder={data.hasOlder ? () => (showHistory ? void thread.refetch() : setShowHistory(true)) : undefined}
             loading={showHistory && thread.isFetching}
           />
@@ -176,7 +174,6 @@ function ThreadMessages({
   board,
   principal,
   csrf,
-  highlightedId,
   loadOlder,
   loading,
 }: {
@@ -185,10 +182,10 @@ function ThreadMessages({
   board: { org: string; board: string };
   principal?: string;
   csrf?: string;
-  highlightedId: string | null;
   loadOlder?: () => void;
   loading: boolean;
 }) {
+  const highlightedId = useReplyHighlight(root.id, replies);
   return (
     <ol className="thread-messages" aria-label="Thread messages">
       <li id={`reply-${root.id}`} className={highlightedId === root.id ? "reply-highlight" : undefined}>

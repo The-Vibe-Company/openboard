@@ -1,8 +1,8 @@
 import type { Person, SessionState } from "@openboard/contract";
-import type { QueryClient, QueryKey } from "@tanstack/react-query";
+import { type QueryClient, type QueryKey, useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import type { BoardEvent } from "@the-vibe-company/openboard";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { sessionQuery } from "../api/session.ts";
 import { markdownPreview } from "../markdown.ts";
 import "./notifications.css";
@@ -160,11 +160,14 @@ export function useLiveMentionNotifications(
   enabled: boolean,
 ) {
   const navigate = useNavigate();
+  const { data: session } = useQuery(sessionQuery);
+  const personRef = useRef(session?.person ?? null);
+  personRef.current = session?.person ?? null;
   const { org, board: slug } = board;
   useEffect(() => {
     if (!enabled) return;
     return subscribe({ org, board: slug }, (event) => {
-      const person = queries.getQueryData<SessionState>(sessionQuery.queryKey)?.person;
+      const person = personRef.current ?? queries.getQueryData<SessionState>(sessionQuery.queryKey)?.person;
       notifyMentionEvent(event, {
         org,
         board: slug,
