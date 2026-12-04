@@ -26239,6 +26239,43 @@
               "description": "A channel by its whole name, or `dev/` for `dev` and every channel under it.",
               "type": "string"
             }
+          },
+          {
+            "name": "label",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "A root label `key` that must be set, or `key=value` (`key=v|w`): repeatable, all must match.",
+              "type": "array",
+              "items": {
+                "pattern": "^[a-z0-9][a-z0-9_.-]*(=.*)?$",
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "owner",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[^\\u0000]+$",
+              "description": "A task this principal owns: its handle or principal ID.",
+              "type": "string"
+            }
+          },
+          {
+            "name": "for",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[^\\u0000]+$",
+              "description": "A task assigned to this actor: its handle or actor ID.",
+              "type": "string"
+            }
           }
         ],
         "x-query-schema": {
@@ -26249,6 +26286,28 @@
               "maxLength": 2049,
               "pattern": "^[a-z0-9][a-z0-9_-]*(?:/[a-z0-9][a-z0-9_-]*)*/?$",
               "description": "A channel by its whole name, or `dev/` for `dev` and every channel under it.",
+              "type": "string"
+            },
+            "label": {
+              "description": "A root label `key` that must be set, or `key=value` (`key=v|w`): repeatable, all must match.",
+              "type": "array",
+              "items": {
+                "pattern": "^[a-z0-9][a-z0-9_.-]*(=.*)?$",
+                "type": "string"
+              }
+            },
+            "owner": {
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[^\\u0000]+$",
+              "description": "A task this principal owns: its handle or principal ID.",
+              "type": "string"
+            },
+            "for": {
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[^\\u0000]+$",
+              "description": "A task assigned to this actor: its handle or actor ID.",
               "type": "string"
             }
           }

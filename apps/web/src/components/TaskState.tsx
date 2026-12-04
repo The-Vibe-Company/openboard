@@ -41,10 +41,12 @@ function useLeaseSeconds(board: Board, taskId?: string, until?: string) {
   const [now, setNow] = useState(Date.now);
   const cache = useQueryClient();
   const { org, board: slug } = board;
-  const seconds = until === undefined ? undefined : Math.max(0, Math.ceil((Date.parse(until) - now) / 1000));
+  const seconds =
+    until === undefined ? undefined : Math.max(0, Math.ceil((Date.parse(until) - Math.max(now, Date.now())) / 1000));
   const expired = seconds === 0;
   useEffect(() => {
     if (!until) return;
+    setNow(Date.now());
     const sync = () =>
       void cache.invalidateQueries(
         {

@@ -5,6 +5,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { boardErrorText, boardKeys, threadsQuery } from "../../../../api/board.ts";
 import { browserClient } from "../../../../api/client.ts";
 import { sessionQuery } from "../../../../api/session.ts";
+import { tasksQuery } from "../../../../api/tasks.ts";
 import { type ThreadMessage, threadErrorText, threadKeys, threadQuery } from "../../../../api/thread.ts";
 import { Composer, type ComposerDraft } from "../../../../components/Composer.tsx";
 import { MessageView } from "../../../../components/MessageView.tsx";
@@ -194,6 +195,7 @@ function PromoteTask({
         cache.invalidateQueries({ queryKey: threadKeys.all(board) }),
         cache.invalidateQueries({ queryKey: boardKeys.allTasks(board) }),
         cache.invalidateQueries({ queryKey: threadsQuery(board, message.channel).queryKey }),
+        cache.invalidateQueries({ queryKey: tasksQuery(board, message.channel).queryKey }),
       ]),
   });
   return (

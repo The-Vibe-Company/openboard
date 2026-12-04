@@ -1,13 +1,15 @@
 import { OPEN_TASK_STATES } from "@openboard/core";
-import type { BoardScope, BoardTaskReads } from "@openboard/ports";
+import type { BoardScope, BoardTaskReads, TaskCountQuery } from "@openboard/ports";
 import type { Db, Dialect } from "../../db.ts";
 import { type Fragment, query, sql } from "../../sql.ts";
 import { splice } from "../threads.ts";
+import { taskAssignee, taskOwner } from "./actors.ts";
 import {
   deletedTerminalRoot,
   everyChannel,
   expiredTaskClaim,
   liveTaskRoot,
+  matchesTaskLabels,
   oneChannel,
   subtreeChannels,
   type TaskChannels,
@@ -19,20 +21,42 @@ const CHANNELS: Fragment = { fragment: () => "" };
 const ROOT: Fragment = { fragment: () => "" };
 const STATE: Fragment = { fragment: () => "" };
 const EXPIRY: Fragment = { fragment: () => "" };
+const FILTERS: Fragment = { fragment: () => "" };
+const LABELS: Fragment = { fragment: () => "" };
+const OWNER: Fragment = { fragment: () => "" };
+const ASSIGNEE: Fragment = { fragment: () => "" };
 const COUNTS: Fragment = { fragment: () => "" };
 
-function taskCounts(channels: TaskChannels) {
-  const grouped = sql`SELECT t.state AS effective_state, COUNT(*) AS total
-    FROM tasks AS t WHERE t.board_id = ${"boardId"} AND ${CHANNELS} AND ${ROOT} ${STATE}
-    GROUP BY t.state`;
+function taskCounts(channels: TaskChannels, filters: TaskCountQuery = {}) {
+  const empty = sql``;
+  const predicates = splice(
+    splice(
+      splice(sql`${LABELS} ${OWNER} ${ASSIGNEE}`, LABELS, filters.labels?.length ? matchesTaskLabels : empty),
+      OWNER,
+      filters.owner === undefined ? empty : taskOwner,
+    ),
+    ASSIGNEE,
+    filters.for === undefined ? empty : taskAssignee,
+  );
+  const grouped = splice(
+    sql`SELECT t.state AS effective_state, COUNT(*) AS total
+    FROM tasks AS t WHERE t.board_id = ${"boardId"} AND ${CHANNELS} AND ${ROOT} ${STATE} ${FILTERS}
+    GROUP BY t.state`,
+    FILTERS,
+    predicates,
+  );
   const stored = splice(splice(grouped, ROOT, liveTaskRoot), STATE, sql`AND t.state <> 'claimed'`);
   const deleted = splice(splice(grouped, ROOT, deletedTerminalRoot), STATE, sql``);
   const claims = splice(
-    sql`SELECT CASE WHEN ${EXPIRY}
+    splice(
+      sql`SELECT CASE WHEN ${EXPIRY}
       THEN CASE WHEN t.blocked_reason IS NULL THEN 'ready' ELSE 'blocked' END
       ELSE t.state END AS effective_state, COUNT(*) AS total
-    FROM tasks AS t WHERE t.board_id = ${"boardId"} AND ${CHANNELS} AND t.root_deleted = 0 AND t.state = 'claimed'
+    FROM tasks AS t WHERE t.board_id = ${"boardId"} AND ${CHANNELS} AND t.root_deleted = 0 AND t.state = 'claimed' ${FILTERS}
     GROUP BY effective_state`,
+      FILTERS,
+      predicates,
+    ),
     EXPIRY,
     expiredTaskClaim,
   );
@@ -59,12 +83,13 @@ export const taskCountStatements = {
   countBoardTasks: taskCounts(everyChannel),
   countChannelTasks: taskCounts(oneChannel),
   countSubtreeTasks: taskCounts(subtreeChannels),
+  countFilteredTasks: taskCounts(everyChannel, { labels: [["key"]], owner: "", for: "" }),
 };
 
 const countByScope = {
-  board: taskCountStatements.countBoardTasks,
-  channel: taskCountStatements.countChannelTasks,
-  subtree: taskCountStatements.countSubtreeTasks,
+  board: { channels: everyChannel, unfiltered: taskCountStatements.countBoardTasks },
+  channel: { channels: oneChannel, unfiltered: taskCountStatements.countChannelTasks },
+  subtree: { channels: subtreeChannels, unfiltered: taskCountStatements.countSubtreeTasks },
 };
 
 export function taskCountReads(
@@ -74,12 +99,22 @@ export function taskCountReads(
   clock: () => number,
 ): Pick<BoardTaskReads, "countTasks"> {
   return {
-    async countTasks({ channel, under }) {
-      const rows = await query(db, dialect, countByScope[taskChannelScope(channel, under)], {
+    async countTasks({ channel, under, labels, owner, for: assignee }) {
+      const { channels, unfiltered } = countByScope[taskChannelScope(channel, under)];
+      const statement =
+        labels?.length || owner !== undefined || assignee !== undefined
+          ? taskCounts(channels, { labels, owner, for: assignee })
+          : unfiltered;
+      const rows = await query(db, dialect, statement, {
         boardId: scope.boardId,
         orgId: scope.orgId,
         channel: channel ?? null,
         under: under ?? null,
+        labels: JSON.stringify(labels ?? []),
+        owner: owner ?? null,
+        ownerHandle: owner?.toLowerCase() ?? null,
+        assignee: assignee ?? null,
+        assigneeHandle: assignee?.toLowerCase() ?? null,
         now: clock(),
       });
       const totals = new Map(rows.map((row) => [row.effective_state, Number(row.total)]));

@@ -1,6 +1,8 @@
 import { Type } from "@sinclair/typebox";
 import { defineOperation } from "../../operation.ts";
-import { ChannelFilter } from "../thread-filters.ts";
+import { listTasks } from "./list.ts";
+
+const { channel, label, owner, for: assignee } = listTasks.input.query.properties;
 
 export const countTasks = defineOperation({
   name: "countTasks",
@@ -8,7 +10,7 @@ export const countTasks = defineOperation({
   summary: "Count tasks by state in a channel, subtree, or the whole board.",
   route: { method: "GET", path: "/tasks/counts" },
   scope: "board",
-  input: { query: Type.Object({ channel: Type.Optional(ChannelFilter) }, { additionalProperties: false }) },
+  input: { query: Type.Object({ channel, label, owner, for: assignee }, { additionalProperties: false }) },
   output: Type.Object({
     counts: Type.Object({
       open: Type.Integer({ minimum: 0 }),

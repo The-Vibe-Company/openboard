@@ -120,6 +120,7 @@ test("the thread renders distinct task badges and places the reply composer afte
     const { task: expiring, claim } = await owner.createTask({ channel: "dev", text: "Claimed work", claim: true });
     if (!claim) throw new Error("Expected a claim for the expiring task");
 
+    await page.clock.setFixedTime(now);
     const colors = new Set<string>();
     for (const [id, state, label] of [
       [ready.id, "ready", "ready"],
@@ -131,11 +132,20 @@ test("the thread renders distinct task badges and places the reply composer afte
     ] as const) {
       if (state === "expired") now = Date.parse(claim.until);
       await page.goto(`${app.url}/acme/main/t/${id}`);
-      const badge = page.getByRole("region", { name: "Task details" }).locator(".ui-badge");
+      const details = page.getByRole("region", { name: "Task details" });
+      const badge = details.locator(".ui-badge");
       await expect(badge).toHaveText(label);
       const color = await badge.evaluate((element) => getComputedStyle(element).borderInlineStartColor);
       colors.add(color);
       process.stdout.write(`Task #${id} ${state}: ${label}, ${color}\n`);
+      if (state === "ready") {
+        now += 10_000;
+        await page.clock.setFixedTime(now);
+        const fresh = await owner.claimTask({ id: ready.id, lease: 30 });
+        const time = details.locator("time");
+        await expect(time).toHaveAttribute("datetime", fresh.claim.until);
+        expect(await time.textContent()).toBe("30s remaining");
+      }
     }
     expect(colors.size).toBe(6);
     await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
@@ -332,9 +342,13 @@ test("board and queue show active tasks beyond 100 completed tasks and exact cou
 });
 
 test("loads URL facets together and creates an assigned task under a subtree", async ({ page }) => {
+  const historyScans: string[] = [];
+  page.on("request", (request) => {
+    if (/\/tasks\?.*\bstate=all\b/.test(request.url())) historyScans.push(request.url());
+  });
   const app = await serve();
   try {
-    await signIn(page, app.url, "ada");
+    await signIn(page, app.url, "true");
     const owner = sessionClient(page, app.url);
     await owner.createOrg({ slug: "acme", name: "Acme" });
     const { task: prerequisite } = await owner.createTask({
@@ -343,8 +357,13 @@ test("loads URL facets together and creates an assigned task under a subtree", a
       labels: { region: "east,west" },
     });
     const live = page.waitForResponse(/\/events\?all=true$/);
-    await page.goto(`${app.url}/acme/main/tasks?channel=dev/&label=region%3Deast%2Cwest&label=123&owner=ada&state=all`);
+    await page.goto(
+      `${app.url}/acme/main/tasks?channel=dev/&label=region%3Deast%2Cwest&label=1e5&label=123&owner=true&for=123&state=open`,
+    );
     await live;
+    const assignee = page.getByLabel("Assignee", { exact: true });
+    await expect(assignee).toHaveValue("123");
+    await expect(page.getByLabel("Labels (one per line)")).toHaveValue("region=east,west\n1e5\n123");
     await page.getByRole("button", { name: "New task" }).click();
     await page.getByLabel("Channel", { exact: true }).fill("dev/rollout");
     await page.getByLabel("Task description").fill("Ship rollout");
@@ -354,12 +373,18 @@ test("loads URL facets together and creates an assigned task under a subtree", a
     await page.getByRole("button", { name: "Create task" }).click();
     const createdTask = (await (await created).json()).task;
     await expect(page.getByRole("button", { name: "Create task" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "all 0", exact: true })).toBeVisible();
-    await owner.labelMessage({ id: createdTask.id, set: { region: "east,west", "123": "yes" } });
-    await expect(page.getByRole("button", { name: "all 1", exact: true })).toBeVisible();
-    await page.getByLabel("Assignee", { exact: true }).fill(`${prerequisite.task.owner}+reviewer`);
+    const actor = `${prerequisite.task.owner}+reviewer`;
+    const counts = () => page.waitForResponse(new RegExp(`/tasks/counts\\?.*for=${encodeURIComponent(actor)}`));
+    const initialCounts = counts();
+    await assignee.fill(actor);
     await page.getByRole("button", { name: "Apply filters" }).click();
-    await expect(page).toHaveURL(/for=/);
+    expect(await (await initialCounts).json()).toMatchObject({ counts: { all: 0 } });
+    const refreshedCounts = counts();
+    await owner.labelMessage({ id: createdTask.id, set: { region: "east,west", "1e5": "yes", "123": "yes" } });
+    const countSearch = new URL((await refreshedCounts).url()).searchParams;
+    expect(countSearch.getAll("label")).toEqual(["region=east,west", "1e5", "123"]);
+    expect([countSearch.get("owner"), countSearch.get("for")]).toEqual(["true", actor]);
+    await expect(page.getByRole("button", { name: "all 1", exact: true })).toBeVisible();
     await page.reload();
     await page.getByRole("link", { name: /Ship rollout/ }).click();
     const need = page.getByRole("link", { name: `#${prerequisite.id} ready` });
@@ -367,6 +392,7 @@ test("loads URL facets together and creates an assigned task under a subtree", a
     const { claim } = await owner.claimTask({ id: prerequisite.id });
     await owner.completeTask({ id: prerequisite.id, epoch: claim.epoch, token: claim.token });
     await expect(page.getByRole("link", { name: `#${prerequisite.id} completed` })).toBeVisible();
+    expect(historyScans).toEqual([]);
   } finally {
     await app.stop();
   }

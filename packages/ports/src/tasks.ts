@@ -24,6 +24,8 @@ export interface TaskListQuery {
   readonly limit: number;
 }
 
+export type TaskCountQuery = Pick<TaskListQuery, "channel" | "under" | "labels" | "owner" | "for">;
+
 export interface BoardTaskReads {
   /** The board head and oldest claimable root from the same snapshot, with actor assignments first. */
   nextReadyTask(query: ReadyTaskQuery): Promise<{ head: number; task: Message | null }>;
@@ -31,7 +33,7 @@ export interface BoardTaskReads {
   taskRoot(id: number): Promise<Message | null>;
   taskBatch(principal: string, id: string): Promise<{ digest: string; roots: Message[] } | null>;
   /** Exact counts of the visible tasks by effective state. */
-  countTasks(query: Pick<TaskListQuery, "channel" | "under">): Promise<OutputOf<typeof countTasks>["counts"]>;
+  countTasks(query: TaskCountQuery): Promise<OutputOf<typeof countTasks>["counts"]>;
   /** A page of matching tasks as thread summaries, with the snapshot's head. */
   listTasks(query: TaskListQuery): Promise<{ tasks: ThreadSummary[]; head: number }>;
 }

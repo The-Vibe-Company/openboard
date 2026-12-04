@@ -1,6 +1,6 @@
 import { BoardError, type ThreadSummary } from "@openboard/contract";
 import { grants } from "@openboard/core";
-import type { BoardView, TaskListQuery } from "@openboard/ports";
+import type { BoardView, TaskCountQuery, TaskListQuery } from "@openboard/ports";
 import { canListMentionActors, canReadChannel } from "../../auth/access.ts";
 import { callerCan, type Principal } from "../../deps.ts";
 import { checkDiscoveryRead } from "../channels.ts";
@@ -170,31 +170,39 @@ const STATES = Object.keys(EMPTY_COUNTS) as (keyof Counts)[];
 
 type ChannelCounts = { channel: string; counts: Counts };
 
-async function channelCounts(ctx: DiscoveryContext, channel: string): Promise<ChannelCounts> {
+type CountFacets = Omit<TaskCountQuery, "channel" | "under">;
+
+async function channelCounts(ctx: DiscoveryContext, channel: string, facets: CountFacets): Promise<ChannelCounts> {
   checkDiscoveryRead(ctx);
-  return { channel, counts: await ctx.board.countTasks({ channel }) };
+  return { channel, counts: await ctx.board.countTasks({ ...facets, channel }) };
 }
 
-async function countsSnapshot(ctx: DiscoveryContext, head: number, counts: Counts, claimed: readonly ChannelCounts[]) {
+async function countsSnapshot(
+  ctx: DiscoveryContext,
+  head: number,
+  counts: Counts,
+  claimed: readonly ChannelCounts[],
+  facets: CountFacets,
+) {
   // At an unchanged head, claims can only expire. Read live claims again to
   // ensure that their effective states held across the aggregate's reads.
   for (let offset = 0; offset < claimed.length; offset += CHANNEL_BATCH) {
     checkDiscoveryRead(ctx);
     const before = claimed.slice(offset, offset + CHANNEL_BATCH);
-    const after = await Promise.all(before.map(({ channel }) => channelCounts(ctx, channel)));
+    const after = await Promise.all(before.map(({ channel }) => channelCounts(ctx, channel, facets)));
     if (after.some((sample, index) => sample.counts.claimed !== before[index]?.counts.claimed)) return undefined;
   }
   checkDiscoveryRead(ctx);
   return (await ctx.board.listChannels({ limit: 1 })).head === head ? counts : undefined;
 }
 
-async function countsExcluding(ctx: DiscoveryContext, denied: readonly string[]) {
+async function countsExcluding(ctx: DiscoveryContext, denied: readonly string[], facets: CountFacets) {
   const { board } = ctx;
   const { head } = await board.listChannels({ limit: 1 });
   const excluded: ChannelCounts[] = [];
-  for (const channel of denied) excluded.push(await channelCounts(ctx, channel));
+  for (const channel of denied) excluded.push(await channelCounts(ctx, channel, facets));
   checkDiscoveryRead(ctx);
-  const counts = { ...(await board.countTasks({})) };
+  const counts = { ...(await board.countTasks(facets)) };
   for (const { counts: hidden } of excluded) {
     checkDiscoveryRead(ctx);
     for (const state of STATES) counts[state] -= hidden[state];
@@ -205,30 +213,31 @@ async function countsExcluding(ctx: DiscoveryContext, denied: readonly string[])
     head,
     counts,
     excluded.filter((sample) => sample.counts.claimed > 0),
+    facets,
   );
 }
 
-async function countsByChannel(ctx: DiscoveryContext, by: Principal) {
+async function countsByChannel(ctx: DiscoveryContext, by: Principal, facets: CountFacets) {
   const { head } = await ctx.board.listChannels({ limit: 1 });
   const counts = { ...EMPTY_COUNTS };
   const claimed: ChannelCounts[] = [];
   for await (const channels of channelBatches(ctx, by)) {
-    const batch = await Promise.all(channels.map(({ path }) => channelCounts(ctx, path)));
+    const batch = await Promise.all(channels.map(({ path }) => channelCounts(ctx, path, facets)));
     for (const sample of batch) {
       checkDiscoveryRead(ctx);
       if (sample.counts.claimed) claimed.push(sample);
       for (const state of STATES) counts[state] += sample.counts[state];
     }
   }
-  return countsSnapshot(ctx, head, counts, claimed);
+  return countsSnapshot(ctx, head, counts, claimed, facets);
 }
 
-export async function readableTaskCounts(ctx: DiscoveryContext) {
+export async function readableTaskCounts(ctx: DiscoveryContext, facets: CountFacets = {}) {
   const { board } = ctx;
   const { value } = await withStableReadScope(ctx, async (by) => {
-    if (canListMentionActors(by)) return board.countTasks({});
+    if (canListMentionActors(by)) return board.countTasks(facets);
     const denied = exactReadDenials(ctx, by);
-    return denied ? countsExcluding(ctx, denied) : countsByChannel(ctx, by);
+    return denied ? countsExcluding(ctx, denied, facets) : countsByChannel(ctx, by, facets);
   });
   return value;
 }
