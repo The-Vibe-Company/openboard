@@ -1,10 +1,12 @@
 import { BoardError, type Channel, type createChannel, type listChannels } from "@openboard/contract";
 import { channels, formatId } from "@openboard/core";
 import type { BoardView, ChannelsQuery } from "@openboard/ports";
-import { canReadChannel, keepInsideCan, unrestrictedLocalOwner } from "../auth/access.ts";
+import { canListMentionActors, canReadChannel, keepInsideCan, unrestrictedLocalOwner } from "../auth/access.ts";
 import { credentialKind, memberOf, type Principal } from "../deps.ts";
 import { currentAuthority } from "./grants/authority.ts";
-import type { Handler } from "./index.ts";
+import type { BoardContext, Handler } from "./index.ts";
+
+const CHANNEL_SCAN_BATCHES = 20;
 
 /** One page of channels; `next` is the last path shown when one more matched, as upstream pages them. */
 export const listChannelsHandler: Handler<typeof listChannels> = async (ctx, input) => {
@@ -14,9 +16,7 @@ export const listChannelsHandler: Handler<typeof listChannels> = async (ctx, inp
     ...(input.after === undefined ? {} : { after: input.after }),
     limit: limit + 1,
   };
-  const { channels, head } = unrestrictedLocalOwner(ctx.by)
-    ? await ctx.board.listChannels(query)
-    : await readableChannels(ctx.board, query, ctx.reauthorize);
+  const { channels, head } = await readableChannels(ctx, query);
   const page = channels.slice(0, limit);
   return { channels: page, cursor: formatId(head), next: channels.length > limit ? (page.at(-1)?.path ?? null) : null };
 };
@@ -58,20 +58,37 @@ export const createChannelHandler: Handler<typeof createChannel> = async (ctx, {
 };
 
 export async function readableChannels(
-  board: Pick<BoardView, "listChannels">,
+  ctx: Pick<BoardContext, "by" | "reauthorize" | "signal" | "shutdown"> & {
+    board: Pick<BoardView, "listChannels">;
+  },
   query: ChannelsQuery,
-  reauthorize: () => Promise<Principal>,
 ) {
   let channels: Channel[] = [];
   let after = query.after;
-  let head = 0;
-  do {
-    const fetched = await board.listChannels({ ...query, after });
-    head = fetched.head;
-    const by = await reauthorize();
+  let by = ctx.by;
+  checkDiscoveryRead(ctx);
+  if (unrestrictedLocalOwner(by)) return ctx.board.listChannels(query);
+  for (let batch = 0; batch < CHANNEL_SCAN_BATCHES; batch++) {
+    checkDiscoveryRead(ctx);
+    const limit = canListMentionActors(by) ? query.limit : Math.max(query.limit, 100);
+    const fetched = await ctx.board.listChannels({ ...query, after, limit });
+    checkDiscoveryRead(ctx);
+    by = await ctx.reauthorize();
+    checkDiscoveryRead(ctx);
+    if (batch === 0 && limit === query.limit && canListMentionActors(by)) return fetched;
     channels = channels.concat(fetched.channels).filter(({ path }) => canReadChannel(by, path));
-    if (channels.length >= query.limit || fetched.channels.length < query.limit) break;
+    if (channels.length >= query.limit || fetched.channels.length < limit) {
+      return { channels: channels.slice(0, query.limit), head: fetched.head };
+    }
     after = fetched.channels.at(-1)?.path;
-  } while (after !== undefined);
-  return { channels: channels.slice(0, query.limit), head };
+  }
+  // The public pagination token is a path. A hidden path cannot be used to resume.
+  throw new BoardError("unavailable", "channel discovery scan limit reached", {
+    hint: "Retry with a narrower prefix.",
+  });
+}
+
+export function checkDiscoveryRead(ctx: Pick<BoardContext, "signal" | "shutdown">) {
+  ctx.signal.throwIfAborted();
+  if (ctx.shutdown.aborted) throw new BoardError("unavailable", "the instance is draining");
 }

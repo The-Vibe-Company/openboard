@@ -1,66 +1,147 @@
-import type { ThreadSummary } from "@openboard/contract";
+import { BoardError, type ThreadSummary } from "@openboard/contract";
+import { grants } from "@openboard/core";
 import type { BoardView, TaskListQuery } from "@openboard/ports";
 import { canListMentionActors, canReadChannel } from "../../auth/access.ts";
 import { callerCan, type Principal } from "../../deps.ts";
+import { checkDiscoveryRead } from "../channels.ts";
 import type { BoardContext } from "../index.ts";
 
+type DiscoveryContext = Pick<BoardContext, "by" | "reauthorize" | "signal" | "shutdown"> & {
+  board: Pick<BoardView, "countTasks" | "listChannels" | "listTasks">;
+};
 const CHANNEL_BATCH = 8;
+const CHANNEL_SCAN_BATCHES = 64;
+const TASK_SCAN_BATCHES = 20;
+const LATEST_SCAN_LIMIT = 2_000;
+const MAX_EXACT_DENIALS = 32;
+const READ_SCOPE_ATTEMPTS = 5;
 
-async function* channelBatches(board: BoardView, by: Principal) {
-  let after: string | undefined;
-  do {
-    const { channels } = await board.listChannels({ after, limit: CHANNEL_BATCH });
-    yield channels.filter(({ path }) => canReadChannel(by, path));
-    after = channels.length === CHANNEL_BATCH ? channels.at(-1)?.path : undefined;
-  } while (after !== undefined);
+function scanLimit() {
+  return new BoardError("unavailable", "task discovery scan limit reached", { hint: "Retry with a specific channel." });
 }
 
-async function withStableReadScope<T>(ctx: BoardContext, start: Principal, read: (by: Principal) => Promise<T>) {
-  let by = start;
-  while (true) {
-    ctx.signal.throwIfAborted();
+async function* channelBatches(ctx: DiscoveryContext, by: Principal) {
+  let after: string | undefined;
+  for (let batch = 0; batch < CHANNEL_SCAN_BATCHES; batch++) {
+    checkDiscoveryRead(ctx);
+    const { channels } = await ctx.board.listChannels({ after, limit: CHANNEL_BATCH + 1 });
+    checkDiscoveryRead(ctx);
+    const page = channels.slice(0, CHANNEL_BATCH);
+    yield page.filter(({ path }) => canReadChannel(by, path));
+    if (channels.length <= CHANNEL_BATCH) return;
+    after = page.at(-1)?.path;
+  }
+  throw scanLimit();
+}
+
+async function withStableReadScope<T>(
+  ctx: DiscoveryContext,
+  read: (by: Principal) => Promise<T | undefined>,
+): Promise<{ value: T; by: Principal }> {
+  let by = ctx.by;
+  for (let attempt = 0; attempt < READ_SCOPE_ATTEMPTS; attempt++) {
+    checkDiscoveryRead(ctx);
     const value = await read(by);
+    checkDiscoveryRead(ctx);
     const current = await ctx.reauthorize();
-    if (JSON.stringify(current[callerCan]) === JSON.stringify(by[callerCan])) return { value, by: current };
+    checkDiscoveryRead(ctx);
+    if (value !== undefined && JSON.stringify(current[callerCan]) === JSON.stringify(by[callerCan])) {
+      return { value, by: current };
+    }
     by = current;
   }
+  throw new BoardError("unavailable", "task discovery could not obtain a stable snapshot", {
+    hint: "Retry the request.",
+  });
+}
+
+/** With a readable wildcard, only a rule that removes read can make a channel invisible. */
+function exactReadDenials(ctx: DiscoveryContext, by: Principal): string[] | undefined {
+  const can = by[callerCan] ?? {};
+  if (!canReadChannel(by, "*")) return undefined;
+  const denied = [];
+  for (const [pattern, permissions] of Object.entries(can)) {
+    checkDiscoveryRead(ctx);
+    if (grants.withImplied(permissions).includes("read")) continue;
+    if (pattern.endsWith("/") || denied.length === MAX_EXACT_DENIALS) return undefined;
+    denied.push(pattern);
+  }
+  return denied;
 }
 
 function activity({ message, last }: ThreadSummary) {
   return Number(last?.id ?? message.id);
 }
 
-async function latestReadableTasks(ctx: BoardContext, query: TaskListQuery) {
-  const { board } = ctx;
-  // The board-level page remains a single query if none of its rows are hidden.
-  const first = await board.listTasks(query);
-  const by = await ctx.reauthorize();
-  if (first.tasks.every(({ message }) => canReadChannel(by, message.channel))) return { ...first, by };
+const EXPIRING_STATES = ["claimed", "ready", "blocked"];
 
-  const { value, by: current } = await withStableReadScope(ctx, by, async (scope) => {
-    let tasks: ThreadSummary[] = [];
-    for await (const channels of channelBatches(board, scope)) {
-      const pages = await Promise.all(channels.map(({ path }) => board.listTasks({ ...query, channel: path })));
-      // Resume at the first snapshot so later writes on channels already scanned are still discoverable.
-      for (const { tasks: page } of pages)
-        tasks.push(...page.filter(({ message }) => Number(message.id) <= first.head));
-      // The latest reply ID (or root ID when there are no replies) is the stored thread activity.
-      tasks = tasks.sort((left, right) => activity(left) - activity(right)).slice(-query.limit);
-    }
-    return { tasks, head: first.head };
-  });
-  return { ...value, by: current };
+function latestCanChangeWithoutWrites(query: TaskListQuery, tasks: readonly ThreadSummary[]) {
+  const states = EXPIRING_STATES.filter((state) => query.states.includes(state)).length;
+  return (
+    (states > 0 && states < EXPIRING_STATES.length) || tasks.some(({ message }) => message.task?.state === "claimed")
+  );
 }
 
-export async function readableTasks(ctx: BoardContext, query: TaskListQuery) {
+async function latestByChannel(ctx: DiscoveryContext, by: Principal, query: TaskListQuery, head: number) {
+  let tasks: ThreadSummary[] = [];
+  for await (const channels of channelBatches(ctx, by)) {
+    const pages = await Promise.all(channels.map(({ path }) => ctx.board.listTasks({ ...query, channel: path })));
+    for (const page of pages) {
+      checkDiscoveryRead(ctx);
+      if (page.head !== head) return undefined;
+      tasks.push(...page.tasks);
+    }
+    tasks = tasks
+      .sort((left, right) => activity(left) - activity(right) || Number(left.message.id) - Number(right.message.id))
+      .slice(-query.limit);
+  }
+  return { tasks, head };
+}
+
+async function latestReadableTasks(ctx: DiscoveryContext, query: TaskListQuery) {
+  const { value, by } = await withStableReadScope(ctx, async (scope) => {
+    const first = await ctx.board.listTasks(query);
+    checkDiscoveryRead(ctx);
+    const visible = (task: ThreadSummary) => canReadChannel(scope, task.message.channel);
+    if (first.tasks.every(visible)) return first;
+
+    if (exactReadDenials(ctx, scope)) {
+      // Widen the activity-ordered page until it has enough visible results or is exhausted.
+      let limit = Math.max(100, query.limit * 2);
+      while (true) {
+        checkDiscoveryRead(ctx);
+        const page = await ctx.board.listTasks({ ...query, limit });
+        checkDiscoveryRead(ctx);
+        const tasks = page.tasks.filter(visible);
+        if (tasks.length >= query.limit || page.tasks.length < limit) {
+          return { tasks: tasks.slice(-query.limit), head: page.head };
+        }
+        if (limit === LATEST_SCAN_LIMIT) throw scanLimit();
+        limit = Math.min(limit * 2, LATEST_SCAN_LIMIT);
+      }
+    }
+
+    const snapshot = await latestByChannel(ctx, scope, query, first.head);
+    if (!snapshot || !latestCanChangeWithoutWrites(query, snapshot.tasks)) return snapshot;
+    // At a fixed head, a claim can only expire once. Checking both sides of the
+    // scan detects effective-state changes without requiring a write lock.
+    const confirmed = await latestByChannel(ctx, scope, query, first.head);
+    return JSON.stringify(confirmed) === JSON.stringify(snapshot) ? snapshot : undefined;
+  });
+  return { ...value, by };
+}
+
+export async function readableTasks(ctx: DiscoveryContext, query: TaskListQuery) {
   if (query.latest) return latestReadableTasks(ctx, query);
-  const { board } = ctx;
   const { limit } = query;
   let scan = query;
   let visible: ThreadSummary[] = [];
-  while (true) {
-    const { tasks, head } = await board.listTasks(scan);
+  for (let batch = 0; batch < TASK_SCAN_BATCHES; batch++) {
+    checkDiscoveryRead(ctx);
+    const { tasks, head } = await ctx.board.listTasks(scan);
+    checkDiscoveryRead(ctx);
     const by = await ctx.reauthorize();
+    checkDiscoveryRead(ctx);
     visible = visible.concat(tasks).filter(({ message }) => canReadChannel(by, message.channel));
     const last = tasks.at(-1);
     if (visible.length >= limit || tasks.length < scan.limit || !last) {
@@ -68,31 +149,86 @@ export async function readableTasks(ctx: BoardContext, query: TaskListQuery) {
     }
     scan = { ...scan, after: Number(last.message.id), limit: Math.max(limit, 100) };
   }
+  // A short page would advance the caller to the board head, skipping unscanned tasks.
+  throw scanLimit();
 }
 
-export async function readableTaskCounts(ctx: BoardContext) {
+const EMPTY_COUNTS = Object.freeze({
+  open: 0,
+  waiting: 0,
+  ready: 0,
+  claimed: 0,
+  blocked: 0,
+  completed: 0,
+  failed: 0,
+  canceled: 0,
+  all: 0,
+});
+
+type Counts = Awaited<ReturnType<DiscoveryContext["board"]["countTasks"]>>;
+const STATES = Object.keys(EMPTY_COUNTS) as (keyof Counts)[];
+
+type ChannelCounts = { channel: string; counts: Counts };
+
+async function channelCounts(ctx: DiscoveryContext, channel: string): Promise<ChannelCounts> {
+  checkDiscoveryRead(ctx);
+  return { channel, counts: await ctx.board.countTasks({ channel }) };
+}
+
+async function countsSnapshot(ctx: DiscoveryContext, head: number, counts: Counts, claimed: readonly ChannelCounts[]) {
+  // At an unchanged head, claims can only expire. Read live claims again to
+  // ensure that their effective states held across the aggregate's reads.
+  for (let offset = 0; offset < claimed.length; offset += CHANNEL_BATCH) {
+    checkDiscoveryRead(ctx);
+    const before = claimed.slice(offset, offset + CHANNEL_BATCH);
+    const after = await Promise.all(before.map(({ channel }) => channelCounts(ctx, channel)));
+    if (after.some((sample, index) => sample.counts.claimed !== before[index]?.counts.claimed)) return undefined;
+  }
+  checkDiscoveryRead(ctx);
+  return (await ctx.board.listChannels({ limit: 1 })).head === head ? counts : undefined;
+}
+
+async function countsExcluding(ctx: DiscoveryContext, denied: readonly string[]) {
   const { board } = ctx;
-  const { value } = await withStableReadScope(ctx, ctx.by, async (by) => {
-    if (canListMentionActors(by)) return board.countTasks({});
-    const counts = {
-      open: 0,
-      waiting: 0,
-      ready: 0,
-      claimed: 0,
-      blocked: 0,
-      completed: 0,
-      failed: 0,
-      canceled: 0,
-      all: 0,
-    };
-    const states = Object.keys(counts) as (keyof typeof counts)[];
-    for await (const channels of channelBatches(board, by)) {
-      const batch = await Promise.all(channels.map(({ path }) => board.countTasks({ channel: path })));
-      for (const channel of batch) {
-        for (const state of states) counts[state] += channel[state];
-      }
+  const { head } = await board.listChannels({ limit: 1 });
+  const excluded: ChannelCounts[] = [];
+  for (const channel of denied) excluded.push(await channelCounts(ctx, channel));
+  checkDiscoveryRead(ctx);
+  const counts = { ...(await board.countTasks({})) };
+  for (const { counts: hidden } of excluded) {
+    checkDiscoveryRead(ctx);
+    for (const state of STATES) counts[state] -= hidden[state];
+  }
+  if (STATES.some((state) => counts[state] < 0)) return undefined;
+  return countsSnapshot(
+    ctx,
+    head,
+    counts,
+    excluded.filter((sample) => sample.counts.claimed > 0),
+  );
+}
+
+async function countsByChannel(ctx: DiscoveryContext, by: Principal) {
+  const { head } = await ctx.board.listChannels({ limit: 1 });
+  const counts = { ...EMPTY_COUNTS };
+  const claimed: ChannelCounts[] = [];
+  for await (const channels of channelBatches(ctx, by)) {
+    const batch = await Promise.all(channels.map(({ path }) => channelCounts(ctx, path)));
+    for (const sample of batch) {
+      checkDiscoveryRead(ctx);
+      if (sample.counts.claimed) claimed.push(sample);
+      for (const state of STATES) counts[state] += sample.counts[state];
     }
-    return counts;
+  }
+  return countsSnapshot(ctx, head, counts, claimed);
+}
+
+export async function readableTaskCounts(ctx: DiscoveryContext) {
+  const { board } = ctx;
+  const { value } = await withStableReadScope(ctx, async (by) => {
+    if (canListMentionActors(by)) return board.countTasks({});
+    const denied = exactReadDenials(ctx, by);
+    return denied ? countsExcluding(ctx, denied) : countsByChannel(ctx, by);
   });
   return value;
 }
