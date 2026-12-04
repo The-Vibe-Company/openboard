@@ -9,6 +9,7 @@ import { threadKeys } from "../api/thread.ts";
 import { Button, CheckIcon, Input, PauseIcon, PlayIcon, RefreshIcon, Select, XIcon } from "../ui/index.ts";
 
 type Board = { org: string; board: string };
+type HoldKind = NonNullable<Parameters<Client["blockTask"]>[0]["kind"]>;
 type ActiveClaim = { epoch: number; token: string };
 type ActionPrompt = "block" | "cancel" | "complete" | "fail" | "assign" | null;
 
@@ -22,12 +23,14 @@ async function runPromptAction(
   taskId: string,
   prompt: ActionPrompt,
   text: string,
+  kind: HoldKind,
   assignee: string,
   claim: ActiveClaim | null,
   clearClaim: () => void,
 ) {
   if (prompt === "block") {
-    await client.blockTask({ id: taskId, reason: text.trim() || "Blocked via web UI" });
+    await client.blockTask({ id: taskId, kind, ...claim, reason: text.trim() || "Blocked via web UI" });
+    clearClaim();
   } else if (prompt === "cancel") {
     await client.cancelTask({ id: taskId, reason: text.trim() || "Canceled via web UI" });
   } else if (prompt === "complete" && claim) {
@@ -57,7 +60,7 @@ function useTaskActionRunner(board: Board, channel?: string) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  async function run(action: () => Promise<void>, onDone: () => void) {
+  async function run(action: () => Promise<unknown>, onDone: () => void) {
     if (running.current) return;
     running.current = true;
     setBusy(true);
@@ -91,15 +94,19 @@ type TaskActionBarProps = {
   channel?: string;
   task: Task;
   actors?: ReadonlyMap<string, TaskActor>;
+  expired: boolean;
 };
 
-export function TaskActionBar({ board, taskId, channel, task, actors }: TaskActionBarProps) {
+export function TaskActionBar({ board, taskId, channel, task, actors, expired }: TaskActionBarProps) {
   const { data: session } = useQuery(sessionQuery);
   const { busy, error, run } = useTaskActionRunner(board, channel);
-  const [claim, setClaim] = useState<ActiveClaim | null>(null);
+  const [localClaim, setClaim] = useState<ActiveClaim | null>(null);
   const [prompt, setPrompt] = useState<ActionPrompt>(null);
   const [text, setText] = useState("");
   const [assignee, setAssignee] = useState(task.for ?? "");
+  const [kind, setKind] = useState<HoldKind>("needs_input");
+  const claim = !expired && task.state === "claimed" && task.epoch === localClaim?.epoch ? localClaim : null;
+  const activePrompt = !claim && (prompt === "complete" || prompt === "fail") ? null : prompt;
 
   if (!session?.signedIn || !session.csrf) return null;
   const client = browserClient(window.location.origin, { ...board, csrf: session.csrf });
@@ -121,7 +128,10 @@ export function TaskActionBar({ board, taskId, channel, task, actors }: TaskActi
   };
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
-    void run(() => runPromptAction(client, taskId, prompt, text, assignee, claim, () => setClaim(null)), reset);
+    void run(
+      () => runPromptAction(client, taskId, activePrompt, text, kind, assignee, claim, () => setClaim(null)),
+      reset,
+    );
   };
 
   return (
@@ -132,24 +142,22 @@ export function TaskActionBar({ board, taskId, channel, task, actors }: TaskActi
         busy={busy}
         onClaim={claimNow}
         onRelease={releaseNow}
-        onUnblock={() =>
-          void run(async () => {
-            await client.unblockTask({ id: taskId });
-          }, reset)
-        }
-        onReopen={() =>
-          void run(async () => {
-            await client.reopenTask({ id: taskId });
-          }, reset)
-        }
+        onRenew={() => {
+          if (claim) void run(() => client.renewTask({ id: taskId, ...claim }), reset);
+        }}
+        onUnblock={() => void run(() => client.unblockTask({ id: taskId }), reset)}
+        onReopen={() => void run(() => client.reopenTask({ id: taskId }), reset)}
         onOpenPrompt={(next) => {
+          if (next === "block") setKind("needs_input");
           if (next === "assign") setAssignee(task.for ?? "");
           setPrompt(next);
         }}
       />
-      {prompt && (
+      {activePrompt && (
         <TaskPromptForm
-          prompt={prompt}
+          prompt={activePrompt}
+          kind={kind}
+          onKind={setKind}
           text={text}
           assignee={assignee}
           actors={actors}
@@ -175,6 +183,7 @@ function TaskActionsRow({
   busy,
   onClaim,
   onRelease,
+  onRenew,
   onUnblock,
   onReopen,
   onOpenPrompt,
@@ -184,6 +193,7 @@ function TaskActionsRow({
   busy: boolean;
   onClaim: () => void;
   onRelease: () => void;
+  onRenew: () => void;
   onUnblock: () => void;
   onReopen: () => void;
   onOpenPrompt: (next: ActionPrompt) => void;
@@ -206,6 +216,9 @@ function TaskActionsRow({
           </Button>
           <Button size="small" variant="danger" disabled={busy} onClick={() => onOpenPrompt("fail")}>
             <XIcon width={14} height={14} /> Fail
+          </Button>
+          <Button size="small" variant="secondary" disabled={busy} onClick={onRenew}>
+            Renew
           </Button>
           <Button size="small" variant="secondary" disabled={busy} onClick={onRelease}>
             Release
@@ -248,6 +261,8 @@ function TaskPromptForm({
   actors,
   busy,
   onText,
+  kind,
+  onKind,
   onAssignee,
   onDismiss,
   onSubmit,
@@ -258,6 +273,8 @@ function TaskPromptForm({
   actors?: ReadonlyMap<string, TaskActor>;
   busy: boolean;
   onText: (value: string) => void;
+  kind: HoldKind;
+  onKind: (value: HoldKind) => void;
   onAssignee: (value: string) => void;
   onDismiss: () => void;
   onSubmit: (event: FormEvent) => void;
@@ -270,6 +287,17 @@ function TaskPromptForm({
   };
   return (
     <form className="task-action-form" onSubmit={onSubmit}>
+      {prompt === "block" && (
+        <Select
+          aria-label="Hold kind"
+          value={kind}
+          disabled={busy}
+          onChange={(event) => onKind(event.currentTarget.value as HoldKind)}
+        >
+          <option value="needs_input">Needs input</option>
+          <option value="awaiting_approval">Awaiting approval</option>
+        </Select>
+      )}
       {prompt === "assign" ? (
         <Select
           aria-label="Assign task to"

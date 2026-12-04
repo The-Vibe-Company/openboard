@@ -41,9 +41,10 @@ test("the channel lists open tasks oldest first and the thread shows public clai
       data: {},
     });
     expect(result.status()).toBe(200);
-    const { claim } = (await result.json()) as { claim: { until: string; token: string } };
+    const { claim } = (await result.json()) as { claim: { until: string; token: string; epoch: number } };
 
     await test.step("dev lists ready and claimed tasks oldest first with their thread links", async () => {
+      await page.clock.install();
       await page.goto(`${app.url}/acme/main?channel=dev`);
       const tasks = page.getByRole("list", { name: "Open tasks" });
       const rows = tasks.getByRole("listitem");
@@ -70,8 +71,14 @@ test("the channel lists open tasks oldest first and the thread shows public clai
       await expect(details.locator("dd").nth(1)).toHaveText("ada");
       await expect(details.locator("dd").nth(2)).toHaveText("fixer via agents");
       await expect(details.locator("time")).toHaveAttribute("datetime", claim.until);
-      await expect(details.locator("time")).toBeVisible();
       expect((await page.content()).includes(claim.token)).toBe(false);
+      const renewal = await page.request.post(`${endpoint}/${claimed.id}/renew`, {
+        headers,
+        data: { epoch: claim.epoch, token: claim.token, lease: 1800 },
+      });
+      const { until } = (await renewal.json()) as { until: string };
+      await page.clock.fastForward(10_000);
+      await expect(details.locator("time")).toHaveAttribute("datetime", until);
       await expectTaskLayout(page, details.locator(".ui-badge"), "thread");
     });
 
@@ -319,6 +326,47 @@ test("board and queue show active tasks beyond 100 completed tasks and exact cou
     await owner.completeTask({ id: active.id, epoch: claim.epoch, token: claim.token });
     await expect(ready).not.toContainText("Active after history");
     await expect(page.getByRole("region", { name: "Done", exact: true })).toContainText("Active after history");
+  } finally {
+    await app.stop();
+  }
+});
+
+test("loads URL facets together and creates an assigned task under a subtree", async ({ page }) => {
+  const app = await serve();
+  try {
+    await signIn(page, app.url, "ada");
+    const owner = sessionClient(page, app.url);
+    await owner.createOrg({ slug: "acme", name: "Acme" });
+    const { task: prerequisite } = await owner.createTask({
+      channel: "dev",
+      text: "Prepare rollout",
+      labels: { region: "east,west" },
+    });
+    const live = page.waitForResponse(/\/events\?all=true$/);
+    await page.goto(`${app.url}/acme/main/tasks?channel=dev/&label=region%3Deast%2Cwest&label=123&owner=ada&state=all`);
+    await live;
+    await page.getByRole("button", { name: "New task" }).click();
+    await page.getByLabel("Channel", { exact: true }).fill("dev/rollout");
+    await page.getByLabel("Task description").fill("Ship rollout");
+    await page.getByLabel("Depends on (task IDs)").fill(prerequisite.id);
+    await page.getByLabel("Assign to profile").fill("reviewer");
+    const created = page.waitForResponse((response) => response.status() === 201 && response.url().endsWith("/tasks"));
+    await page.getByRole("button", { name: "Create task" }).click();
+    const createdTask = (await (await created).json()).task;
+    await expect(page.getByRole("button", { name: "Create task" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "all 0", exact: true })).toBeVisible();
+    await owner.labelMessage({ id: createdTask.id, set: { region: "east,west", "123": "yes" } });
+    await expect(page.getByRole("button", { name: "all 1", exact: true })).toBeVisible();
+    await page.getByLabel("Assignee", { exact: true }).fill(`${prerequisite.task.owner}+reviewer`);
+    await page.getByRole("button", { name: "Apply filters" }).click();
+    await expect(page).toHaveURL(/for=/);
+    await page.reload();
+    await page.getByRole("link", { name: /Ship rollout/ }).click();
+    const need = page.getByRole("link", { name: `#${prerequisite.id} ready` });
+    await expect(need).toHaveAttribute("title", "Prepare rollout");
+    const { claim } = await owner.claimTask({ id: prerequisite.id });
+    await owner.completeTask({ id: prerequisite.id, epoch: claim.epoch, token: claim.token });
+    await expect(page.getByRole("link", { name: `#${prerequisite.id} completed` })).toBeVisible();
   } finally {
     await app.stop();
   }

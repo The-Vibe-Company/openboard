@@ -83,7 +83,7 @@ test("a member opens a thread from its row and returns to the same channel scrol
     await expect(title).toBeFocused();
     await expect(title).toHaveCSS("outline-style", "none");
     await expect(title.locator("*")).toHaveCount(0);
-    await page.keyboard.press("Tab");
+    await page.getByRole("button", { name: "Promote to task" }).press("Tab");
     const messages = page.getByRole("list", { name: "Thread messages" }).getByRole("article");
     await expect(messages.first().getByRole("button", { name: "Add reaction" })).toBeFocused();
     await messages.last().getByRole("button", { name: "Copy ID" }).focus();
@@ -177,5 +177,40 @@ test("long threads bound live reads, memoize reply Markdown, and expose older re
     await expect(messages.last()).toContainText("New live reply");
   } finally {
     await server.stop();
+  }
+});
+
+test("promotes a thread in place and operates its lease and hold", async ({ page }) => {
+  let now = Date.now();
+  const app = await serve({ now: () => now });
+  try {
+    await signIn(page, app.url, "ada");
+    const owner = sessionClient(page, app.url);
+    await owner.createOrg({ slug: "acme", name: "Acme" });
+    const { message } = await owner.postMessage({ channel: "dev", text: "Promote this thread" });
+    await page.clock.install();
+    await page.goto(`${app.url}/acme/main/t/${message.id}`);
+    await page.getByRole("button", { name: "Promote to task" }).click();
+    await page.getByRole("button", { name: "Claim", exact: true }).click();
+    const details = page.getByRole("region", { name: "Task details" });
+    const countdown = details.locator("time");
+    const before = await countdown.innerText();
+    const deadline = await countdown.getAttribute("datetime");
+    await page.clock.fastForward(2000);
+    await expect(countdown).not.toHaveText(before);
+    now += 5000;
+    await details.getByRole("button", { name: "Renew" }).click();
+    await expect(countdown).not.toHaveAttribute("datetime", deadline ?? "");
+    now += 901_000;
+    await page.clock.fastForward(901_000);
+    await expect(details.getByText("expired", { exact: true })).toBeVisible();
+    await details.getByRole("button", { name: "Claim", exact: true }).click();
+    await details.getByRole("button", { name: "Hold" }).click();
+    await details.getByLabel("Hold kind").selectOption("awaiting_approval");
+    await details.getByLabel("Reason").fill("Review needed");
+    await details.getByRole("button", { name: "Confirm" }).click();
+    await expect(details.getByText("awaiting_approval: Review needed")).toBeVisible();
+  } finally {
+    await app.stop();
   }
 });

@@ -2,25 +2,33 @@ import { type QueryClient, type QueryKey, useInfiniteQuery, useQuery, useQueryCl
 import { createFileRoute } from "@tanstack/react-router";
 import type { BoardEvent } from "@the-vibe-company/openboard";
 import { useEffect, useMemo, useState } from "react";
+import { channelsQuery, type ThreadSummary } from "../../../api/board.ts";
 import { boardKeys } from "../../../api/board-keys.ts";
 import {
-  activeBoardTasksQuery,
   affectedTaskStates,
-  boardTaskCountsQuery,
-  boardTasksQuery,
   matchesTaskChannel,
   STATE_FILTERS,
   type StateFilter,
   stateFilterMatches,
 } from "../../../api/board-tasks.ts";
-import { channelsQuery, type ThreadSummary } from "../../../api/board.ts";
 import { subscribeBoardEvents } from "../../../api/live.ts";
 import { sessionQuery } from "../../../api/session.ts";
 import { taskActorsQuery } from "../../../api/tasks.ts";
-import { NewTaskForm, TasksKanban, TasksQueue } from "../../../components/BoardTasksViews.tsx";
+import { TasksKanban, TasksQueue } from "../../../components/BoardTasksViews.tsx";
+import { NewTaskForm } from "../../../components/TaskActionsCreate.tsx";
+import {
+  activeFacetTasksQuery,
+  facetTaskCountsQuery,
+  facetTasksQuery,
+  hasTaskFacets,
+  TaskFacetForm,
+  type TaskFacets,
+  validateTaskSearch,
+} from "../../../components/TaskStateFilters.tsx";
 import { Button, EmptyState, PlusIcon, Select } from "../../../ui/index.ts";
 
 export const Route = createFileRoute("/$org/$board/tasks")({
+  validateSearch: validateTaskSearch,
   component: BoardTasksPage,
 });
 
@@ -51,11 +59,21 @@ function TasksHeader({
           onChange={(e) => onChannel(e.currentTarget.value)}
         >
           <option value="">All channels</option>
+          {channelFilter && !channels.some(({ path }) => path === channelFilter || `${path}/` === channelFilter) && (
+            <option value={channelFilter}>#{channelFilter}</option>
+          )}
           {channels.map(({ path }) => (
             <option key={path} value={path}>
               #{path}
             </option>
           ))}
+          <optgroup label="Channel and subchannels">
+            {channels.map(({ path }) => (
+              <option key={path} value={`${path}/`}>
+                #{path}/
+              </option>
+            ))}
+          </optgroup>
         </Select>
         <fieldset className="segmented-toggle" aria-label="Task layout">
           <button type="button" aria-pressed={layout === "board"} onClick={() => onLayout("board")}>
@@ -162,10 +180,10 @@ function useTaskEvents(
 
 const noTasks: readonly ThreadSummary[] = [];
 
-function useBoardTasks(board: Board, channel: string, state: StateFilter, includeRecent = false) {
+function useBoardTasks(board: Board, channel: string, state: StateFilter, facets: TaskFacets, includeRecent = false) {
   const options = useMemo(
-    () => boardTasksQuery(board, channel, state, includeRecent),
-    [board, channel, state, includeRecent],
+    () => facetTasksQuery(board, channel, state, facets, includeRecent),
+    [board, channel, state, facets, includeRecent],
   );
   const queryClient = useQueryClient();
   const query = useInfiniteQuery({ ...options, enabled: taskQueryEnabled });
@@ -227,15 +245,17 @@ function useSettledTasks(board: Board, channel: string, active: readonly ThreadS
   return settled;
 }
 
-function KanbanView({ board, channel }: { board: Board; channel: string }) {
-  const options = useMemo(() => activeBoardTasksQuery(board, channel), [board, channel]);
+type ViewProps = { board: Board; channel: string; facets: TaskFacets };
+
+function KanbanView({ board, channel, facets }: ViewProps) {
+  const options = useMemo(() => activeFacetTasksQuery(board, channel, facets), [board, channel, facets]);
   const active = useQuery(options);
   useTaskEvents(board, channel, options.queryKey, active.data ?? noTasks, "open");
-  const completed = useBoardTasks(board, channel, "completed", true);
-  const failed = useBoardTasks(board, channel, "failed", true);
-  const canceled = useBoardTasks(board, channel, "canceled", true);
+  const completed = useBoardTasks(board, channel, "completed", facets, true);
+  const failed = useBoardTasks(board, channel, "failed", facets, true);
+  const canceled = useBoardTasks(board, channel, "canceled", facets, true);
   const history = [completed.query, failed.query, canceled.query];
-  const settled = useSettledTasks(board, channel, active.data ?? noTasks);
+  const settled = useSettledTasks(board, channel, hasTaskFacets(facets) ? noTasks : (active.data ?? noTasks));
   const tasks = useMemo(() => {
     // A live transition can be reflected in one query before the other queries have refreshed.
     const latest = new Map<string, ThreadSummary>();
@@ -270,14 +290,13 @@ function QueueView({
   channel,
   state,
   setState,
-}: {
-  board: Board;
-  channel: string;
+  facets,
+}: ViewProps & {
   state: StateFilter;
   setState: (state: StateFilter) => void;
 }) {
-  const { query, tasks } = useBoardTasks(board, channel, state);
-  const countsOptions = useMemo(() => boardTaskCountsQuery(board, channel), [board, channel]);
+  const { query, tasks } = useBoardTasks(board, channel, state, facets);
+  const countsOptions = useMemo(() => facetTaskCountsQuery(board, channel, facets), [board, channel, facets]);
   const counts = useQuery(countsOptions);
   useTaskEvents(board, channel, countsOptions.queryKey, noTasks, "all");
   const { data: actors } = useQuery(taskActorsQuery(board, tasks.length > 0));
@@ -310,13 +329,23 @@ function BoardTasksPage() {
   const board = useMemo(() => ({ org, board: boardSlug }), [org, boardSlug]);
   const { data: session } = useQuery(sessionQuery);
   const { data: channels = [] } = useQuery(channelsQuery(board));
-  const { channel } = Route.useSearch();
-  const [channelFilter, setChannelFilter] = useState(channel ?? "");
-  const [layout, setLayout] = useState<"board" | "list">("board");
+  const {
+    channel: channelFilter = "",
+    state,
+    label,
+    owner,
+    for: assignee,
+  } = Route.useSearch({ structuralSharing: true });
+  const facets = useMemo(() => ({ label, owner, for: assignee }), [label, owner, assignee]);
+  const navigate = Route.useNavigate();
+  const layout = state ? "list" : "board";
   const [creating, setCreating] = useState(false);
-  const [state, setState] = useState<StateFilter>("open");
   const queryClient = useQueryClient();
-  const viewKey = JSON.stringify([org, boardSlug, channelFilter]);
+  const viewKey = JSON.stringify([org, boardSlug, channelFilter, facets]);
+  const view = { board, channel: channelFilter, facets };
+  const updateSearch = (next: TaskFacets & { state?: StateFilter; channel?: string }) =>
+    void navigate({ search: (previous) => ({ ...previous, ...facets, ...next }) });
+  const setState = (state?: StateFilter) => updateSearch({ state });
 
   return (
     <section className="board-view board-ledger" aria-labelledby="board-tasks-heading">
@@ -325,14 +354,15 @@ function BoardTasksPage() {
         channels={channels}
         layout={layout}
         signedIn={Boolean(session?.signedIn)}
-        onChannel={setChannelFilter}
-        onLayout={setLayout}
+        onChannel={(channel) => updateSearch({ channel: channel || undefined })}
+        onLayout={(next) => setState(next === "list" ? (state ?? "open") : undefined)}
         onToggleNew={() => setCreating((c) => !c)}
       />
+      <TaskFacetForm facets={facets} onApply={updateSearch} />
       {creating && (
         <NewTaskForm
           board={board}
-          defaultChannel={channelFilter || channels[0]?.path || "general"}
+          defaultChannel={channelFilter.replace(/\/$/, "") || channels[0]?.path || "general"}
           onCancel={() => setCreating(false)}
           onCreated={async () => {
             setCreating(false);
@@ -343,10 +373,10 @@ function BoardTasksPage() {
           }}
         />
       )}
-      {layout === "board" ? (
-        <KanbanView key={viewKey} board={board} channel={channelFilter} />
+      {state ? (
+        <QueueView key={viewKey} {...view} state={state} setState={setState} />
       ) : (
-        <QueueView key={viewKey} board={board} channel={channelFilter} state={state} setState={setState} />
+        <KanbanView key={viewKey} {...view} />
       )}
     </section>
   );
