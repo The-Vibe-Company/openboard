@@ -179,3 +179,118 @@ test("the Agents view receives sightings on the existing board stream", async ({
     await server.stop();
   }
 });
+
+function installMockNotification(page: Page) {
+  return page.addInitScript(() => {
+    let perm: NotificationPermission = "default";
+    const state = {
+      requests: 0,
+      focused: 0,
+      shown: [] as { title: string; body: string; closed: boolean; onclick: (() => void) | null }[],
+    };
+    window.focus = () => {
+      state.focused += 1;
+    };
+    class MockNotification {
+      static get permission() {
+        return perm;
+      }
+      static async requestPermission() {
+        state.requests += 1;
+        perm = "granted";
+        return perm;
+      }
+      private readonly rec: (typeof state.shown)[number];
+      constructor(title: string, opts?: NotificationOptions) {
+        this.rec = { title, body: opts?.body ?? "", closed: false, onclick: null };
+        state.shown.push(this.rec);
+      }
+      set onclick(fn: (() => void) | null) {
+        this.rec.onclick = fn;
+      }
+      close() {
+        this.rec.closed = true;
+      }
+    }
+    Object.defineProperty(window, "Notification", { configurable: true, value: MockNotification });
+    (window as unknown as Record<string, unknown>).__obNotify = state;
+  });
+}
+
+test("opt-in @mention notifications fire for live mentions, skip self, and highlight target reply", async ({
+  page,
+}) => {
+  const server = await serve();
+  try {
+    await signIn(page, server.url, "ada");
+    const owner = sessionClient(page, server.url);
+    await owner.createOrg({ slug: "acme", name: "Acme" });
+    const { secret } = await owner.createConnection({
+      name: "writer",
+      can: { "dev/": ["read", "post"] },
+      direct: true,
+    });
+    const api = `${server.url}/api/acme/main`;
+    const write = agentWriter(api, secret);
+    const { message: root } = await write("/messages", { channel: "dev", text: "Launch thread" });
+    const { url } = await owner.createInvitation({ org: "acme", role: "member" });
+    await signIn(page, server.url, "grace");
+    await sessionClient(page, server.url).acceptInvitation({ token: new URL(url).pathname.split("/").at(-1) ?? "" });
+    await installMockNotification(page);
+
+    const stream = page.waitForResponse(`${api}/events?all=true`);
+    await page.goto(`${server.url}/acme/main?channel=dev`);
+    expect((await stream).ok()).toBe(true);
+    const alerts = page.getByRole("button", { name: /^Alerts/ });
+    await expect(alerts).toBeVisible();
+    const readState = () =>
+      page.evaluate(() => {
+        const s = (
+          window as unknown as {
+            __obNotify: {
+              requests: number;
+              focused: number;
+              shown: { title: string; body: string; closed: boolean }[];
+            };
+          }
+        ).__obNotify;
+        return {
+          requests: s.requests,
+          focused: s.focused,
+          shown: s.shown.map(({ title, body, closed }) => ({ title, body, closed })),
+        };
+      });
+    expect((await readState()).requests).toBe(0);
+
+    await alerts.click();
+    await expect(alerts).toHaveAttribute("aria-pressed", "true");
+    expect((await readState()).requests).toBe(1);
+
+    await page.getByRole("textbox", { name: "Message" }).fill("Self ping @grace");
+    await page.getByRole("button", { name: "Post", exact: true }).click();
+    await expect(page.getByRole("list", { name: "Latest threads" })).toContainText("Self ping @grace");
+    expect((await readState()).shown).toHaveLength(0);
+
+    const { message: reply } = await write("/messages", { re: root.id, text: "@grace please review deploy" });
+    await expect
+      .poll(async () => (await readState()).shown)
+      .toEqual([
+        {
+          title: expect.stringMatching(/mentioned you in #dev/),
+          body: expect.stringContaining("@grace please review deploy"),
+          closed: false,
+        },
+      ]);
+
+    await page.evaluate(() => {
+      const s = (window as unknown as { __obNotify: { shown: { onclick: (() => void) | null }[] } }).__obNotify;
+      s.shown.at(-1)?.onclick?.();
+    });
+    await expect(page).toHaveURL(new RegExp(`/acme/main/t/${reply.id}#reply-${reply.id}$`));
+    await expect(page.locator(`#reply-${reply.id}`)).toHaveClass(/reply-highlight/);
+    const after = await readState();
+    expect({ focused: after.focused, closed: after.shown.at(-1)?.closed }).toEqual({ focused: 1, closed: true });
+  } finally {
+    await server.stop();
+  }
+});

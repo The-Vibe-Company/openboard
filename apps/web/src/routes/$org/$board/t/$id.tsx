@@ -9,6 +9,7 @@ import { type ThreadMessage, threadErrorText, threadQuery } from "../../../../ap
 import { Composer, type ComposerDraft } from "../../../../components/Composer.tsx";
 import { MessageView } from "../../../../components/MessageView.tsx";
 import { TaskState } from "../../../../components/TaskState.tsx";
+import { useReplyHighlight } from "../../../../lib/notifications.tsx";
 import { markdownPreview } from "../../../../markdown.ts";
 import { Badge, Button, ClockIcon } from "../../../../ui/index.ts";
 
@@ -89,6 +90,7 @@ function ThreadDetail({ params }: { params: { org: string; board: string; id: st
   const { csrf, person } = session ?? {};
   const root = data?.message;
   const { title, heading } = useThreadHeading(root, id, thread.isError ? thread.error : null);
+  const highlightedId = useReplyHighlight(root?.id, data?.replies);
   if (title === null) return <p role="status">Loading thread…</p>;
 
   return (
@@ -110,6 +112,7 @@ function ThreadDetail({ params }: { params: { org: string; board: string; id: st
             board={board}
             principal={person?.principal}
             csrf={session?.signedIn ? (csrf ?? undefined) : undefined}
+            highlightedId={highlightedId}
             loadOlder={data.hasOlder ? () => (showHistory ? void thread.refetch() : setShowHistory(true)) : undefined}
             loading={showHistory && thread.isFetching}
           />
@@ -173,6 +176,7 @@ function ThreadMessages({
   board,
   principal,
   csrf,
+  highlightedId,
   loadOlder,
   loading,
 }: {
@@ -181,12 +185,13 @@ function ThreadMessages({
   board: { org: string; board: string };
   principal?: string;
   csrf?: string;
+  highlightedId: string | null;
   loadOlder?: () => void;
   loading: boolean;
 }) {
   return (
     <ol className="thread-messages" aria-label="Thread messages">
-      <li id={`reply-${root.id}`}>
+      <li id={`reply-${root.id}`} className={highlightedId === root.id ? "reply-highlight" : undefined}>
         <MessageView message={root} board={board} principal={principal} csrf={csrf} />
       </li>
       {loadOlder && (
@@ -197,7 +202,11 @@ function ThreadMessages({
         </li>
       )}
       {replies.map((message) => (
-        <li key={message.id} id={`reply-${message.id}`}>
+        <li
+          key={message.id}
+          id={`reply-${message.id}`}
+          className={highlightedId === message.id ? "reply-highlight" : undefined}
+        >
           <MessageView message={message} board={board} principal={principal} csrf={csrf} />
         </li>
       ))}

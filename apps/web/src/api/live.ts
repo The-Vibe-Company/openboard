@@ -1,6 +1,7 @@
 import { type QueryClient, type QueryKey, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { BoardEvent, Client } from "@the-vibe-company/openboard";
 import { useEffect, useState } from "react";
+import { useLiveMentionNotifications } from "../lib/notifications.tsx";
 import { markBoardLiveHealth } from "../query-client.ts";
 import { affectedTaskStates, matchesBoardTaskKey, stateFilterMatches } from "./board-tasks.ts";
 import { boardKeys, channelsQuery, hasChannelChangesAfter, refreshThreadHead } from "./board.ts";
@@ -26,9 +27,7 @@ type LiveListener = (event: BoardEvent, invalidate: (key: QueryKey) => void) => 
 
 const liveListeners = new Map<string, Set<LiveListener>>();
 
-function boardIdKey(board: Board) {
-  return `${board.org}/${board.board}`;
-}
+const boardIdKey = (board: Board) => `${board.org}/${board.board}`;
 
 export function subscribeBoardEvents(board: Board, listener: LiveListener): () => void {
   const key = boardIdKey(board);
@@ -371,6 +370,7 @@ export function followBoard(
 export function useBoardLive({ org, board }: Board, enabled: boolean) {
   const queries = useQueryClient();
   const [reconnecting, setReconnecting] = useState(false);
+  useLiveMentionNotifications(subscribeBoardEvents, { org, board }, queries, enabled);
   useEffect(() => {
     if (!enabled) return;
     const stop = followBoard({ org, board }, queries, undefined, undefined, setReconnecting);
