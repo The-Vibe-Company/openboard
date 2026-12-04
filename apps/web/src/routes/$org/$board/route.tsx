@@ -19,6 +19,7 @@ import { sessionQuery } from "../../../api/session.ts";
 import { ChannelList, useChannelLive } from "../../../components/ChannelList.tsx";
 import { CommandPalette } from "../../../components/CommandPalette.tsx";
 import { ConnectionBanner } from "../../../components/ConnectionBanner.tsx";
+import { useMentionNotificationNavigation } from "../../../lib/notifications.tsx";
 import {
   ActivityIcon,
   BotIcon,
@@ -332,11 +333,11 @@ function BoardLayout() {
   const { error } = channels;
   const denied = error instanceof BoardError && ["unauthorized", "forbidden", "not_found"].includes(error.code);
   const fatalError = channels.isLoadingError || denied ? error : null;
+  useMentionNotificationNavigation();
   const reconnecting = useChannelLive(params, channels.data !== undefined && !fatalError);
   const selected = useChannelFromUrl(channels.data ?? []);
   const isChannelRoute = useIsChannelRoute(params);
   useBoardShortcuts(() => setPaletteOpen((c) => !c), closeSidebar);
-
   if (fatalError)
     return (
       <main>
@@ -349,7 +350,6 @@ function BoardLayout() {
         <p role="status">Loading board…</p>
       </main>
     );
-
   return (
     <main className="board-shell" data-reconnecting={reconnecting || undefined}>
       <div className="shell-sidebar-controls">

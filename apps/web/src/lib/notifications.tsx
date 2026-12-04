@@ -23,6 +23,7 @@ export interface NotificationConstructorLike {
 const PREF_KEY = "ob:notify:mentions";
 const PREF_EVENT = "ob:notify-pref";
 const OPEN_EVENT = "ob:mention-open";
+const NOTIFIED_MENTION_LIMIT = 500;
 
 function defaultNotificationCtor(): NotificationConstructorLike | null {
   return typeof Notification === "function" ? (Notification as unknown as NotificationConstructorLike) : null;
@@ -71,31 +72,77 @@ export async function toggleMentionNotifications(
   return perm === "denied" ? "denied" : "off";
 }
 
-function stripCode(text: string): string {
-  return text.replace(/```[\s\S]*?```/g, " ").replace(/`[^`]*`/g, " ");
+const fenceMarker = /^ {0,3}(~{3,}|`{3,})(.*)$/;
+const quotePrefix = /^ {0,3}>[ \t]?/;
+const listPrefix = /^ {0,3}(?:[-*+]|\d{1,9}[.)]) {1,4}/;
+
+function openFence(line: string) {
+  let continuation = "^";
+  let quoted = false;
+  for (let depth = 0; depth < 32; depth++) {
+    const quote = quotePrefix.exec(line)?.[0];
+    const prefix = quote ?? listPrefix.exec(line)?.[0];
+    if (!prefix) break;
+    quoted ||= Boolean(quote);
+    continuation += quote ? quotePrefix.source.slice(1) : ` {${prefix.length}}`;
+    line = line.slice(prefix.length);
+  }
+  const [, marker, info] = fenceMarker.exec(line) ?? [];
+  if (!marker || (marker.startsWith("`") && info?.includes("`"))) return undefined;
+  return { marker, continuation: new RegExp(continuation), quoted };
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function stripCode(text: string): string {
+  let fence: ReturnType<typeof openFence>;
+  return text
+    .split(/\r\n?|\n/)
+    .map((line) => {
+      if (fence) {
+        // A fence opened in a quote or list ends when its container ends.
+        const prefix = fence.continuation.exec(line)?.[0];
+        if (prefix !== undefined) {
+          const [, marker, info] = fenceMarker.exec(line.slice(prefix.length)) ?? [];
+          if (marker && marker[0] === fence.marker[0] && marker.length >= fence.marker.length && !info?.trim()) {
+            fence = undefined;
+          }
+          return "";
+        }
+        if (!fence.quoted && !line.trim()) return "";
+      }
+      fence = openFence(line);
+      return fence ? "" : line.replace(/(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)/g, " ");
+    })
+    .join("\n");
 }
 
 type MentionMessage = Extract<BoardEvent, { type: "message.posted" }>["message"];
+
+// Use core's handle grammar, with a leading slash also excluded for URL paths.
+const handleName = "[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?";
+const mentionToken = new RegExp(
+  String.raw`(?<![\w@./-])@(?:\[([^\]\s]+)\]|(${handleName}(?:/${handleName})?)(?!:\S|[a-z0-9_/-]|\.(?=[a-z0-9])))`,
+  "gi",
+);
 
 export function isMentionForPerson(message: MentionMessage, person: Pick<Person, "principal" | "handle">): boolean {
   if (message.deleted) return false;
   if (message.by.principal === person.principal || message.by.actor === person.principal) return false;
   const handle = person.handle.trim().toLowerCase();
-  const inMetadata = (message.mentions ?? []).some(
-    (m) =>
-      m.actor?.id === person.principal ||
-      (Boolean(handle) && m.actor?.handle?.toLowerCase() === handle) ||
-      (Boolean(handle) && m.written.replace(/^@/, "").toLowerCase() === handle),
-  );
-  if (inMetadata) return true;
-  const plain = stripCode(message.text);
-  if (plain.includes(`@[${person.principal}]`)) return true;
-  if (!handle) return false;
-  return new RegExp(`(?<![a-zA-Z0-9._-])@${escapeRegExp(handle)}(?![a-zA-Z0-9._-])`, "i").test(plain);
+  // The server can resolve tokens inside code or URLs. Only consult metadata for tokens in prose.
+  for (const [written, actor, bare] of stripCode(message.text).matchAll(mentionToken)) {
+    if (actor !== undefined) {
+      if (actor === person.principal) return true;
+      continue;
+    }
+    const metadata = message.mentions?.find((m) => m.written.toLowerCase() === written.toLowerCase());
+    if (metadata?.actor) {
+      if (metadata.actor.id === person.principal) return true;
+      continue;
+    }
+    if (bare?.toLowerCase() !== handle) continue;
+    if (!metadata?.candidates.length || metadata.candidates.some(({ id }) => id === person.principal)) return true;
+  }
+  return false;
 }
 
 export function notifyMentionEvent(
@@ -104,12 +151,15 @@ export function notifyMentionEvent(
     org: string;
     board: string;
     person: Pick<Person, "principal" | "handle"> | null | undefined;
+    notified: Set<string>;
     onSelect: (messageId: string) => void;
     ctor?: NotificationConstructorLike | null;
     focusWindow?: () => void;
   },
 ): NotificationLike | null {
   if (event.type !== "message.posted" || !opts.person) return null;
+  const key = `${opts.org}/${opts.board}/${event.message.id}`;
+  if (opts.notified.has(key)) return null;
   const ctor = opts.ctor === undefined ? defaultNotificationCtor() : opts.ctor;
   if (!ctor || getNotificationStatus(ctor) !== "on") return null;
   if (!isMentionForPerson(event.message, opts.person)) return null;
@@ -123,6 +173,11 @@ export function notifyMentionEvent(
     });
   } catch {
     return null;
+  }
+  opts.notified.add(key);
+  if (opts.notified.size > NOTIFIED_MENTION_LIMIT) {
+    const oldest = opts.notified.values().next();
+    if (!oldest.done) opts.notified.delete(oldest.value);
   }
   note.onclick = () => {
     (opts.focusWindow ?? (() => window.focus()))();
@@ -153,12 +208,14 @@ export function notifyLiveMention(
   board: { org: string; board: string },
   event: BoardEvent,
   queries: Pick<QueryClient, "getQueryData">,
+  notified: Set<string>,
 ) {
   const person = queries.getQueryData<SessionState>(sessionQuery.queryKey)?.person;
   return notifyMentionEvent(event, {
     org: board.org,
     board: board.board,
     person,
+    notified,
     onSelect: (id) => {
       const detail = { org: board.org, board: board.board, id };
       const nav = new CustomEvent(OPEN_EVENT, { cancelable: true, detail });
@@ -189,11 +246,11 @@ export function useReplyHighlight(rootId: string | undefined, replies: readonly 
   return active;
 }
 
-export function MentionAlertsButton() {
+export function useMentionNotificationNavigation() {
   const navigate = useNavigate();
-  const { status, toggle } = useMentionNotifications();
   useEffect(() => {
     const onOpen = (event: Event) => {
+      if (event.defaultPrevented) return;
       const detail = (event as CustomEvent<{ org: string; board: string; id: string }>).detail;
       if (!detail) return;
       event.preventDefault();
@@ -206,6 +263,10 @@ export function MentionAlertsButton() {
     window.addEventListener(OPEN_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_EVENT, onOpen);
   }, [navigate]);
+}
+
+export function MentionAlertsButton() {
+  const { status, toggle } = useMentionNotifications();
   if (status === "unsupported") return null;
   const label = status === "denied" ? "Alerts blocked" : status === "on" ? "Alerts on" : "Alerts";
   return (

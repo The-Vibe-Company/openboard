@@ -219,9 +219,7 @@ function readNotifyState(page: Page) {
   });
 }
 
-test("opt-in @mention notifications fire for live mentions, skip self, and highlight target reply", async ({
-  page,
-}) => {
+test("opt-in @mention notifications skip self and open the highlighted reply from Tasks", async ({ page }) => {
   const server = await serve();
   try {
     await signIn(page, server.url, "ada");
@@ -256,8 +254,15 @@ test("opt-in @mention notifications fire for live mentions, skip self, and highl
     await expect(page.getByRole("list", { name: "Latest threads" })).toContainText("Self ping @grace");
     expect((await readNotifyState(page)).shown).toHaveLength(0);
 
+    await page.getByRole("navigation", { name: "Board views" }).getByRole("link", { name: "Tasks" }).click();
+    await expect(page).toHaveURL(/\/acme\/main\/tasks/);
+    await expect(alerts).toHaveCount(0);
+    const documents: string[] = [];
+    page.on("request", (request) => {
+      if (request.resourceType() === "document") documents.push(request.url());
+    });
+
     const { message: reply } = await write("/messages", { re: root.id, text: "@grace please review deploy" });
-    await expect(page.getByRole("link", { name: /Launch thread/ })).toContainText("1 reply");
     await expect
       .poll(async () => {
         const st = await readNotifyState(page);
@@ -281,6 +286,7 @@ test("opt-in @mention notifications fire for live mentions, skip self, and highl
     });
     await expect(page).toHaveURL(new RegExp(`/acme/main/t/${reply.id}#reply-${reply.id}$`));
     await expect(page.locator(`#reply-${reply.id}`)).toHaveClass(/reply-highlight/);
+    expect(documents).toEqual([]);
     const after = await readNotifyState(page);
     expect({ focused: after.focused, closed: after.shown.at(-1)?.closed }).toEqual({ focused: 1, closed: true });
   } finally {

@@ -43,21 +43,22 @@ export function subscribeBoardEvents(board: Board, listener: LiveListener): () =
   };
 }
 
-function boardEventsPath(board: Board) {
-  return `/api/${encodeURIComponent(board.org)}/${encodeURIComponent(board.board)}/events`;
-}
-
-function notifyLiveListeners(board: Board, event: BoardEvent, invalidate: (key: QueryKey) => void, queries: Queries) {
-  notifyLiveMention(board, event, queries);
-  const listeners = liveListeners.get(boardIdKey(board));
-  if (!listeners) return;
-  for (const listener of listeners) {
+function notifyLiveListeners(board: Board, event: BoardEvent, invalidate: (key: QueryKey) => void) {
+  for (const listener of liveListeners.get(boardIdKey(board)) ?? []) {
     try {
       listener(event, invalidate);
     } catch {
       // A broken subscriber must not interrupt delivery or cache refreshes.
     }
   }
+}
+
+function liveNotifier(board: Board, queries: Queries): LiveListener {
+  const notifiedMentions = new Set<string>();
+  return (event, invalidate) => {
+    notifyLiveMention(board, event, queries, notifiedMentions);
+    notifyLiveListeners(board, event, invalidate);
+  };
 }
 
 function invalidateTerminalTasks(
@@ -198,7 +199,7 @@ function invalidateInactiveBoardTasks(board: Board, queries: Queries, event: Boa
   }
 }
 
-function boardRefreshes(board: Board, queries: Queries, schedule: Schedule) {
+function boardRefreshes(board: Board, queries: Queries, schedule: Schedule, notify: LiveListener) {
   const pending = new Map<string, { key: QueryKey; headOnly: boolean }>();
   const threads = new Set<string>();
   const channelPaths = new Set<string>();
@@ -265,7 +266,7 @@ function boardRefreshes(board: Board, queries: Queries, schedule: Schedule) {
     onEvent({ data }: MessageEvent<string>) {
       const event = parseBoardEvent(data);
       if (!event || event.type === "task.renewed") return;
-      notifyLiveListeners(board, event, add, queries);
+      notify(event, add);
       invalidateInactiveBoardTasks(board, queries, event, add);
       if ("message" in event && event.message) channelPaths.add(event.message.channel);
       if (recordBoardEvent(event, board, add, threads, addCached, addThreads) || channelPaths.size || pending.size) {
@@ -279,11 +280,7 @@ function boardRefreshes(board: Board, queries: Queries, schedule: Schedule) {
   };
 }
 
-function openMode(
-  hasOpened: boolean,
-  needsRecovery: boolean,
-  reconnecting: boolean,
-): "initial" | "resume" | "recovery" {
+function openMode(hasOpened: boolean, needsRecovery: boolean, reconnecting: boolean) {
   if (needsRecovery || reconnecting) return "recovery";
   return hasOpened ? "resume" : "initial";
 }
@@ -299,8 +296,8 @@ export function followBoard(
   onReconnecting?: (reconnecting: boolean) => void,
 ) {
   // Channel creation is a bookkeeping event and requires all=true.
-  const path = `${boardEventsPath(board)}?all=true`;
-  const refresh = boardRefreshes(board, queries, schedule);
+  const path = `/api/${encodeURIComponent(board.org)}/${encodeURIComponent(board.board)}/events?all=true`;
+  const refresh = boardRefreshes(board, queries, schedule, liveNotifier(board, queries));
   const connection = Symbol(boardIdKey(board));
   let retryDelay = 1000;
   let disconnect = () => {};
