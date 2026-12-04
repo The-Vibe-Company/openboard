@@ -14,15 +14,17 @@ function subjectOf(query: Query): GrantSubject | undefined {
   }
   if (project) return { kind: "project", id: project, environment: environment ?? "production" };
   if (app) return { kind: "app", id: app };
-  if (github)
+  if (github) {
+    const repositoryId = /^\d+$/.test(github) ? github : null;
     return {
       kind: "github",
-      repository: github,
-      repositoryId: null,
+      repository: repositoryId === null ? github : "",
+      repositoryId,
       event,
       workflow: workflow && (workflow.includes("/") ? workflow : `.github/workflows/${workflow}`),
       branch: branch?.replace(/^refs\/heads\//, ""),
     };
+  }
   if (oidc) {
     const claims = new Map<string, string>();
     for (const entry of claim ?? []) {

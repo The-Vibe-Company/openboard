@@ -108,7 +108,10 @@ test("checks queued events against current channel grants and disables only on l
         answer<{ message: { id: string } }>(owner("POST", "/messages", { channel, text: channel }), 201),
       ),
     );
-    await answer(owner("PATCH", `/grants/${connection.grant}`, { can: { "dev/": "all", "dev/secret": [] } }), 200);
+    await answer(
+      owner("POST", `/grants/${connection.grant}/update`, { can: { "dev/": "all", "dev/secret": [] } }),
+      200,
+    );
     await run();
 
     expect(sent).toEqual(["dev/other"]);
@@ -126,7 +129,7 @@ test("checks queued events against current channel grants and disables only on l
     expect(await answer(owner("GET", route), 200)).toMatchObject({ enabled: true, disabledReason: null });
 
     await answer(owner("POST", "/messages", { channel: "dev/other", text: "queued before root change" }), 201);
-    await answer(owner("PATCH", `/grants/${connection.grant}`, { can: { "dev/": ["read"] } }), 200);
+    await answer(owner("POST", `/grants/${connection.grant}/update`, { can: { "dev/": ["read"] } }), 200);
     await run();
 
     expect(sent).toEqual(["dev/other"]);
@@ -301,7 +304,7 @@ test("an OIDC webhook stores only matched claims and uses current workload grant
     expect(sent).toEqual(["dev/other"]);
 
     await answer(call(app, "POST", "/messages", { channel: "dev/other", text: "queued before grant change" }), 201);
-    await answer(call(app, "PATCH", `/grants/${grant.id}`, { can: { "dev/": ["read"] } }), 200);
+    await answer(call(app, "POST", `/grants/${grant.id}/update`, { can: { "dev/": ["read"] } }), 200);
     await run();
     expect(sent).toEqual(["dev/other"]);
     await expectDisabled(route, (path) => call(app, "GET", path));

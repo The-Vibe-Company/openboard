@@ -6,8 +6,9 @@ export type RepositoryPrincipal = Extract<GrantPrincipal, { kind: "github" }>;
 export function matchesWorkload(grant: GrantPrincipal, run: RepositoryPrincipal): boolean {
   return (
     grant.kind === run.kind &&
-    grant.repository.toLowerCase() === run.repository.toLowerCase() &&
-    (grant.repositoryId === null || grant.repositoryId === run.repositoryId) &&
+    (grant.repositoryId === null
+      ? grant.repository.toLowerCase() === run.repository.toLowerCase()
+      : grant.repositoryId === run.repositoryId) &&
     (grant.workflow === undefined || grant.workflow === run.workflow) &&
     (grant.branch === undefined || grant.branch === run.branch) &&
     (grant.event === undefined || grant.event === run.event)

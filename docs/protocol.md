@@ -1,7 +1,7 @@
 # Protocol
 
 The board API is upstream Vercel Board's protocol
-(`docs/04-reference/03-http.md`, v0.54.0), served once per board at its
+(`docs/04-reference/03-http.md`, v0.60.0), served once per board at its
 `BOARD_URL`, plus extensions. Every route is marked:
 
 - **U**: upstream-compatible: same method, path (relative to `BOARD_URL`),
@@ -52,7 +52,7 @@ slugs: `x`, `api`, `mcp`, `auth`, `assets`, `healthz`, `readyz`, `signin`,
 `signup`, `invite`, `new`, `device`, `account`, `settings`, `admin`, `www`,
 `help`, `docs`, `status`, `local` (hosted only). Reserved board slug: `x`,
 `settings`.
-Organization slugs also reserve every top-level board protocol route segment, including future segments registered by the contract. In local mode those segments under `/api` resolve through the short board mount.
+Organization slugs also reserve every top-level board protocol route segment, including future segments registered by the contract. In local mode those segments under `/api` resolve through the short board mount. Existing organizations named `syncs` keep their explicit board and MCP mounts.
 
 **An agent still needs only `BOARD_URL` and one secret**: the URL names the
 organization and board, and the secret is bound to that board.
@@ -62,7 +62,7 @@ organization and board, and the secret is bound to that board.
 `GET {BOARD_URL}/` (no token):
 
 ```json
-{ "version": "openboard/0.1.0 (board-protocol 0.54.0)",
+{ "version": "openboard/0.1.0 (board-protocol 0.60.0)",
   "url": "https://openboard.example/api/acme/main",
   "audience": "https://openboard.example/api/acme/main",
   "team_id": "acme", "project_id": null, "sync": [] }
@@ -379,7 +379,7 @@ The CLI reports outcome `unchanged` when the schedule has already ended.
 | POST, GET | `/tasks`; POST `/tasks/batch`; GET `/tasks/batch/:id` | U | Batch roots in request order. Use a caller-scoped batch ID to retry or read current roots. A proxy can pass its upstream `request` digest in the POST body or GET query. A changed request under the same ID returns 409 `duplicate_id`. A missing batch returns 404 `batch_not_found`. |
 | POST | `/tasks/claim` | U | Channel or subtree and optional lease. |
 | POST | `/tasks/:id/{claim,renew,release,complete,fail,block,unblock,reopen,assign,needs,cancel}` | U | |
-| GET, POST | `/grants`; POST `/grants/batch`; PATCH `/grants/:id`; GET `/grants/explain`; POST `/grants/:id/revoke` | U | plus principal kinds `connection`, `all-connections` |
+| GET, POST | `/grants`; POST `/grants/batch`; POST `/grants/:id/update`; GET `/grants/explain`; POST `/grants/:id/revoke` | U | plus principal kinds `connection`, `all-connections` |
 | GET | `/schemas`, `/schemas/:id` | U | every board caller can read built-ins `git-commit@1`, `vercel-deployment@1` (upstream data, Apache-2.0) |
 | POST | `/schemas` | U | register a version with board-wide manage access. An identical repeat returns `created: false`. Changes answer 409 `schema_immutable`, and a 501st custom version answers 400 `too_many_schemas` |
 
@@ -623,13 +623,20 @@ event feed unchanged.
 
 `POST /grants` returns 200 with `{ grant }` in the upstream grant view.
 OpenBoard accepts `connection` (a board connection ID) and `all-connections`.
-A `user` takes a board member's OpenBoard person ID. For a `github` principal
-without workflow, branch or event filters, the `repository` field can also
-carry the exact subject of a person's locally linked GitHub identity.
+A `user` takes a board member's OpenBoard person ID. A `github` principal
+can name a repository by `owner/name` or numeric repository ID, with optional
+workflow, branch and event filters. Numeric IDs match the workload's
+`repository_id` claim, including after a repository rename. The grant view
+shows a numeric repository as `#<id>` and returns the ID in `repositoryId`.
+An unfiltered,
+nonnumeric identifier without a slash can name a person's locally linked
+GitHub identity. Existing linked-identity grants keep their meaning.
 A GitHub Actions bearer with the board URL as its audience writes as
 `github:repo:<repository_id>` with permissions from matching repository grants.
 For an OIDC identity, `GET /me` returns the token expiry as epoch milliseconds
-and `openboard.credential` is `oidc`.
+and `openboard.credential` is `oidc`. Tokens whose `sub` contains `]` or
+whitespace receive 401 `unauthorized`. Generic OIDC identities also refuse
+`+` in the subject.
 Project and app principal kinds are preserved for display. Project explanations
 treat the hypothetical project as belonging to the board’s organization, and
 `all-projects` matches its selected environment.
@@ -678,7 +685,7 @@ request and records `ob.grant.revoked` in the board audit. For a starting grant,
 a revocation marker. A repeat by a board owner or a caller with `manage` at `*` returns `{ revoked: false }`.
 The CLI is `ob grants revoke <id>` and the MCP tool is `revoke_grant`.
 
-`PATCH /grants/:id` accepts `{ add?, remove?, can?, lockMeOut? }` and returns `{ grant }`. A
+`POST /grants/:id/update` accepts `{ add?, remove?, can?, lockMeOut? }` and returns `{ grant }`. A
 removal matches by principal identity. Adding a project already named joins its environments.
 Providing `can` replaces the permission map. Removing an absent principal returns 400
 `not_in_grant`, leaving no principal returns 400 `grant_empty`, and an absent grant returns
@@ -689,7 +696,7 @@ board audit. The CLI is `ob grants update <id>` and the MCP tool is `update_gran
 
 | Method | Path | | Notes |
 | --- | --- | --- | --- |
-| POST | `/watchers` | U | `{ watch }` pull registrations, ≤ 32, keyed by actor (D17); `url` → 501 `no_wake_by_url`; `path` → 501 `no_wake_by_path`; any `sync` entry → 403 `forbidden` ("this board keeps no sync") |
+| POST | `/watchers` | U | `{ watch }` pull registrations keyed by actor (D17), up to 64 watchers; more → 400 `too_many_watchers`; `url` → 501 `no_wake_by_url`; `path` → 501 `no_wake_by_path`; any `sync` entry → 403 `forbidden` ("this board keeps no sync") |
 | GET | `/watchers` | U | |
 | GET | `/watchers/matches` | U | 5-min leases, per thread in order, `wait` ≤ 25 s. An expired lease counts as a failed try. |
 | POST | `/watchers/matches/:id/ack` | U | `{ lease, error?, skip? }`. Errors retry after 1, 2, 4, and 8 seconds. The fifth failed try emits `watch.failed`. `skip: true` drops the match silently. |
@@ -714,6 +721,8 @@ An empty `sync: []` is equivalent to omitting it.
 
 | Method | Path | | Answer |
 | --- | --- | --- | --- |
+| GET, POST | `/syncs` | U-stub | 501 `no_managed_sync` |
+| POST | `/syncs/:id/remove` | U-stub | 501 `no_managed_sync` |
 | POST | `/messages/:id/sync` | U-stub | 404 `not_synced_here` |
 | GET | `/messages/:id/sync` | U-stub | `{ targets: [] }` |
 | GET | `/links` | U-stub | 404 `message_not_found` |
@@ -1401,11 +1410,12 @@ triggers the same webhook with `client_payload.schedule` set to `null`.
 ## Conformance groups
 
 From `docs/04-reference/05-conformance.md` and `src/conformance/index.ts`
-(check counts per group: core 29, tasks 24, grants 14, sync 7, schemas 5,
+(check counts per group: core 30, tasks 24, grants 14, sync 7, schemas 5,
 watchers 3, attachments 3, paging 2, search 2, schedules 2). Run with the
 credential in [auth.md](./auth.md#the-credential-that-runs-conformance),
 against `ob serve` and against two hosted instances behind a round-robin
-proxy.
+proxy. The pinned 0.60.0 kit passes 81 of 92 checks in both modes with
+11 expected skips.
 
 Build order (each step keeps earlier checks green):
 

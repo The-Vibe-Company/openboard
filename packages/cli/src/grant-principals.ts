@@ -111,7 +111,7 @@ export function describeGrantPrincipal(principal: GrantPrincipalInput | GrantPri
     case "github":
       return [
         "--github",
-        principal.repository,
+        ("repositoryId" in principal ? principal.repositoryId : null) ?? principal.repository,
         ...(principal.workflow ? ["--workflow", principal.workflow] : []),
         ...(principal.branch ? ["--git-branch", principal.branch] : []),
         ...(principal.event ? ["--event", principal.event] : []),

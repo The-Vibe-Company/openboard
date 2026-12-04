@@ -30,6 +30,28 @@ async function narrowed(name: string, can: Record<string, string[]>): Promise<He
   return { authorization: `Bearer ${secret}` };
 }
 
+test("managed sync routes answer 501 no_managed_sync", async () => {
+  const routes: [string, string, unknown?][] = [
+    ["POST", "/syncs", { channel: "dev", source: "example", example: { app: "example/bot", channel: "general" } }],
+    ["GET", "/syncs?channel=dev"],
+    ["POST", "/syncs/example/remove", {}],
+  ];
+  for (const [method, path, body] of routes) {
+    expect(await answer(method, path, a.session, body), `${method} ${path}`).toMatchObject({
+      status: 501,
+      body: error("no_managed_sync"),
+    });
+  }
+});
+
+test("POST /syncs validates the managed sync request before refusing it", async () => {
+  const body = { channel: "dev", source: "example", example: { channel: "general" } };
+  expect(await answer("POST", "/syncs", a.session, body)).toMatchObject({
+    status: 400,
+    body: error("invalid_request"),
+  });
+});
+
 describe("a board that syncs nowhere", () => {
   test("POST /messages/:id/sync answers 404 not_synced_here", async () => {
     const got = await answer("POST", `/messages/${message}/sync`, a.session, { target: "elsewhere" });

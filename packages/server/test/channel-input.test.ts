@@ -28,8 +28,8 @@ test.each([
     recovery: { kind: "call", operation: "listThreads", input: { channel: "dev-ops", limit: 7 } },
   },
   {
-    method: "PATCH",
-    path: "/grants/g1",
+    method: "POST",
+    path: "/grants/g1/update",
     body: { can: { "Dev Ops/": ["read"], infra: ["post"] } },
     code: "invalid_grant",
     recovery: {

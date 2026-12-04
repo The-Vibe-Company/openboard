@@ -23,15 +23,18 @@ function githubPrincipal(input: Extract<GrantPrincipalInput, { kind: "github" }>
   const { kind, repository, workflow, event } = input;
   const branch = input.branch?.replace(/^refs\/heads\//, "");
   const filtered = workflow !== undefined || branch !== undefined || event !== undefined;
+  const repositoryId = /^\d+$/.test(repository) ? repository : null;
+  if (repositoryId && repositoryId.length > 64) invalidGrant("a repository ID can have at most 64 digits");
   const isRepository = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository);
   const isSubject = !filtered && /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(repository);
-  if (!isRepository && !isSubject)
-    invalidGrant("a github principal needs a repository owner/name or a linked identity subject");
+  if (!isRepository && !repositoryId && !isSubject)
+    invalidGrant("a github principal needs a repository owner/name, a repository ID or a linked identity subject");
   if (branch === "") invalidGrant("a github branch filter needs a branch name");
   return {
     kind,
-    repository,
-    repositoryId: null,
+    // Older writers index an unfiltered repository by this field as a linked person.
+    repository: repositoryId === null ? repository : `#${repositoryId}`,
+    repositoryId,
     ...(workflow === undefined
       ? {}
       : { workflow: workflow.includes("/") ? workflow : `.github/workflows/${workflow}` }),
@@ -116,7 +119,8 @@ function matchesPrincipal(named: GrantPrincipal, existing: GrantPrincipal, remov
     case "github":
       return (
         existing.kind === named.kind &&
-        existing.repository === named.repository &&
+        (existing.repositoryId ?? existing.repository) === (named.repositoryId ?? named.repository) &&
+        (removing || existing.repositoryId === named.repositoryId) &&
         (existing.workflow === named.workflow || (removing && named.workflow === undefined)) &&
         (existing.branch === named.branch || (removing && named.branch === undefined)) &&
         (existing.event === named.event || (removing && named.event === undefined))

@@ -94,10 +94,11 @@ test("rejects invalid watchers and sync entries, and distinguishes an absent reg
     400,
     "invalid_request",
   );
-  const many = Object.fromEntries(Array.from({ length: 33 }, (_, index) => [`w${index}`, { tail: "dev" }]));
-  await error(call(app, "POST", "/watchers", { watch: many }), 400, "bad_watcher");
+  const many = Object.fromEntries(Array.from({ length: 64 }, (_, index) => [`w${index}`, { tail: "dev" }]));
+  await error(call(app, "POST", "/watchers", { watch: { ...many, extra: { tail: "dev" } } }), 400, "too_many_watchers");
   await error(call(app, "POST", "/watchers", { watch, sync: [{ key: "s", platform: "fixture" }] }), 403, "forbidden");
   await error(call(app, "GET", pullPath), 404, "no_registration");
+  expect((await call(app, "POST", "/watchers", { watch: many })).status).toBe(200);
 });
 
 test("registering the same watchers in a different order leaves the event head unchanged", async () => {

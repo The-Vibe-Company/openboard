@@ -12,7 +12,7 @@ export function principalFlags(principal: GrantPrincipal): string {
       return `--project ${principal.name ?? principal.projectId} --environment ${principal.environments.join(",")}`;
     case "github":
       return [
-        `--github ${principal.repository}`,
+        `--github ${principal.repositoryId ?? principal.repository}`,
         ...(principal.workflow !== undefined ? [`--workflow ${workflowName(principal.workflow)}`] : []),
         ...(principal.branch !== undefined ? [`--git-branch ${principal.branch}`] : []),
         ...(principal.event !== undefined ? [`--event ${principal.event}`] : []),

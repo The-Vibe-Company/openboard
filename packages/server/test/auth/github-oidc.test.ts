@@ -77,6 +77,43 @@ async function expectError(label: string, response: Response, status: number, co
   process.stdout.write(`${label} -> ${response.status} ${error.code}\n`);
 }
 
+test.each([{}, { workflow: "ci.yml", branch: "refs/heads/main", event: "push" }])(
+  "repository IDs match the signed workload independently of its repository name: %j",
+  async (filters) => {
+    const app = makeApp({ resolveHost, schedule, fetch: async ({ url }) => issuerResponse(url) });
+    try {
+      const id = await grant(app, "123456", ["post"], filters);
+      const instance = firstInstance(app);
+      const renamed = {
+        repository: "acme/renamed",
+        workflow_ref: "acme/renamed/.github/workflows/ci.yml@refs/heads/main",
+      };
+      expect((await post(instance, await token(renamed))).status).toBe(201);
+      await expectError(
+        "different repository ID",
+        await post(instance, await token({ ...renamed, repository_id: "654321" })),
+        403,
+        "forbidden",
+      );
+      if ("event" in filters) {
+        await expectError(
+          "different event",
+          await post(instance, await token({ ...renamed, event_name: "workflow_dispatch" })),
+          403,
+          "forbidden",
+        );
+      }
+      const query = new URLSearchParams({ channel: "ci/nightly", github: "123456" });
+      for (const [name, value] of Object.entries(filters)) query.set(name, value);
+      const explanation = await call(instance, "GET", `/grants/explain?${query}`);
+      expect(explanation.status).toBe(200);
+      expect(await explanation.json()).toMatchObject({ grants: [{ id }], can: ["post"] });
+    } finally {
+      await app.close();
+    }
+  },
+);
+
 async function checkIdentity(instance: Http, valid: string) {
   const me = await instance.fetch(request(valid, "/me"));
   expect(me.status).toBe(200);
@@ -235,7 +272,7 @@ test("OIDC grant mutations check current workload authority under the write lock
   try {
     const managerId = await grant(app, "acme/web", ["manage"]);
     const targetId = await grant(app, "acme/other", ["post"]);
-    const inFlight = request(await token(), `/grants/${targetId}`, "PATCH");
+    const inFlight = request(await token(), `/grants/${targetId}/update`, "POST");
     Object.defineProperty(inFlight, "text", {
       value: () => {
         started.resolve();

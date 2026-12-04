@@ -124,7 +124,7 @@ test("an organization admin lists, adds, edits, and revokes grants with live con
     // The form surfaces both the grant syntax and the corrected pattern.
     await grant.getByLabel("Permissions", { exact: true }).fill("Deploys/=read,post");
     const refused = page.waitForResponse(
-      (response) => response.url().endsWith(`/grants/${id}`) && response.request().method() === "PATCH",
+      (response) => response.url().endsWith(`/grants/${id}/update`) && response.request().method() === "POST",
     );
     await grant.getByRole("button", { name: "Save changes" }).click();
     const response = await refused;

@@ -6,7 +6,7 @@ import { defineOperation, Ref } from "../../operation.ts";
 export const updateGrant = defineOperation({
   name: "updateGrant",
   summary: "Change the principals or permissions of a grant.",
-  route: { method: "PATCH", path: "/grants/:id" },
+  route: { method: "POST", path: "/grants/:id/update" },
   scope: "board",
   invalidInputCode: "invalid_grant",
   input: {

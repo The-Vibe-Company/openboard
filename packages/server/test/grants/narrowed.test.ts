@@ -50,7 +50,7 @@ test("a connection capped out of ops/secret/ gets 403 forbidden on ops/ before a
     await made(await call(app, "POST", "/grants", { principals: [{ kind: "everyone" }], can: { "ops/secret/": [] } }));
     await forbidden(await send("POST", "/grants", outer));
     await forbidden(await send("POST", "/grants/batch", { grants: [outer] }));
-    await forbidden(await send("PATCH", path, { can: { "ops/ci/": ["read"] } }));
+    await forbidden(await send("POST", `${path}/update`, { can: { "ops/ci/": ["read"] } }));
     await forbidden(await send("POST", `${path}/revoke`));
     const can: CanInput = { "ops/ci/": ["post"] };
     expect((await made(await send("POST", "/grants", { principals, can }))).can).toEqual(can);
@@ -71,7 +71,7 @@ test.each(["connection", "local owner"])(
       const explain = "/grants/explain?channel=work/inner";
       const send = narrowed(app, secret, "*=read,post");
       await forbidden(await send("POST", "/grants", draft));
-      await forbidden(await send("PATCH", path, { can: draft.can }));
+      await forbidden(await send("POST", `${path}/update`, { can: draft.can }));
       await forbidden(await send("POST", `${path}/revoke`));
       await forbidden(await send("GET", "/grants"));
       await forbidden(await send("GET", `${explain}&github=acme/repo`));
@@ -93,9 +93,9 @@ test("manage under work/inner/ allows create, update and revoke there and gets 4
     const path = `/grants/${grant.id}`;
     const outer = { "work/": ["read"] };
     await forbidden(await send("POST", "/grants", { principals, can: outer }));
-    await forbidden(await send("PATCH", path, { can: outer }));
+    await forbidden(await send("POST", `${path}/update`, { can: outer }));
     await forbidden(await send("GET", "/grants"));
-    await made(await send("PATCH", path, { can: { "work/inner/": ["post"] } }));
+    await made(await send("POST", `${path}/update`, { can: { "work/inner/": ["post"] } }));
     expect(await (await send("POST", `${path}/revoke`)).json()).toEqual({ revoked: true });
   } finally {
     await app.close();
@@ -106,7 +106,9 @@ test("a narrowed grant denial keeps underlying private pattern names out of the 
   const app = makeApp();
   try {
     const { secret, connection } = await directConnection(app);
-    await made(await call(app, "PATCH", `/grants/${connection.grant}`, { can: { "*": "all", "ops/private/": [] } }));
+    await made(
+      await call(app, "POST", `/grants/${connection.grant}/update`, { can: { "*": "all", "ops/private/": [] } }),
+    );
     const send = narrowed(app, secret, "*=read,post");
     const response = await send("POST", "/grants", { principals, can: { "ops/": ["read"] } });
     expect(response.status).toBe(403);

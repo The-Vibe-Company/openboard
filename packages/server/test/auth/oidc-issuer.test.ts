@@ -83,9 +83,10 @@ test("grant-named OIDC posts as issuer and subject and checks every named claim"
     await refusal(await post(app, await token({ project_id: 43 })), 403, "forbidden");
     process.stdout.write("Wrong subject and wrong project_id -> 403 forbidden each\n");
     const profiled = await post(app, await token(), "deploy");
-    const other = await post(app, await token({ sub: `${SUBJECT}+deploy` }));
     expect(await profiled.json()).toMatchObject({ message: { by: { actor: `${id}+deploy` } } });
-    expect(await other.json()).toMatchObject({ message: { by: { actor: `${id}%2Bdeploy` } } });
+    for (const suffix of ["+deploy", "]", " value", "\tvalue"]) {
+      await refusal(await post(app, await token({ sub: SUBJECT + suffix })), 401, "unauthorized");
+    }
     expect(reads).toEqual([DISCOVERY, JWKS]);
   } finally {
     await app.close();
@@ -110,14 +111,14 @@ test("OIDC rejects unsafe issuer URLs on create and update and caps distinct iss
       "https://[::1]",
     ]) {
       await refusal(await grant(app, issuer), 400, "invalid_grant");
-      await refusal(await call(app, "PATCH", `/grants/${id}`, { add: [named(issuer)] }), 400, "invalid_grant");
+      await refusal(await call(app, "POST", `/grants/${id}/update`, { add: [named(issuer)] }), 400, "invalid_grant");
     }
     const seven = Array.from({ length: 7 }, (_, i) => `https://issuer${i}.example`);
     expect((await grant(app, ...seven)).status).toBe(200);
     expect((await grant(app, ISSUER)).status).toBe(200);
     await refusal(await grant(app, "https://ninth.example"), 400, "invalid_grant");
     await refusal(
-      await call(app, "PATCH", `/grants/${id}`, { add: [named("https://ninth.example")] }),
+      await call(app, "POST", `/grants/${id}/update`, { add: [named("https://ninth.example")] }),
       400,
       "invalid_grant",
     );

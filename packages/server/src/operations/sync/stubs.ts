@@ -25,6 +25,10 @@ import type { BoardContext, Handler } from "../index.ts";
  * (docs/protocol.md "Sync (deferred)"), so an upstream client takes its "no sync here" path instead of a wrong URL.
  */
 
+export function noManagedSync(): never {
+  throw new BoardError("no_managed_sync", "this board runs no managed syncs");
+}
+
 /**
  * The message `id` names, read through the scoped view first, so a missing one (or one of another board) answers
  * 404 `message_not_found` before anything about sync, as `GET /messages/:id` does. The access check already hid a

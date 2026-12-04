@@ -256,7 +256,8 @@ options; people now have accounts, organizations, memberships, invitations.
   sync's record routes answer 403 `forbidden`; the conformance kit then skips
   every sync check ("this token can't register a sync here",
   `registerSync()` in `src/conformance/index.ts`) except `noSync` read-back,
-  which passes.
+  which passes. The managed sync routes at `/syncs` and `/syncs/:id/remove`
+  answer 501 `no_managed_sync`.
 - **Consequence.** The task check "an edit of the root by someone else blocks
   it" is skipped by the kit (it imports via sync); we implement and test the
   behaviour ourselves.
