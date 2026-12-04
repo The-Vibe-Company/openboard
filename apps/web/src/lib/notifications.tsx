@@ -91,8 +91,10 @@ export function isMentionForPerson(message: MentionMessage, person: Pick<Person,
       (Boolean(handle) && m.written.replace(/^@/, "").toLowerCase() === handle),
   );
   if (inMetadata) return true;
+  const plain = stripCode(message.text);
+  if (plain.includes(`@[${person.principal}]`)) return true;
   if (!handle) return false;
-  return new RegExp(`(?<![a-zA-Z0-9._-])@${escapeRegExp(handle)}(?![a-zA-Z0-9._-])`, "i").test(stripCode(message.text));
+  return new RegExp(`(?<![a-zA-Z0-9._-])@${escapeRegExp(handle)}(?![a-zA-Z0-9._-])`, "i").test(plain);
 }
 
 export function notifyMentionEvent(

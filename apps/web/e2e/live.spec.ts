@@ -191,27 +191,31 @@ function installMockNotification(page: Page) {
     window.focus = () => {
       state.focused += 1;
     };
-    class MockNotification {
-      static get permission() {
-        return perm;
-      }
-      static async requestPermission() {
+    function MockNotification(
+      this: { onclick: (() => void) | null; close: () => void },
+      title: string,
+      opts?: NotificationOptions,
+    ) {
+      const rec = { title, body: opts?.body ?? "", closed: false, onclick: null as (() => void) | null };
+      state.shown.push(rec);
+      Object.defineProperty(this, "onclick", {
+        get: () => rec.onclick,
+        set: (fn: (() => void) | null) => {
+          rec.onclick = fn;
+        },
+      });
+      this.close = () => {
+        rec.closed = true;
+      };
+    }
+    Object.defineProperty(MockNotification, "permission", { get: () => perm });
+    Object.assign(MockNotification, {
+      requestPermission: async () => {
         state.requests += 1;
         perm = "granted";
         return perm;
-      }
-      private readonly rec: (typeof state.shown)[number];
-      constructor(title: string, opts?: NotificationOptions) {
-        this.rec = { title, body: opts?.body ?? "", closed: false, onclick: null };
-        state.shown.push(this.rec);
-      }
-      set onclick(fn: (() => void) | null) {
-        this.rec.onclick = fn;
-      }
-      close() {
-        this.rec.closed = true;
-      }
-    }
+      },
+    });
     Object.defineProperty(window, "Notification", { configurable: true, value: MockNotification });
     (window as unknown as Record<string, unknown>).__obNotify = state;
   });
