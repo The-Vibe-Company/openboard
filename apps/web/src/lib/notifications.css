@@ -1,0 +1,27 @@
+@keyframes reply-highlight-pulse {
+  0% {
+    background: var(--accent-soft);
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+  70% {
+    background: var(--accent-soft);
+    box-shadow: 0 0 0 2px transparent;
+  }
+  100% {
+    background: transparent;
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.reply-highlight {
+  border-radius: var(--radius-control);
+  animation: reply-highlight-pulse 2.5s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reply-highlight {
+    animation: none;
+    background: var(--accent-soft);
+    outline: 2px solid var(--accent);
+  }
+}

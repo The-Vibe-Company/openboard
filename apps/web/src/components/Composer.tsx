@@ -4,6 +4,7 @@ import type { ChangeEvent, FormEvent, ReactNode } from "react";
 import { type Ref, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { sessionQuery } from "../api/session.ts";
+import { MentionAlertsButton } from "../lib/notifications.tsx";
 import { Button, Input, PaperclipIcon, TagIcon, Textarea, XIcon } from "../ui/index.ts";
 import { type Board, onComposerKeyDown, type Uploaded, useComposerFiles, useDraftText } from "./ComposerHelpers.ts";
 import { SendLaterButton, SendLaterPopover } from "./SendLaterPopover.tsx";
@@ -11,7 +12,6 @@ import "./Composer.css";
 
 export type ComposerDraft = { text: string; id: string; attachments?: string[]; labels?: Record<string, string> };
 export type TaskComposerDraft = ComposerDraft & { needs?: string[] };
-
 type ComposerProps = {
   ref?: Ref<HTMLFormElement>;
   board?: Board;
@@ -371,7 +371,12 @@ function ComposerFooter({
         >
           <TagIcon width={14} height={14} /> Labels
         </button>
-        {hasBoard && !isTask && <SendLaterButton {...sendLater} disabled={pending || uploading || !canAttach} />}
+        {hasBoard && !isTask && (
+          <>
+            <SendLaterButton {...sendLater} disabled={pending || uploading || !canAttach} />
+            <MentionAlertsButton />
+          </>
+        )}
       </div>
       <span className="composer-hint">⌘↵ to {isTask ? "create" : "post"}</span>
       <Button type="submit" pending={pending} disabled={uploading || !canSubmit}>

@@ -9,6 +9,7 @@ import { type ThreadMessage, threadErrorText, threadQuery } from "../../../../ap
 import { Composer, type ComposerDraft } from "../../../../components/Composer.tsx";
 import { MessageView } from "../../../../components/MessageView.tsx";
 import { TaskState } from "../../../../components/TaskState.tsx";
+import { useReplyHighlight } from "../../../../lib/notifications.tsx";
 import { markdownPreview } from "../../../../markdown.ts";
 import { Badge, Button, ClockIcon } from "../../../../ui/index.ts";
 
@@ -184,9 +185,10 @@ function ThreadMessages({
   loadOlder?: () => void;
   loading: boolean;
 }) {
+  const highlightedId = useReplyHighlight(root.id, replies);
   return (
     <ol className="thread-messages" aria-label="Thread messages">
-      <li id={`reply-${root.id}`}>
+      <li id={`reply-${root.id}`} className={highlightedId === root.id ? "reply-highlight" : undefined}>
         <MessageView message={root} board={board} principal={principal} csrf={csrf} />
       </li>
       {loadOlder && (
@@ -197,7 +199,11 @@ function ThreadMessages({
         </li>
       )}
       {replies.map((message) => (
-        <li key={message.id} id={`reply-${message.id}`}>
+        <li
+          key={message.id}
+          id={`reply-${message.id}`}
+          className={highlightedId === message.id ? "reply-highlight" : undefined}
+        >
           <MessageView message={message} board={board} principal={principal} csrf={csrf} />
         </li>
       ))}
