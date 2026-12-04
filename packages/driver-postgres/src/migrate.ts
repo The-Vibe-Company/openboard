@@ -11,8 +11,10 @@ export const MIGRATION_LOCK = 0x6f70656e626f6172n;
 
 /** How long one lock attempt waits before it retries in a new statement (see `lockFor`). */
 const LOCK_ATTEMPT = "100ms";
-/** Upper bound on lock retries (~5 minutes at 100ms each) so a stuck lock cannot spin forever. */
-const MAX_LOCK_ATTEMPTS = 3_000;
+const LOCK_RETRY_DELAY_MS = 25;
+/** Upper bound on lock retries (~5 minutes including the delay). */
+const MAX_LOCK_ATTEMPTS = 2_400;
+const MAX_DDL_ATTEMPTS = 1_500;
 
 async function applied(sql: SQL, version: number): Promise<boolean> {
   const rows = await sql`SELECT version FROM schema_migrations WHERE version = ${version}`;
@@ -82,7 +84,7 @@ async function migrateTransaction(
         return true;
       });
     } catch (error) {
-      if (!taskProjectionDdl || (error as { errno?: unknown }).errno !== "55P03" || attempt >= MAX_LOCK_ATTEMPTS / 2) {
+      if (!taskProjectionDdl || (error as { errno?: unknown }).errno !== "55P03" || attempt >= MAX_DDL_ATTEMPTS) {
         throw error;
       }
       await sql`SELECT pg_sleep(0.1)`;
@@ -93,9 +95,10 @@ async function migrateTransaction(
 /**
  * Takes the migration lock on `session`. A waiting `pg_advisory_lock` statement holds a snapshot, which a
  * concurrent `CREATE INDEX CONCURRENTLY` in the holder's session waits out: a deadlock. Each attempt is therefore
- * bounded by `lock_timeout`, well under `deadlock_timeout`, and retried in a new statement until the lock is free.
+ * bounded by `lock_timeout`, well under `deadlock_timeout`. Pause outside the database before retrying
+ * so the index builder can advance without immediately meeting another waiting snapshot.
  */
-async function lockFor(session: SQL): Promise<void> {
+async function lockFor(session: SQL, pause: (ms: number) => Promise<void>): Promise<void> {
   await session`SELECT set_config('lock_timeout', ${LOCK_ATTEMPT}, false)`;
   const reset = () => session`RESET lock_timeout`;
   try {
@@ -108,6 +111,7 @@ async function lockFor(session: SQL): Promise<void> {
         if (attempt + 1 === MAX_LOCK_ATTEMPTS) {
           throw new Error("Timed out waiting for the Postgres migration lock");
         }
+        await pause(LOCK_RETRY_DELAY_MS);
       }
     }
   } catch (error) {
@@ -122,11 +126,16 @@ async function lockFor(session: SQL): Promise<void> {
  * whole run, the one session lock the failover rules allow (docs/architecture.md "Upgrade path to a failover
  * database"). A second migrator waits, then finds the schema current.
  */
-export async function migrateLocked(sql: SQL, now: number, onApplied?: (name: string) => void): Promise<string[]> {
+export async function migrateLocked(
+  sql: SQL,
+  now: number,
+  onApplied?: (name: string) => void,
+  pause: (ms: number) => Promise<void> = Bun.sleep,
+): Promise<string[]> {
   const session = await sql.reserve();
   const unlock = () => session`SELECT pg_advisory_unlock(${MIGRATION_LOCK})`;
   try {
-    await lockFor(session);
+    await lockFor(session, pause);
     let appliedNames: string[];
     try {
       appliedNames = await migrate(session, now, onApplied);
