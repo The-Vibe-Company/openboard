@@ -96,7 +96,7 @@ export function SendLaterPopover(p: {
               placeholder={ph}
               value={f[k]}
               disabled={busy || (k === "inDuration" && Boolean(f.atLocal.trim())) || (k === "times" && !f.every.trim())}
-              onChange={(e) => setF((c) => ({ ...c, [k]: e.currentTarget.value }))}
+              onChange={({ currentTarget: { value } }) => setF((c) => ({ ...c, [k]: value }))}
             />
           </div>
         ))}
