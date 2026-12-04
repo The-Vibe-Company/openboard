@@ -32,7 +32,7 @@ async function expectMessages(messages: Locator, posted: readonly ThreadMessage[
     await expect(time).not.toBeEmpty();
   }
   await expect(messages.first().getByRole("list", { name: "Labels" })).toHaveText("status=ready");
-  await expect(messages.first().getByRole("list", { name: "Reactions" })).toHaveText("eyes 1");
+  await expect(messages.first().getByRole("list", { name: "Reactions" })).toHaveText("👀 1");
   await expect(messages.nth(2).getByText("edited", { exact: true })).toBeVisible();
   await expect(messages.nth(3).getByText("Before deletion")).toHaveCount(0);
 }
@@ -84,10 +84,13 @@ test("a member opens a thread from its row and returns to the same channel scrol
     await expect(title).toHaveCSS("outline-style", "none");
     await expect(title.locator("*")).toHaveCount(0);
     await page.keyboard.press("Tab");
+    const messages = page.getByRole("list", { name: "Thread messages" }).getByRole("article");
+    await expect(messages.first().getByRole("button", { name: "Add reaction" })).toBeFocused();
+    await messages.last().getByRole("button", { name: "Copy ID" }).focus();
+    await page.keyboard.press("Tab");
     const composer = page.getByRole("textbox", { name: "Message" });
     await expect(composer).toBeFocused();
     await expect(composer).toHaveCSS("outline-style", "solid");
-    const messages = page.getByRole("list", { name: "Thread messages" }).getByRole("article");
     await expectMessages(messages, [root, first, second, third]);
 
     // Expire the unobserved channel query to exercise restoration after a refetch.
@@ -161,7 +164,7 @@ test("long threads bound live reads, memoize reply Markdown, and expose older re
     await watched.hover();
     await watched.getByRole("button", { name: "Add reaction" }).click();
     await watched.getByRole("button", { name: "React with eyes" }).click();
-    await expect(page.getByRole("button", { name: "eyes 1" })).toBeVisible();
+    await expect(watched.getByRole("button", { name: /^eyes,/ })).toHaveText("👀 1");
     expect(await parses()).toBe(initialParses);
     expect(reads.length).toBeGreaterThanOrEqual(3);
     expect(new Set(reads)).toEqual(new Set(["51"]));

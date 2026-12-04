@@ -35,6 +35,12 @@ test("the thread shows formatted Markdown and displays script tags as text", asy
         "```",
         "",
         script,
+        "",
+        "Result | Status",
+        "--- | ---",
+        "Build | ~~Pending~~",
+        "",
+        "> Review by @ada",
       ].join("\n"),
     });
 
@@ -66,7 +72,10 @@ test("the thread shows formatted Markdown and displays script tags as text", asy
     await expect(article.getByRole("img", { name: "ada" })).toHaveText("A");
     await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
 
+    await expect(body.getByRole("table").getByRole("cell", { name: "Pending" })).toBeVisible();
+    await expect(body.locator("blockquote .message-mention")).toHaveText("@ada");
     await expectResponsiveThread(page, article);
+    await expectMessageActions(page, article, message.id, message.text);
     expect(dialogs).toEqual([]);
     expect(await page.evaluate(() => Reflect.get(window, "violations"))).toEqual([]);
   } finally {
@@ -118,4 +127,35 @@ async function expectResponsiveThread(page: Page, article: Locator) {
       });
     }
   }
+}
+
+async function expectMessageActions(page: Page, article: Locator, id: string, original: string) {
+  const addReaction = article.getByRole("button", { name: "Add reaction" });
+  await addReaction.click();
+  await article.getByRole("button", { name: "React with white_check_mark" }).click();
+  const chip = article.getByRole("button", { name: /^check,/ });
+  await expect(chip).toHaveText("✅ 1");
+  await expect(chip).toHaveAttribute("aria-pressed", "true");
+  await expect(chip).toHaveAttribute("title", "ada");
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await article.getByRole("button", { name: "Copy text" }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(original);
+  await page.keyboard.press("Tab");
+  const copyId = article.getByRole("button", { name: "Copy ID" });
+  await expect(copyId).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(`#${id}`);
+  const edit = article.getByRole("button", { name: "Edit message" });
+  const field = article.getByRole("textbox", { name: "Edit message text" });
+  await edit.press("Enter");
+  await expect(field).toBeFocused();
+  await field.fill("Discard this draft");
+  await field.press("Escape");
+  await expect(edit).toBeFocused();
+  await expect(article.getByRole("table")).toBeVisible();
+  await edit.press("Enter");
+  await field.fill("Saved");
+  await field.press("Enter");
+  await expect(article.locator(".thread-message-text")).toHaveText("Saved");
+  await expect(edit).toBeFocused();
 }

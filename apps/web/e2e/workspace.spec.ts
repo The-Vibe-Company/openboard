@@ -83,7 +83,7 @@ async function checkTaskAndMessageActions(page: Page, origin: string, msgId: str
   await firstMsg.hover();
   await firstMsg.getByRole("button", { name: "Add reaction" }).click();
   await firstMsg.getByRole("button", { name: "React with rocket" }).click();
-  await expect(firstMsg.getByRole("list", { name: "Reactions" })).toContainText("rocket 1");
+  await expect(firstMsg.getByRole("list", { name: "Reactions" })).toContainText("🚀 1");
 
   await firstMsg.getByRole("button", { name: "Manage labels" }).click();
   await firstMsg.getByLabel("Label key").fill("stage");
