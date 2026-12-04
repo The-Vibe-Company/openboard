@@ -397,16 +397,24 @@ CREATE INDEX events_channel ON events (board_id, channel, id) WHERE channel IS N
 CREATE INDEX events_connection ON events (board_id, principal, id) WHERE principal LIKE 'ob:conn:%';
 CREATE INDEX events_actor_sightings ON events (board_id, actor, id) WHERE type = 'actor.seen' AND visibility = 1;
 CREATE INDEX events_actor_sightings_age ON events (board_id, at, id) WHERE type = 'actor.seen' AND visibility = 1;
+CREATE INDEX events_task_renewals ON events (board_id, thread, id) WHERE type = 'task.renewed' AND visibility = 0;
+CREATE INDEX events_task_renewals_age ON events (board_id, at, id) WHERE type = 'task.renewed' AND visibility = 0;
 ```
 
 - Append only: no `UPDATE` or `DELETE` on `events` except the organization
-  hard-delete job and event-log compaction. Compaction deletes only `actor.seen`
-  bookkeeping (`visibility = 1`) strictly older than 30 days, keeping the first
-  and latest sighting per actor by event ID. It deletes bounded batches without
+  hard-delete job and event-log compaction. Compaction deletes intermediate
+  `actor.seen` bookkeeping (`visibility = 1`), keeping the first and latest
+  sighting per actor by event ID. It also deletes `task.renewed` events
+  (`visibility = 0`) superseded by a later renewal or a completed, failed or
+  canceled task state. The latest renewal of a claimed task stays in the log.
+  Both policies apply strictly after 30 days and delete bounded batches without
   the board lock. With a backup bucket configured, it deletes only positions at
   or below the board's durable shipping watermark. Pending daily usage rollups
-  retain their input rows. Positions and cursors stay
-  stable across gaps.
+  retain their input rows. Task lifecycle transitions and audit events are
+  preserved. Renewals referenced by pending watcher matches or retained
+  deliveries for existing webhooks stay in the log, as does each agent's last
+  activity event per board and UTC day for late usage accounting. Positions and
+  cursors stay stable across gaps.
 - Upstream event types keep upstream payloads; server-only fields (the claim
   token hash, a schedule creator's facts) are stripped by views.
 - Audit events (`visibility = 2`) record board configuration: grants,

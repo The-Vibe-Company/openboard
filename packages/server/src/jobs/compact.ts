@@ -6,7 +6,12 @@ const retention = 30 * 86_400_000;
 const interval = 60_000;
 const windowsPerWake = 32;
 
-export function compactOnActivity(platform: PlatformView, deps: Deps, requiresShipping: boolean, signal: AbortSignal) {
+export function compactOnActivity(
+  platform: Pick<PlatformView, "compactionBoards" | "compactActorSightings" | "compactTaskRenewals">,
+  deps: Pick<Deps, "now" | "log">,
+  requiresShipping: boolean,
+  signal: AbortSignal,
+) {
   let next = deps.now() + interval;
   let running: Promise<void> | undefined;
   let closed = false;
@@ -14,6 +19,7 @@ export function compactOnActivity(platform: PlatformView, deps: Deps, requiresSh
   let boards: readonly BoardKeys[] = [];
   let cursor: CompactionCursor | undefined;
   let cutoff = 0;
+  let compactingRenewals = false;
   const stopped = () => closed || signal.aborted;
 
   async function compact(now: number) {
@@ -27,7 +33,9 @@ export function compactOnActivity(platform: PlatformView, deps: Deps, requiresSh
       if (!keys) return;
       if (!cursor) cutoff = now - retention;
       try {
-        const result = await platform.compactActorSightings(keys, cutoff, requiresShipping, cursor);
+        const result = compactingRenewals
+          ? await platform.compactTaskRenewals(keys, cutoff, requiresShipping, cursor)
+          : await platform.compactActorSightings(keys, cutoff, requiresShipping, cursor);
         if (result.next) {
           cursor = result.next;
           continue;
@@ -35,9 +43,12 @@ export function compactOnActivity(platform: PlatformView, deps: Deps, requiresSh
       } catch (error) {
         deps.log.error("board event log compaction failed", { boardId: keys.boardId, error: errorMessage(error) });
       }
-      afterBoard = keys.boardId;
-      boards = boards.slice(1);
       cursor = undefined;
+      if (compactingRenewals) {
+        afterBoard = keys.boardId;
+        boards = boards.slice(1);
+      }
+      compactingRenewals = !compactingRenewals;
     }
   }
 

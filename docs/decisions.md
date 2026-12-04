@@ -1342,3 +1342,11 @@ first replayed event that references it.
   ranges. Replay validates the gzip checksum, NDJSON framing and strictly
   increasing event IDs within each range, and rejects missing ranges.
   Use this release or newer to read sparse backups and exports.
+- **Extension (OpenBoard #18140).** The same retention, shipping and usage
+  safeguards apply to `task.renewed` events with visibility 0. A later renewal
+  replaces the task's lease deadline and message view. Completion, failure and
+  cancellation clear the lease and replace the view. Preserving those events
+  keeps task and message projections identical after a full replay.
+  Keep renewals that pending watcher matches or retained deliveries for
+  existing webhooks reference. Keep the last activity event for each agent per board and UTC
+  day so a late write cannot count that agent twice.
