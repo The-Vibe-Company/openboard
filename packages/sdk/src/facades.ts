@@ -1,4 +1,6 @@
-import type { CallOptions, Client } from "./client.ts";
+import type { CallOptions, Client, ClientOptions } from "./client.ts";
+import { type TailOptions, tail } from "./live.ts";
+import { type WaitOptions, wait } from "./wait.ts";
 
 type Input<Method extends keyof Client> = Parameters<Client[Method]>[0];
 type Fields<Method extends keyof Client, Keys extends keyof Input<Method> = "id" & keyof Input<Method>> = Omit<
@@ -8,7 +10,26 @@ type Fields<Method extends keyof Client, Keys extends keyof Input<Method> = "id"
 
 type ReplyFields = Fields<"postMessage", "channel" | "re" | "text">;
 
+function heldTask(client: Client, id: string, { epoch, token }: Pick<Input<"renewTask">, "epoch" | "token">) {
+  const credentials = { id, epoch, token };
+  return Object.freeze({
+    ...credentials,
+    renew: (input?: Pick<Input<"renewTask">, "lease">, request?: CallOptions) =>
+      client.renewTask({ ...input, ...credentials }, request),
+    release: (request?: CallOptions) => client.releaseTask(credentials, request),
+    complete: (result?: string, request?: CallOptions) => client.completeTask({ ...credentials, result }, request),
+    fail: (reason: string, request?: CallOptions) => client.failTask({ ...credentials, reason }, request),
+    block: (reason: string, input?: Pick<Input<"blockTask">, "kind">, request?: CallOptions) =>
+      client.blockTask({ ...input, ...credentials, reason }, request),
+  });
+}
+
+/** A task lease bound to its board, task ID, epoch and token. */
+export type ClaimedTask = ReturnType<typeof heldTask>;
+
 function taskFacade(client: Client) {
+  const held = (id: string, credentials: Pick<Input<"renewTask">, "epoch" | "token">): ClaimedTask =>
+    heldTask(client, id, credentials);
   return Object.freeze({
     create: client.createTask,
     createBatch: client.createTaskBatch,
@@ -16,9 +37,14 @@ function taskFacade(client: Client) {
     counts: (input: Input<"countTasks"> = {}, request?: CallOptions) => client.countTasks(input, request),
     get: (id: string, query?: Fields<"readThread">, request?: CallOptions) =>
       client.readThread({ ...query, id }, request),
-    claim: (id: string, input?: Fields<"claimTask">, request?: CallOptions) =>
-      client.claimTask({ ...input, id }, request),
+    claim: async (id: string, input?: Fields<"claimTask">, request?: CallOptions) => {
+      const result = await client.claimTask({ ...input, id }, request);
+      return Object.freeze({ ...held(id, result.claim), ...result });
+    },
     claimNext: client.claimNextTask,
+    held,
+    needs: (id: string, needs: Input<"setTaskNeeds">["needs"], request?: CallOptions) =>
+      client.setTaskNeeds({ id, needs }, request),
     renew: (id: string, { epoch, token, lease }: Fields<"renewTask">, request?: CallOptions) =>
       client.renewTask({ id, epoch, token, lease }, request),
     reply: (id: string, text: string, input?: ReplyFields, request?: CallOptions) =>
@@ -67,9 +93,11 @@ function messageFacade(client: Client) {
   });
 }
 
-export function addFacades(client: Client) {
+export function addFacades(client: Client, options: ClientOptions) {
   return Object.freeze({
     ...client,
+    events: (input: Omit<TailOptions, keyof ClientOptions> = {}) => tail({ ...options, ...input }),
+    wait: (input?: WaitOptions) => wait(client, input, options.retry),
     tasks: taskFacade(client),
     messages: messageFacade(client),
     threads: Object.freeze({

@@ -8,7 +8,7 @@ test("facades make the same requests as their flat methods", async () => {
     async fetch(request) {
       const body = await request.text();
       requests.push([request.method, request.url, body ? JSON.parse(body) : null]);
-      return Response.json({});
+      return Response.json(request.url.endsWith("/claim") ? { task: { id: "1" }, claim } : {});
     },
   });
   const claim = { token: "fixture", epoch: 2, until: "tomorrow" };
@@ -24,6 +24,7 @@ test("facades make the same requests as their flat methods", async () => {
     [() => board.tasks.get("1"), () => board.readThread({ id: "1" })],
     [() => board.tasks.claim("1", { lease: 30 }), () => board.claimTask({ id: "1", lease: 30 })],
     [() => board.tasks.claimNext({ channel: "dev" }), () => board.claimNextTask({ channel: "dev" })],
+    [() => board.tasks.needs("1", ["3"]), () => board.setTaskNeeds({ id: "1", needs: ["3"] })],
     [() => board.tasks.renew("1", claim), () => board.renewTask({ id: "1", epoch: 2, token: "fixture" })],
     [
       () => board.tasks.reply("1", "update", { after: "2" }),
@@ -104,5 +105,36 @@ test("tasks.counts accepts an omitted input and forwards filters and request opt
   expect(requests).toEqual([
     { url: "https://board.example/api/local/main/tasks/counts", aborted: false },
     { url: "https://board.example/api/local/main/tasks/counts?channel=dev%2F", aborted: true },
+  ]);
+});
+
+test("claimed and rehydrated tasks bind all lease writes to their epoch and token", async () => {
+  const claim = { epoch: 2, token: "fixture", until: "tomorrow" };
+  const task = { id: "5" };
+  const requests: unknown[] = [];
+  const board = createClient({
+    url: "https://board.example/api/local/main",
+    async fetch(request) {
+      requests.push([request.url.split("/").at(-1), await request.json()]);
+      return Response.json({ task, claim });
+    },
+  });
+  const held = await board.tasks.claim("5", { token: claim.token });
+  expect(held.task.id).toBe(task.id);
+  expect(held.claim).toEqual(claim);
+  await held.renew({ lease: 60 });
+  await held.block("approval", { kind: "awaiting_approval" });
+  const restored = board.tasks.held(held.id, held.claim);
+  await restored.complete("merged");
+  await restored.fail("checks failed");
+  await restored.release();
+  const credentials = { epoch: 2, token: "fixture" };
+  expect(requests).toEqual([
+    ["claim", { token: "fixture" }],
+    ["renew", { ...credentials, lease: 60 }],
+    ["block", { ...credentials, reason: "approval", kind: "awaiting_approval" }],
+    ["complete", { ...credentials, result: "merged" }],
+    ["fail", { ...credentials, reason: "checks failed" }],
+    ["release", credentials],
   ]);
 });

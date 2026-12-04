@@ -1,6 +1,5 @@
 import {
   type Attachment,
-  BoardError,
   ERRORS,
   type InputOf,
   isErrorCode,
@@ -12,14 +11,17 @@ import {
   type postMessage,
   type receiveInboundEvent,
 } from "@openboard/contract";
+import { readCache } from "./cache.ts";
+import { BoardError, ResponseError } from "./errors.ts";
 import { addFacades } from "./facades.ts";
+import { canReplay, isTransient, type RetryDeps, retryDelayMs, sleep } from "./retry.ts";
 
 type Contracted = (typeof operations)[number];
 
 type UploadBytes = Uint8Array<ArrayBuffer> | ArrayBuffer | Blob;
 type UploadOptions = { readonly name: string; readonly type?: string };
 type PostInput = InputOf<typeof postMessage> & ({ text: string } | { attachments: [string, ...string[]] });
-export type CallOptions = { readonly signal?: AbortSignal };
+export type CallOptions = { readonly signal?: AbortSignal; readonly retry?: false };
 type SignedCallOptions = CallOptions & {
   readonly signed: {
     readonly headers: NonNullable<RequestInit["headers"]>;
@@ -52,6 +54,7 @@ export interface ClientOptions {
   /** `BOARD_PROFILE`: write as this profile of the token's principal, sent as `x-board-profile`. */
   readonly profile?: string;
   readonly fetch?: (request: Request) => Promise<Response>;
+  readonly retry?: RetryDeps;
 }
 
 const fieldsOf = (schema: { properties: object } | undefined) => new Set(Object.keys(schema?.properties ?? {}));
@@ -134,29 +137,24 @@ function isNextStep(value: unknown): value is NextStep {
   }
 }
 
-// The contract constrains server-side statuses. An SDK error records the actual HTTP response.
-export class ResponseError extends BoardError {
-  override readonly status: number;
-
-  constructor(status: number, ...args: ConstructorParameters<typeof BoardError>) {
-    super(...args);
-    this.status = status;
-  }
-}
-
 function errorFields(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 
 /** The board's answer, or its error envelope thrown as a `BoardError`. */
-export async function answerOf(response: Response, responseType?: Operation["responseType"]): Promise<unknown> {
+export async function answerOf(
+  response: Response,
+  responseType?: Operation["responseType"],
+  now = Date.now,
+  received?: (json: string) => void,
+): Promise<unknown> {
   if (response.ok && responseType !== undefined) {
     if (responseType === "application/octet-stream") return response;
     const mediaType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
     if (mediaType !== responseType)
-      throw new ResponseError(response.status, "remote_error", `the board did not answer with ${responseType}`);
+      throw new ResponseError(response, now, "remote_error", `the board did not answer with ${responseType}`);
     if (responseType === "application/gzip") {
-      if (!response.body) throw new ResponseError(response.status, "remote_error", "the board did not send an archive");
+      if (!response.body) throw new ResponseError(response, now, "remote_error", "the board did not send an archive");
       return response.body;
     }
     return response.text();
@@ -164,7 +162,8 @@ export async function answerOf(response: Response, responseType?: Operation["res
   const text = await response.text().catch((error: unknown) => {
     if (response.ok) throw error;
     throw new ResponseError(
-      response.status,
+      response,
+      now,
       "remote_error",
       `could not read the board's HTTP ${response.status} response`,
     );
@@ -175,17 +174,21 @@ export async function answerOf(response: Response, responseType?: Operation["res
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
     throw new ResponseError(
-      response.status,
+      response,
+      now,
       "remote_error",
       `the board answered ${response.status} with something that is not JSON`,
     );
   }
-  if (response.ok) return parsed;
+  if (response.ok) {
+    received?.(text);
+    return parsed;
+  }
   const body = errorFields(errorFields(parsed).error);
   const code = typeof body.code === "string" && isErrorCode(body.code) ? body.code : "remote_error";
   const message = typeof body.message === "string" ? body.message : `the board answered ${response.status}`;
   const [first, second] = Array.isArray(body.next) ? body.next.slice(0, 2).filter(isNextStep) : [];
-  throw new ResponseError(response.status, code, message, {
+  throw new ResponseError(response, now, code, message, {
     ...(typeof body.hint === "string" ? { hint: body.hint } : {}),
     ...(typeof body.reason === "string" && ERRORS[code].reasons.includes(body.reason) ? { reason: body.reason } : {}),
     ...(first === undefined ? {} : { next: second === undefined ? [first] : [first, second] }),
@@ -197,16 +200,66 @@ export async function reach(send: (request: Request) => Promise<Response>, reque
   try {
     return await send(request);
   } catch (error) {
+    request.signal.throwIfAborted();
     if (error instanceof BoardError) throw error;
     if (!(error instanceof TypeError || (error instanceof Error && "code" in error))) throw error;
     throw new BoardError("unreachable", `the board at ${new URL(request.url).origin} did not answer: ${error.message}`);
   }
 }
 
-/** A typed client of one board; it reads no environment and keeps no state between calls. */
-export function createClient(options: ClientOptions): BoardClient {
-  if (!URL.canParse(options.url)) throw new TypeError(`not a board URL: ${options.url}`);
-  const send = options.fetch ?? ((request: Request) => fetch(request));
+function operationCaller(options: ClientOptions, send: NonNullable<ClientOptions["fetch"]>) {
+  const cache = readCache();
+  const { now = Date.now, random = Math.random, sleep: pause = sleep } = options.retry ?? {};
+  return async (
+    operation: Operation,
+    input: Readonly<Record<string, unknown>>,
+    call?: CallOptions & Partial<SignedCallOptions>,
+  ) => {
+    const request = requestOf(operation, input, options, call?.signal, call?.signed);
+    const session = typeof window !== "undefined" && !request.headers.has("authorization");
+    const replayable = (!session || options.retry) && call?.retry !== false && canReplay(operation, input);
+    const cacheable = !session && operation.scope === "board" && request.method === "GET" && !operation.responseType;
+    for (let attempt = 0; ; attempt++) {
+      const cached = cacheable ? cache.get(request.url) : undefined;
+      const outgoing = replayable || cached ? request.clone() : request;
+      if (cached) outgoing.headers.set("if-none-match", cached.tag);
+      try {
+        let response = await reach(send, outgoing);
+        if (response.status === 304 && cached) {
+          if (!response.redirected) return JSON.parse(cached.json);
+          response = await reach(send, request.clone());
+        }
+        return await answerOf(
+          response,
+          operation.responseType,
+          now,
+          cacheable && !response.redirected ? (json) => cache.save(request.url, response, json) : undefined,
+        );
+      } catch (error) {
+        if (
+          !replayable ||
+          attempt >= 2 ||
+          request.signal.aborted ||
+          !(error instanceof ResponseError) ||
+          !isTransient(error)
+        )
+          throw error;
+        const retryAfter = (error.retryAfter ?? 0) * 1000;
+        // JavaScript timers cannot represent a larger delay.
+        if (retryAfter > 2_147_483_647) throw error;
+        await pause(Math.max(retryDelayMs(attempt, random), retryAfter), request.signal);
+        request.signal.throwIfAborted();
+      }
+    }
+  };
+}
+
+/** Construct a typed client with an isolated conditional read cache. */
+export function createClient({ url, token, csrf, profile, fetch: fetcher, retry }: ClientOptions): BoardClient {
+  if (!URL.canParse(url)) throw new TypeError(`not a board URL: ${url}`);
+  const send = fetcher ?? ((request: Request) => fetch(request));
+  const options = { url, token, csrf, profile, fetch: send, retry };
+  const call = operationCaller(options, send);
   const methods = operations.map((operation) => {
     if ("binary" in operation.input)
       return [
@@ -216,23 +269,16 @@ export function createClient(options: ClientOptions): BoardClient {
             send,
             requestOf(operation, {}, options, request.signal, undefined, { bytes, ...request }),
           );
-          return ((await answerOf(response)) as { attachment: Attachment }).attachment;
+          return ((await answerOf(response, undefined, options.retry?.now)) as { attachment: Attachment }).attachment;
         },
       ];
     if (operation.responseType === "application/octet-stream")
-      return [
-        operation.name,
-        async (id: string, request?: CallOptions) =>
-          answerOf(await reach(send, requestOf(operation, { id }, options, request?.signal)), operation.responseType),
-      ];
+      return [operation.name, async (id: string, request?: CallOptions) => call(operation, { id }, request)];
     return [
       operation.name,
       async (input: Readonly<Record<string, unknown>>, request?: CallOptions & Partial<SignedCallOptions>) =>
-        answerOf(
-          await reach(send, requestOf(operation, input, options, request?.signal, request?.signed)),
-          operation.responseType,
-        ),
+        call(operation, input, request),
     ];
   });
-  return addFacades(Object.fromEntries(methods) as Client);
+  return addFacades(Object.fromEntries(methods) as Client, options);
 }

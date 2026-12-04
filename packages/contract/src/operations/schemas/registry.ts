@@ -64,7 +64,7 @@ export const createSchema = defineOperation({
   access: { permission: "manage", channel: "any" },
   effects: { readOnly: false, idempotent: true, emits: ["ob.schema.registered"] },
   cli: false,
-  mcp: false,
+  mcp: { tool: "create_schema" },
   why: "The CLI reads a definition from a file or inline JSON. Registration is an administrative operation.",
   upstream: true,
 });
