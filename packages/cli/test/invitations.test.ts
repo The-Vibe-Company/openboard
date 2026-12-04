@@ -122,7 +122,15 @@ test("org invite revoke prints the result and reports used invitations without l
         { status: 409 },
       ),
     ),
-  ).toEqual({ code: 1, stdout: "", stderr: "error: invitation_used: this invitation was already accepted or revoked" });
+  ).toEqual({
+    code: 1,
+    stdout: "",
+    stderr: JSON.stringify({
+      status: 410,
+      reason: "invitation_used",
+      message: "this invitation was already accepted or revoked",
+    }),
+  });
 });
 
 test("members lists profile fields, roles and principals", async () => {

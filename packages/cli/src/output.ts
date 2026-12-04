@@ -3,6 +3,7 @@ import type {
   createChannel,
   getConnection,
   getWebhook,
+  listBoards,
   listChannels,
   listConnections,
   listInboundReceived,
@@ -83,22 +84,26 @@ class UnreachableReceiver extends BoardError {
 
 /** A board error followed by the board's recovery guidance when supplied. */
 export function printError(output: Output, error: BoardError, options: { json: boolean; boardCommand?: string }): void {
-  const next = GUIDED.has(error.code) ? error.next : undefined;
-  output.err(`error: ${error.code}: ${error.message}`);
+  if (options.json) {
+    const { status, reason = error.code, message, next, hint } = error;
+    output.err(JSON.stringify({ status, reason, message, next, hint }));
+    return;
+  }
+  const next = GUIDED.has(error.code) || error.code === "claim_lost" ? error.next : undefined;
+  output.err(`error: ${error.code}: ${terminalText(error.message)}`);
   if (error.reason) output.err(`reason: ${error.reason}`);
-  if (error.hint) output.err(error.hint);
+  if (error.hint) output.err(terminalText(error.hint));
   for (const step of next ?? []) {
     if (step.kind === "run" && step.argv.every((arg) => !/[\p{Cc}\p{Cf}]/u.test(arg))) {
       output.err(`next: ${step.argv.map(shellArg).join(" ")}`);
     }
   }
-  if (options.json) return;
   if (error.code === "unreachable") {
     const hint = error instanceof UnreachableReceiver ? `${networkChecks} for the webhook receiver.` : networkHint;
     output.err(`Next step: ${hint} Run ob doctor to check your board connection.`);
   }
   if (!options.boardCommand) return;
-  if (error.code === "claim_lost") {
+  if (error.code === "claim_lost" && !error.hint && !next?.length) {
     const next =
       options.boardCommand === "tasks block"
         ? "If you own the task, retry ob tasks block without the stale claim."
@@ -247,6 +252,10 @@ export const formats: Readonly<Record<string, (output: unknown, input: FormatInp
       return created ? `created ${channel.path}` : `${channel.path} already exists`;
     },
     getConnection: (output) => connectionText((output as OutputOf<typeof getConnection>).connection),
+    listBoards: (output) =>
+      (output as OutputOf<typeof listBoards>).boards
+        .map(({ slug, name }) => terminalLine(`${slug}  ${name}`))
+        .join("\n") || "no boards",
     listChannels: channelsText,
     listGrants: grantsText,
     listConnections: (output) => {

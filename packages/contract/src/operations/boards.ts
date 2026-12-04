@@ -17,9 +17,10 @@ export const listBoards = defineOperation({
   errors: ["unauthorized", "forbidden", "not_found"],
   access: { permission: "read", channel: "any" },
   effects: { readOnly: true, idempotent: true, emits: [] },
-  cli: false,
+  orgPersonalToken: "member",
+  cli: { command: ["boards"], args: [], implicit: ["org"] },
   mcp: false,
-  why,
+  why: "Board agents cannot enumerate the organization; use a personal login.",
   upstream: false,
 });
 

@@ -71,7 +71,13 @@ async function join(
 }
 
 function commands(id: string) {
-  return [["org", "invite", "--no-send"], ["org", "invitations"], ["org", "invite", "revoke", id], ["members"]];
+  return [
+    ["org", "invite", "--no-send"],
+    ["org", "invitations"],
+    ["org", "invite", "revoke", id],
+    ["members"],
+    ["boards"],
+  ];
 }
 
 test("the CLI manages invitations with an admin's device token and lists members with a member's token", async () => {
@@ -112,9 +118,9 @@ test("the CLI manages invitations with an admin's device token and lists members
     for (const { code, stdout, stderr } of denied) {
       expect(code).toBe(1);
       expect(stdout).toBe("");
-      expect(stderr).toContain("error: forbidden:");
+      expect(JSON.parse(stderr)).toMatchObject({ status: 403, reason: "forbidden" });
     }
-    const roster = await run(memberToken, "members");
+    const [roster, boards] = await Promise.all([run(memberToken, "members"), run(memberToken, "boards")]);
     expect(roster).toMatchObject({ code: 0, stderr: "" });
     const { members } = JSON.parse(roster.stdout) as OutputOf<typeof listMembers>;
     expect(Object.fromEntries(members.map(({ principal, role }) => [principal, role]))).toEqual({
@@ -122,6 +128,9 @@ test("the CLI manages invitations with an admin's device token and lists members
       [admin.principal]: "admin",
       [member.principal]: "member",
     });
+
+    expect(boards).toMatchObject({ code: 0, stderr: "" });
+    expect(JSON.parse(boards.stdout)).toMatchObject({ boards: [{ slug: "main" }] });
 
     const revoked = await run(adminToken, "org", "invite", "revoke", invitation.id);
     expect(revoked).toMatchObject({ code: 0, stderr: "" });
@@ -139,7 +148,7 @@ test("the CLI manages invitations with an admin's device token and lists members
   }
 });
 
-test("all four CLI operations reject real agent and wrong-org tokens", async () => {
+test("organization CLI operations reject real agent and wrong-org tokens", async () => {
   const { signIn, post, login, run, close } = fixture();
   try {
     const { headers } = await signIn("ada");
@@ -180,7 +189,7 @@ test("all four CLI operations reject real agent and wrong-org tokens", async () 
     ] as const) {
       const results = await Promise.all(commands(invitation.id).map((args) => run(token, ...args)));
       for (const result of results) {
-        expect(result.stderr).toContain(`error: ${error}:`);
+        expect(JSON.parse(result.stderr)).toMatchObject({ reason: error });
         expect(result.stderr.includes(token)).toBe(false);
         expect(result.code).toBe(1);
         expect(result.stdout).toBe("");

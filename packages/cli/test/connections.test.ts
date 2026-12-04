@@ -171,13 +171,21 @@ describe("ob connections rotate", () => {
     expect(lines.err).toEqual(["error: invalid_request: overlap 25h is longer than 24 hours"]);
   });
 
-  test("says the board may have rotated anyway when its answer is lost", async () => {
+  test.each([false, true])("says rotation may have landed with JSON mode %s", async (json) => {
     const file = join(dir, "new.secret");
     const fetch = async () => new Response("<html>bad gateway</html>", { status: 200 });
     const { lines, output } = capture();
-    const argv = ["connections", "rotate", connection.id, "--overlap", "10m", "--secret-file", file];
+    const argv = ["connections", "rotate", connection.id, "--secret-file", file, ...(json ? ["--json"] : [])];
     expect(await runCli(argv, env, { fetch, output })).toBe(1);
     expect(existsSync(file)).toBe(false);
+    if (json) {
+      expect(lines.err).toHaveLength(1);
+      expect(JSON.parse(lines.err[0] ?? "")).toMatchObject({
+        reason: "remote_error",
+        hint: expect.stringContaining("may have rotated"),
+      });
+      return;
+    }
     expect(lines.err[0]).toBe(
       `the board may have rotated ${connection.id} without answering its new secret: rotate it again`,
     );

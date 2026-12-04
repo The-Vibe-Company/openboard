@@ -2,6 +2,7 @@ import type { BoardError, Client } from "@the-vibe-company/openboard";
 import { withClaimStorage } from "../../claims.ts";
 import type { CommandContext } from "../index.ts";
 import { printClaim } from "./claim.ts";
+import { claimDiagnostic } from "./complete.ts";
 
 type RenewalOutcome = { answer: Awaited<ReturnType<Client["renewTask"]>>; epoch: number } | { error: BoardError };
 
@@ -11,9 +12,9 @@ export async function runRenewTask(ctx: CommandContext, input: RenewalInput): Pr
   const { actor } = await ctx.client.getMe({});
   const { BoardError } = await import("@the-vibe-company/openboard");
   const key = { boardUrl: ctx.boardUrl, actor, id: input.id };
-  const outcome = await withClaimStorage<RenewalOutcome>(ctx.home, async (read) => {
+  const outcome = await withClaimStorage<RenewalOutcome | null>(ctx.home, async (read) => {
     const claim = read(key);
-    if (!claim) throw new BoardError("claim_lost", `No saved claim for #${input.id}: claim it first.`);
+    if (!claim) return { result: null };
     const { epoch, token } = claim;
     const entry = { key, claim: null };
     try {
@@ -24,7 +25,9 @@ export async function runRenewTask(ctx: CommandContext, input: RenewalInput): Pr
       return { result: { error }, entry };
     }
   });
-  if ("error" in outcome) throw outcome.error;
+  if (!outcome)
+    throw await claimDiagnostic(ctx, input.id, new BoardError("claim_lost", `No saved claim for #${input.id}.`));
+  if ("error" in outcome) throw await claimDiagnostic(ctx, input.id, outcome.error);
   const { answer, epoch } = outcome;
   return printClaim(ctx, answer.task, { epoch, until: answer.until });
 }

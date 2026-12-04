@@ -151,7 +151,7 @@ test("ob tail keeps filters on both the --last request and the live stream", asy
 test.each([
   { args: ["--mentions"], mentions: "me", channel: null, warning: false },
   { args: ["--mentions", "dev"], mentions: "me", channel: "dev", warning: true },
-  { args: ["--mentions", "--json", "me"], mentions: "me", channel: "me", warning: true },
+  { args: ["--mentions", "--json", "me"], mentions: "me", channel: "me", warning: false },
   { args: ["--mentions=me"], mentions: "me", channel: null, warning: false },
   { args: ["--mentions=reader"], mentions: "reader", channel: null, warning: false },
   { args: ["--mentions", "--", "dev"], mentions: "me", channel: "dev", warning: false },

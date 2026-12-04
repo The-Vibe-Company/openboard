@@ -9,6 +9,7 @@ export interface CommandContext {
   readonly env: CliEnvironment;
   readonly home?: string;
   readonly boardUrl: string;
+  readonly urlOverride?: string;
   readonly now: () => number;
   readonly wait: (ms: number, signal?: AbortSignal) => Promise<void>;
   readonly timeoutSignal: (ms: number) => AbortSignal;

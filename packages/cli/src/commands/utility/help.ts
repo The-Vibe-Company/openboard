@@ -3,7 +3,7 @@ import { commandReference } from "../usage.ts";
 
 const GROUPS = [
   ["Quick start", ["start", "doctor", "login", "connect", "use", "whoami", "help"]],
-  ["Auth & boards", ["connections", "grants", "actors", "tokens"]],
+  ["Auth & boards", ["boards", "connections", "grants", "actors", "tokens"]],
   [
     "Messages & channels",
     [
@@ -66,7 +66,14 @@ export function showHelp(output: Output, words: readonly string[]): number {
     const options = entry.options.map(({ name, meaning }) => `  ${name}  ${meaning}`);
     output.out(entry.usage);
     output.out(entry.summary);
-    output.out([...(options.length ? ["", "Options:", ...options] : []), "", `Example: ${entry.example}`].join("\n"));
+    if (options.length) output.out(["", "Options:", ...options].join("\n"));
+    output.out(`
+Global options:
+  --json       Print structured output and errors.
+  --as <name>  Run as this profile.
+  --url <url>  Use this board URL for the command.
+
+Example: ${entry.example}`);
     return 0;
   }
   const sections = new Map<string, string[]>(GROUPS.map(([title]) => [title, []]));

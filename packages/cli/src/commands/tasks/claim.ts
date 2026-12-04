@@ -1,7 +1,8 @@
 import { BoardError } from "@openboard/contract";
 import type { Client } from "@the-vibe-company/openboard";
 import { withClaimStorage } from "../../claims.ts";
-import type { CommandContext } from "../index.ts";
+import { durationPart } from "../../duration.ts";
+import { type CommandContext, Misuse } from "../index.ts";
 
 type TaskAnswer = Awaited<ReturnType<Client["createTask"]>>;
 type QueueAnswer = Awaited<ReturnType<Client["claimNextTask"]>>;
@@ -25,10 +26,18 @@ export async function saveTaskClaim<T extends TaskAnswer | QueueAnswer>(
   );
 }
 
-export async function runClaimNext(ctx: CommandContext, input: Parameters<Client["claimNextTask"]>[0]) {
-  const { wait, ...query } = input;
-  if (wait !== undefined && (!Number.isFinite(wait) || wait < 0 || wait > 300)) {
-    throw new BoardError("invalid_request", "--wait must be from 0 to 300 seconds");
+export async function runClaimNext(ctx: CommandContext, input: Readonly<Record<string, unknown>>) {
+  if (typeof input.channel !== "string" || !input.channel)
+    throw new Misuse("use --ready <channel> or --channel <channel> to claim the next task");
+  const query = {
+    channel: input.channel,
+    label: input.label as string[] | undefined,
+    from: input.from as string[] | undefined,
+    lease: input.lease as number | undefined,
+  };
+  const wait = input.wait === undefined ? undefined : durationPart(String(input.wait), 1);
+  if (wait !== undefined && (!Number.isFinite(wait) || wait < 0 || wait > 86_400)) {
+    throw new BoardError("invalid_request", "--wait takes a duration from 0 seconds to 24 hours");
   }
   const result = await saveTaskClaim(
     ctx,
@@ -51,7 +60,7 @@ export async function runClaimNext(ctx: CommandContext, input: Parameters<Client
     Boolean(wait),
   );
   if (result.task && "claim" in result) return printClaim(ctx, result.task, result.claim);
-  ctx.output.out(ctx.json ? JSON.stringify({ task: null }) : `no ready task in ${input.channel}`);
+  ctx.output.out(ctx.json ? JSON.stringify({ task: null }) : `no ready task in ${query.channel}`);
   return 0;
 }
 
@@ -79,3 +88,9 @@ export function printClaim(
   );
   return 0;
 }
+
+export const claimOptions = {
+  next: "Claim the next ready task in --channel.",
+  ready: "Pick the next ready task in this channel.",
+  wait: "Wait in seconds or use a duration like 10m.",
+};

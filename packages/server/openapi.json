@@ -5908,6 +5908,9 @@
         "security": [
           {
             "sessionAuth": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "parameters": [

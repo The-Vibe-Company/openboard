@@ -5,6 +5,7 @@ import { handwrittenCommands } from "./reference/registry.ts";
 import type { Handwritten, Schema } from "./reference/types.ts";
 
 import { scheduleReference, schedulesReference } from "./schedule/index.ts";
+import { claimOptions } from "./tasks/claim.ts";
 import { runReference } from "./tasks/index.ts";
 
 type Contracted = (typeof operations)[number];
@@ -347,7 +348,7 @@ function referenceOf(command: CommandMetadata): CommandReference {
         "Lease length in integer seconds or as a duration such as 30s, 15m, or 1h. The server accepts 30 to 3600 seconds and defaults to 900.",
     }),
     ...(derived?.name === "completeTask" && { claim: "Use a saved claim or acquire one, lifting a hold if blocked." }),
-    ...(derived?.name === "claimTask" && { next: "Claim the next ready task in --channel." }),
+    ...(derived?.name === "claimTask" && claimOptions),
     ...(derived?.name === "assignTask" && { pool: "Return the task to the pool." }),
     ...(derived?.name === "setTaskNeeds" && { none: "Clear every prerequisite." }),
     ...(derived?.name === "createTask" && { file: "Path to a JSON task array, or - for stdin." }),

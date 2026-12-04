@@ -18,10 +18,10 @@ function timeoutMs(value: string): number {
 }
 
 /** Place an option-like target after the option terminator so the suggested command can be pasted. */
-function commandLine(verb: string, target: string | undefined, options: string[]): string {
+function commandArgv(verb: string, target: string | undefined, options: string[]): string[] {
   const args =
     target === undefined ? options : target.startsWith("--") ? [...options, "--", target] : [target, ...options];
-  return ["ob", verb, ...args].map(shellWord).join(" ");
+  return ["ob", verb, ...args];
 }
 
 /** The SDK records the HTTP status even for proxy responses with no board error envelope. */
@@ -111,7 +111,10 @@ export const waitCommand: Command = {
     const timeout = extra["--timeout"];
     const duration = timeout ?? "30m";
     const ms = timeoutMs(duration);
-    const profile = ctx.profile === undefined ? [] : ["--as", ctx.profile];
+    const globals = [
+      ...(ctx.profile === undefined ? [] : ["--as", ctx.profile]),
+      ...(ctx.urlOverride === undefined ? [] : ["--url", ctx.urlOverride]),
+    ];
     const messageId = filters.re === undefined && /^\d+$/.test(target ?? "") ? target : undefined;
     const input = {
       channel: messageId === undefined ? target : undefined,
@@ -120,19 +123,27 @@ export const waitCommand: Command = {
     };
     const event = await waitForEvent(ctx, input, messageId, ms);
     if (event === undefined) {
-      ctx.output.err(`error: timeout: Nothing matched within ${duration}.`);
       const readTarget = filters.re ?? target;
-      ctx.output.err(`next: ${commandLine(readTarget === undefined ? "channels" : "read", readTarget, profile)}`);
+      const argv = commandArgv(readTarget === undefined ? "channels" : "read", readTarget, globals);
+      const message = `Nothing matched within ${duration}.`;
+      if (ctx.json)
+        ctx.output.err(JSON.stringify({ status: 408, reason: "timeout", message, next: [{ kind: "run", argv }] }));
+      else {
+        ctx.output.err(`error: timeout: ${message}`);
+        ctx.output.err(`next: ${argv.map(shellWord).join(" ")}`);
+      }
       return 1;
     }
-    const next = commandLine("wait", target, [
+    const next = commandArgv("wait", target, [
       "--after",
       event.cursor,
       ...(timeout === undefined ? [] : ["--timeout", timeout]),
-      ...profile,
+      ...globals,
       ...(ctx.json ? ["--json"] : []),
       ...filterArgs,
-    ]);
+    ])
+      .map(shellWord)
+      .join(" ");
     if (ctx.json) ctx.output.out(JSON.stringify({ event, cursor: event.cursor, next }, null, 2));
     else {
       const line = "message" in event ? `${event.type}  ${messageLine(event.message)}` : nonMessageEventLine(event);

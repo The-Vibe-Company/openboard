@@ -7,8 +7,9 @@ import { type CommandContext, Misuse, type StandaloneContext } from "./commands/
 import { handwrittenCommands } from "./commands/reference/registry.ts";
 import { completion, shells } from "./commands/utility/completion.ts";
 import { showHelp, utilityCommands } from "./commands/utility/help.ts";
+import { closest } from "./commands/utility/suggest.ts";
 import { clientConfig } from "./config.ts";
-import { consoleOutput, type Output, printError, setupHint } from "./output.ts";
+import { consoleOutput, type Output, printError, setupHint, terminalText } from "./output.ts";
 import { version } from "./version.ts";
 
 export { clientEnvironment } from "./config.ts";
@@ -41,8 +42,12 @@ function find(words: readonly string[]): AnyCommand | undefined {
     .sort((a, b) => b.words.length - a.words.length)[0];
 }
 
-function usage(output: Output, problem: string, next?: string): number {
-  output.err(`error: invalid_request: ${problem}`);
+function usage(output: Output, json: boolean, problem: string, next?: string): number {
+  if (json) {
+    output.err(JSON.stringify({ status: 400, reason: "invalid_request", message: problem, hint: next }));
+    return 2;
+  }
+  output.err(`error: invalid_request: ${terminalText(problem)}`);
   if (next) output.err(`Next step: ${next}`);
   output.err("Use ob help to list commands.");
   return 2;
@@ -56,13 +61,34 @@ function processInterrupt(name: "SIGINT" | "SIGTERM", injected?: AbortSignal) {
   return { signal: controller.signal, release: () => process.off(name, abort) };
 }
 
-/** `--as <name>` before `--`, upstream's way to pick a profile on every command; the flags without it. */
-function profileFlag(flags: readonly string[]): { profile?: string; rest: readonly string[] } | null {
-  const at = flags.indexOf("--as");
-  if (at < 0) return { rest: flags };
-  const profile = flags[at + 1];
-  if (profile === undefined || profile.startsWith("--") || flags.indexOf("--as", at + 1) >= 0) return null;
-  return { profile, rest: [...flags.slice(0, at), ...flags.slice(at + 2)] };
+function takeGlobal(flags: string[], flag: string): string | undefined {
+  const at = flags.indexOf(flag);
+  if (at < 0) return;
+  const value = flags[at + 1];
+  if (!value || value.startsWith("--") || flags.indexOf(flag, at + 1) >= 0) {
+    throw new Misuse(flag === "--as" ? "--as takes one profile name: --as fixer-2" : "--url takes one board URL");
+  }
+  flags.splice(at, 2);
+  return value;
+}
+
+function overrideBoard(env: StandaloneContext["env"], address: string | undefined): StandaloneContext["env"] {
+  if (address === undefined) return env;
+  const url = URL.parse(address);
+  if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password || /[?#]/.test(url.href)) {
+    throw new Misuse("--url takes an HTTP(S) board URL without credentials, a query or a fragment");
+  }
+  if (env.BOARD_URL && URL.parse(env.BOARD_URL)?.origin !== url.origin) env = { ...env, BOARD_TOKEN: undefined };
+  return { ...env, BOARD_URL: url.href.replace(/\/+$/, "") };
+}
+
+function unknownCommand(words: readonly string[], group?: string) {
+  const typed = group ? words.slice(0, 2).join(" ") : (words[0] ?? "");
+  const names = [...commands, ...utilityCommands].map(({ words }) =>
+    group ? words.slice(0, 2).join(" ") : (words[0] ?? ""),
+  );
+  const match = closest(typed, group ? names.filter((name) => name.startsWith(`${group} `)) : names);
+  return `unknown command: ${typed}${match ? `. Did you mean ob ${match}?` : ""}`;
 }
 
 /** `ob`'s client commands. Exit codes: 0 success, 1 error, 2 misuse, 130 interrupted (docs/codebase.md 5.3). */
@@ -73,11 +99,18 @@ export async function runCli(
 ): Promise<number> {
   const output = options.output ?? consoleOutput;
   const end = argv.indexOf("--");
-  const picked = profileFlag(end < 0 ? argv : argv.slice(0, end));
-  if (!picked) return usage(output, "--as takes one profile name: --as fixer-2");
-  const flags = picked.rest;
+  const flags = end < 0 ? argv : argv.slice(0, end);
   const json = flags.includes("--json");
   const commandWords = flags.filter((arg) => arg !== "--json");
+  let profileOverride: string | undefined;
+  const url = commandWords.includes("--url");
+  try {
+    profileOverride = takeGlobal(commandWords, "--as");
+    env = overrideBoard(env, takeGlobal(commandWords, "--url"));
+  } catch (error) {
+    if (!(error instanceof Misuse)) throw error;
+    return usage(output, json, error.message);
+  }
   const words = [...commandWords, ...(end < 0 ? [] : argv.slice(end + 1))];
   if (end < 0 && words.length === 1 && (words[0] === "--version" || words[0] === "-V")) {
     output.out(`ob ${version}`);
@@ -90,38 +123,38 @@ export async function runCli(
   if (helpFlag && command && words.length === command.words.length + 1) {
     return showHelp(output, words.slice(0, -1));
   }
-  if (helpFlag && words[0] === "help") return showHelp(output, words.slice(1, -1));
-  if (!command) return usage(output, `unknown command: ${words.join(" ")}`);
+  if (helpFlag && words[0] === "help") return help(output, json, words.slice(1, -1));
+  if (!command) {
+    const group = commands.find(({ words: name }) => name.length > 1 && name[0] === commandWords[0]);
+    return usage(output, json, unknownCommand(commandWords, group?.words[0]));
+  }
   try {
     const optionsEnd = Math.max(0, commandWords.length - command.words.length);
     const args = words.slice(command.words.length);
-    const context = { args, optionsEnd, json, output, profile: picked.profile };
+    const context = { args, optionsEnd, json, output, profile: profileOverride };
     if (!("run" in command)) return await runUtility(command.words[0], { ...context, env, options });
     if ("standalone" in command) return await command.run({ ...context, env, options });
     const config = clientConfig(env);
-    const profile = picked.profile ?? config.profile;
+    const profile = profileOverride ?? config.profile;
     if (!config.boardUrl) {
       return usage(
         output,
+        json,
         "BOARD_URL is not set: point it at a board, as `ob serve` prints it",
         json ? undefined : setupHint,
       );
     }
     if (!/^https?:$/.test(URL.parse(config.boardUrl)?.protocol ?? "")) {
-      return usage(output, "BOARD_URL is not an http(s) URL");
+      return usage(output, json, "BOARD_URL is not an http(s) URL");
     }
-    const connection: ClientOptions = {
-      url: config.boardUrl,
-      ...(config.token === undefined ? {} : { token: config.token }),
-      ...(profile === undefined ? {} : { profile }),
-      ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
-    };
+    const connection: ClientOptions = { url: config.boardUrl, token: config.token, profile, fetch: options.fetch };
     const code = await command.run({
       ...context,
       ...lazyBoard(connection),
       env,
       interrupt: (name = "SIGINT") => processInterrupt(name, options.interrupt),
       boardUrl: config.boardUrl,
+      ...(url && { urlOverride: config.boardUrl }),
       home: env.HOME,
       now: options.now ?? Date.now,
       wait: options.wait ?? ((ms, signal) => setTimeout(ms, undefined, { signal })),
@@ -132,23 +165,39 @@ export async function runCli(
       process.exit(code);
     return code;
   } catch (error) {
-    if (error instanceof Misuse) return usage(output, `${error.message}: ${command.usage}`);
-    if (
-      !(error instanceof BoardError) &&
-      !(error instanceof (await import("@the-vibe-company/openboard")).BoardError)
-    ) {
-      throw error;
-    }
-    printError(output, error, {
-      json,
-      boardCommand: !("standalone" in command) && "run" in command ? command.words.join(" ") : undefined,
-    });
-    return 1;
+    return commandError(output, json, command, error);
   }
 }
 
+async function commandError(
+  output: Output,
+  json: boolean,
+  command: AnyCommand | (typeof utilityCommands)[number],
+  error: unknown,
+) {
+  if (error instanceof Misuse) return usage(output, json, `${error.message}: ${command.usage}`);
+  if (!(error instanceof BoardError) && !(error instanceof (await import("@the-vibe-company/openboard")).BoardError)) {
+    throw error;
+  }
+  printError(output, error, {
+    json,
+    boardCommand: !("standalone" in command) && "run" in command ? command.words.join(" ") : undefined,
+  });
+  return 1;
+}
+
+function help(output: Output, json: boolean, words: readonly string[]): number {
+  if (
+    words.length &&
+    ![...commands, ...utilityCommands].some(({ words: name }) => name.join(" ") === words.join(" "))
+  ) {
+    return usage(output, json, unknownCommand(words, words.length > 1 ? words[0] : undefined));
+  }
+  return showHelp(output, words);
+}
+
 async function runUtility(name: (typeof utilityCommands)[number]["words"][0], ctx: StandaloneContext): Promise<number> {
-  if (name === "help") return showHelp(ctx.output, ctx.args);
+  if (name === "help") return help(ctx.output, ctx.json, ctx.args);
   if (name === "doctor") return (await import("./commands/utility/doctor.ts")).doctor(ctx);
   const shell = shells.find((value) => ctx.args[0] === value);
   if (!shell || ctx.args.length !== 1) throw new Misuse("choose bash, zsh or fish");
