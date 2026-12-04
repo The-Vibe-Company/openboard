@@ -4,10 +4,10 @@
 
 Every `ob` client command with its usage, arguments, options, the errors it can print and the matching MCP tool.
 
-- Board commands act on the board at `BOARD_URL`; `--as <name>` acts as a stored profile where a command allows it.
-- `--json` prints the raw answer instead of the text view.
-- A failure prints `error: <code>: <message>`, sometimes followed by `reason:` and `next:` lines.
-- Exit codes: 0 success, 1 error, 2 misuse (`error: invalid_request` with the usage), 130 interrupted.
+- Board commands use `BOARD_URL`. Use `--url <url>` to select a board for one command or `--as <name>` to select a profile. If only `BOARD_TOKEN` is set, the explicit URL and token are used together. An override to another origin drops a token configured with `BOARD_URL`.
+- `--json` prints the raw answer to stdout. On failure it prints a JSON object to stderr with `status`, `reason`, `message` and optional `next` or `hint`.
+- Human-readable errors use `error: <code>: <message>`, sometimes followed by recovery steps.
+- Exit codes: 0 success, 1 error, 2 misuse, 130 interrupted.
 - Options come before `--`; every word after `--` is an argument, so text may start with `--`.
 
 ## `ob start`
@@ -798,7 +798,7 @@ Claim a ready task with a lease.
 
 ```sh
 ob tasks claim <id> [--lease <lease>]
-ob tasks claim [--next] --channel <channel> [--lease <lease>] [--label <label>]... [--from <principal>]... [--wait <seconds>]
+ob tasks claim (--ready <channel> | [--next] --channel <channel>) [--lease <lease>] [--label <label>]... [--from <principal>]... [--wait <duration>]
 ```
 
 Arguments:
@@ -808,11 +808,12 @@ Arguments:
 Options:
 
 - `--lease`: Lease length in integer seconds or as a duration such as 30s, 15m, or 1h. The server accepts 30 to 3600 seconds and defaults to 900.
+- `--ready`: Pick the next ready task in this channel.
 - `--next`: Claim the next ready task in --channel.
 - `--channel`: A channel by its whole name, or `dev/` for `dev` and every channel under it.
 - `--label`: Repeatable root label filter: key for presence, key=a|b for either value; all filters must match.
 - `--from`: Additional principal IDs whose unassigned tasks are eligible.
-- `--wait`: Wait for a ready task in seconds. The server may return early and waits at most 120 seconds.
+- `--wait`: Wait in seconds or use a duration like 10m.
 
 Errors: `error: forbidden`, `error: internal`, `error: invalid_from`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_a_task`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: task_assigned`, `error: task_blocked`, `error: task_claimed`, `error: task_finished`, `error: task_waiting`, `error: unauthorized`, `error: unreachable`.
 
@@ -1222,6 +1223,24 @@ Example:
 
 ```sh
 ob actors
+```
+
+## `ob boards`
+
+List the organization's boards, by slug.
+
+```sh
+ob boards
+```
+
+Errors: `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: not_found`, `error: remote_error`, `error: unauthorized`, `error: unreachable`.
+
+MCP tool: none.
+
+Example:
+
+```sh
+ob boards
 ```
 
 ## `ob channels`

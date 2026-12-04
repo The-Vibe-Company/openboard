@@ -36,7 +36,7 @@ export function parseEventArgs(ctx: CommandContext, extraOptions: Readonly<Recor
     const following = next !== undefined && !next.startsWith("--") ? next : undefined;
     // A separate mention value contains @. `me` alone can be a channel, including after a global flag.
     if (word === "--mentions" && !following?.includes("@")) {
-      if (following !== undefined) {
+      if (following !== undefined && !ctx.json) {
         ctx.output.err(
           "warning: Bare --mentions matches you and leaves the following channel or ID in place. Use --mentions @handle to match someone else.",
         );

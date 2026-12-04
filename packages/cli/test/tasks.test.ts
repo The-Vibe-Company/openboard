@@ -234,7 +234,7 @@ test("ob tasks cancel reports its JSON outcome and clears only the caller's save
       await withClaimStorage(home, async () => ({ result: null, entry: { key: entryKey, claim } }));
     }
     expect(await run(false)).toBe(1);
-    expect(lines.shift()).toBe("error: unavailable: retry");
+    expect(JSON.parse(lines.shift() ?? "")).toEqual({ status: 503, reason: "unavailable", message: "retry" });
     expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ [storedKey(key)]: claim, [storedKey(other)]: claim });
     expect(await run(true)).toBe(0);
     expect(JSON.parse(lines[0] ?? "")).toEqual({ task: { id: "2" }, outcome: "canceled" });
@@ -517,6 +517,7 @@ test.each(["ready", "blocked"])("ob tasks complete --claim completes a %s task",
     const path = request.url.slice(ENV.BOARD_URL.length);
     if (path === "/me") return Response.json({ actor: key.actor });
     calls.push(path);
+    if (path === "/messages/2?limit=1") return Response.json({ message: { task: { state } } });
     if (path === "/tasks/2/claim") {
       if (state === "blocked" && calls.length === 1) {
         return Response.json({ error: { code: "task_blocked", message: "held" } }, { status: 409 });
@@ -533,7 +534,8 @@ test.each(["ready", "blocked"])("ob tasks complete --claim completes a %s task",
     const env = { ...ENV, HOME: home };
     expect(await runCli(args, env, { fetch, output })).toBe(1);
     expect(lines[0]).toStartWith("error: claim_lost: No saved claim");
-    expect(calls).toEqual([]);
+    expect(calls.splice(0)).toEqual(["/messages/2?limit=1"]);
+    if (state === "blocked") expect(lines[1]).toContain("The task is blocked");
     expect(await runCli([...args, "--claim"], env, { fetch, output })).toBe(0);
     expect(calls).toEqual([
       "/tasks/2/claim",

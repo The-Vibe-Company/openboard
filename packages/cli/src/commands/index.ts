@@ -10,6 +10,7 @@ export interface CommandContext {
   readonly home?: string;
   readonly randomId: () => string;
   readonly boardUrl: string;
+  readonly urlOverride?: string;
   readonly now: () => number;
   readonly readStdin?: () => string;
   readonly wait: (ms: number, signal?: AbortSignal) => Promise<void>;

@@ -56,7 +56,12 @@ export const rotateConnectionCommand: Command = {
       unlinkSync(secretFile);
       const { BoardError } = await import("@the-vibe-company/openboard");
       if (!(error instanceof BoardError) || UNSURE.has(error.code)) {
-        ctx.output.err(`the board may have rotated ${id} without answering its new secret: rotate it again`);
+        const hint = `the board may have rotated ${id} without answering its new secret: rotate it again`;
+        if (ctx.json)
+          throw error instanceof BoardError
+            ? Object.assign(error, { hint })
+            : new BoardError("remote_error", "could not read the rotation result", { hint });
+        ctx.output.err(hint);
       }
       throw error;
     }

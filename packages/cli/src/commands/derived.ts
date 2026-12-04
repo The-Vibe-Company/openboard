@@ -204,12 +204,13 @@ function derive(operation: Contracted & { cli: CliSpec }): Command {
   }
   let usage =
     operation.name === "claimNextTask"
-      ? "ob tasks claim [--next] --channel <channel> [--lease <lease>] [--label <label>]... [--from <principal>]... [--wait <seconds>]"
+      ? "ob tasks claim (--ready <channel> | [--next] --channel <channel>) [--lease <lease>] [--label <label>]... [--from <principal>]... [--wait <duration>]"
       : commandUsage(command, args, fields, options, alternative);
   if (acceptsConnectionName(operation.name)) usage = usage.replace("<id>", "<name|id>");
   if (operation.name === "claimNextTask") {
     fields.set("next", { schema: { type: "boolean" }, required: false });
     flags.set("next", "next");
+    flags.set("ready", "channel");
   }
   return {
     words: command,
@@ -261,6 +262,11 @@ function resolveWrite(ctx: CommandContext, input: Record<string, unknown>, requi
 const acceptsConnectionName = (name: Contracted["name"]) => name === "getConnection" || name === "revokeConnection";
 
 async function runDerived(ctx: CommandContext, name: Contracted["name"], input: Record<string, unknown>) {
+  if (name === "listBoards") input.org = (await import("./org/organization.ts")).organization(ctx);
+  if (name === "reactToMessage") input.emoji = (await import("./input/emoji.ts")).normalizeEmoji(String(input.emoji));
+  if (typeof input.reason === "string" && [...input.reason].length > 1000 && name.endsWith("Task")) {
+    throw new Misuse("reason must be at most 1000 characters. Post longer details as a reply to the task");
+  }
   if (name === "getConnectionPolicy") {
     if (ctx.profile === undefined || input.can === undefined) throw new Misuse("policy requires --as and --can");
     input.profile = ctx.profile;
@@ -295,17 +301,7 @@ async function runDerived(ctx: CommandContext, name: Contracted["name"], input: 
   if (name === "createTask" && typeof input.for === "string" && !isQualified(input.for)) {
     input.for = profileActor((await ctx.client.getMe({})).principal, input.for);
   }
-  if (name === "claimNextTask") {
-    if (!input.channel) throw new Misuse("--channel is required to claim the next task");
-    const { runClaimNext } = await import("./tasks/claim.ts");
-    return runClaimNext(ctx, {
-      channel: String(input.channel),
-      lease: input.lease as number | undefined,
-      label: input.label as string[] | undefined,
-      from: input.from as string[] | undefined,
-      wait: input.wait as number | undefined,
-    });
-  }
+  if (name === "claimNextTask") return (await import("./tasks/claim.ts")).runClaimNext(ctx, input);
   if (name === "claimTask" || name === "createTask") {
     const invoke = ctx.client[name] as (
       ...args: Parameters<Invoke>
@@ -355,13 +351,14 @@ export const derivedCommands: readonly Command[] = operations.flatMap((operation
       ["wait", "wait"],
       ["lease", "lease"],
       ["channel", "channel"],
+      ["ready", "channel"],
     ]);
     return [
       {
         ...byId,
         usage: `${byId.usage}\n${next.usage}`,
         run: (ctx) =>
-          hasOption("--channel", ctx, flags, fields) || hasOption("--next", ctx, flags, fields)
+          ["--channel", "--ready", "--next"].some((option) => hasOption(option, ctx, flags, fields))
             ? next.run(ctx)
             : byId.run(ctx),
       },

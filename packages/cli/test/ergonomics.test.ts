@@ -218,7 +218,9 @@ test("unreachable commands guide human readers to DNS, TLS, network and doctor",
   expect(human.stderr[1]).toMatch(/^Next step: .*DNS.*TLS.*network.*ob doctor/);
   const json = await invoke(["whoami", "--json"], env, { fetch });
   expect(json.code).toBe(1);
-  expect(json.stderr).toEqual(human.stderr.slice(0, 1));
+  expect(json.stderr.map((line) => JSON.parse(line))).toEqual([
+    { status: 502, reason: "unreachable", message: expect.stringContaining("fetch failed") },
+  ]);
 });
 
 test("webhooks test distinguishes board and receiver reachability", async () => {
@@ -236,7 +238,7 @@ test("webhooks test distinguishes board and receiver reachability", async () => 
   expect(receiverFailure.stderr[1]).toContain("network access for the webhook receiver.");
 });
 
-test("expired credentials get a login hint and ordinary JSON errors keep their first line", async () => {
+test("expired credentials get a login hint and JSON errors have a structured envelope", async () => {
   const fetch = async (request: Request) =>
     request.url.endsWith("/readyz")
       ? new Response(null)
@@ -249,7 +251,9 @@ test("expired credentials get a login hint and ordinary JSON errors keep their f
     "error: unauthorized: expired",
     "Next step: Run ob login <origin> or ob connect <board-url> --as <name>.",
   ]);
-  expect((await invoke(["whoami", "--json"], env, { fetch })).stderr).toEqual(["error: unauthorized: expired"]);
+  expect((await invoke(["whoami", "--json"], env, { fetch })).stderr.map((line) => JSON.parse(line))).toEqual([
+    { status: 401, reason: "unauthorized", message: "expired" },
+  ]);
 });
 
 test.each(["bash", "zsh", "fish"])("completion %s includes registered subcommands and utilities", async (shell) => {
