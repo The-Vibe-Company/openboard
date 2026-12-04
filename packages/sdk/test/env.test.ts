@@ -7,12 +7,13 @@ test("uses the token and legacy board URL without claiming", async () => {
   const board = await openboardFromEnv(
     {
       fetch: async (request) => {
+        expect(request.headers.get("x-board-profile")).toBe("legacy-worker");
         expect(request.url).toBe(`${url}/me`);
         expect(request.headers.get("authorization")).toBe("Bearer fixture");
         return Response.json({});
       },
     },
-    { BOARD_URL: url, OPENBOARD_TOKEN: "fixture" },
+    { BOARD_URL: url, BOARD_TOKEN: "fixture", BOARD_PROFILE: "legacy-worker" },
   );
   await board.getMe({});
 });

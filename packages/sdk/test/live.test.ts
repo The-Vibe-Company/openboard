@@ -1,5 +1,5 @@
 import { expect, mock, test } from "bun:test";
-import { BoardError, type BoardEvent, retryDelayMs, tail } from "../src/index.ts";
+import { BoardError, type BoardEvent, createClient, retryDelayMs, tail } from "../src/index.ts";
 
 const url = "http://127.0.0.1:8787/api/local/main";
 const token = "fixture";
@@ -286,20 +286,22 @@ test("an established tail resumes after proxy failures with a bounded Retry-Afte
     new Response("<html>Gateway Timeout</html>", { status: 504, headers: { "retry-after": "2" } }),
     live.response,
   ];
-  const events = tail({
+  const states: string[] = [];
+  const board = createClient({
     url,
-    after: "2",
-    retryDelay: pause,
     fetch: async (request) => {
+      expect(new URL(request.url).searchParams.has("onState")).toBe(false);
       requests.push(request);
       const response = responses.shift();
       if (!response) throw new Error("unexpected reconnect");
       return response;
     },
   });
+  const events = board.events({ after: "2", retryDelay: pause, onState: (state) => states.push(state) });
 
   expect((await events.next()).value).toEqual(posted("3", "resumed"));
   await events.return();
+  expect(states).toEqual(["live", "retrying", "live"]);
   expect(pause.mock.calls.map(([, attempt, retryAfter]) => [attempt, retryAfter])).toEqual([
     [0, undefined],
     [1, undefined],

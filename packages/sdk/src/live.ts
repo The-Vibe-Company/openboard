@@ -1,5 +1,11 @@
 import { BoardError, type InputOf, type OutputOf, readEvents } from "@openboard/contract";
-import { answerOf, type ClientOptions, reach, requestOf, ResponseError } from "./client.ts";
+import { answerOf, type ClientOptions, reach, requestOf } from "./client.ts";
+import { ResponseError } from "./errors.ts";
+import { isTransient, retryDelayMs, sleep } from "./retry.ts";
+
+export { isTransient, retryDelayMs };
+
+export type TailState = "live" | "retrying";
 
 /** One event of the board's feed, exactly as `GET /events` serves it. */
 export type BoardEvent = OutputOf<typeof readEvents>["events"][number];
@@ -9,6 +15,8 @@ export type TailOptions = ClientOptions &
   Omit<InputOf<typeof readEvents>, "wait"> & {
     /** Aborting it ends the iteration quietly. */
     readonly signal?: AbortSignal;
+    /** Observe transitions between a working connection and reconnect backoff. */
+    readonly onState?: (state: TailState) => void;
     /** Override the reconnect pause. Attempts count from 0 since progress or a sustained connection. */
     readonly retryDelay?: (signal?: AbortSignal, attempt?: number, retryAfterMs?: number) => Promise<void>;
   };
@@ -86,13 +94,14 @@ function readField(frame: { id?: string; event?: string; data?: string[] }, line
 }
 
 /** Splits an SSE body into frames; an incomplete frame at EOF is discarded. */
-async function* framesOf(body: ReadableStream<Uint8Array>): AsyncGenerator<Frame> {
+async function* framesOf(body: ReadableStream<Uint8Array>, opened: () => void): AsyncGenerator<Frame> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   const pending = { parts: [] as string[], length: 0, skipLf: false };
   let frame: { id?: string; event?: string; data?: string[] } = {};
   let frameLength = 0;
   try {
+    opened();
     while (true) {
       const { value, done } = await reader.read().catch(broken);
       for (const line of linesIn(decoder.decode(value, { stream: !done }), pending)) {
@@ -118,49 +127,7 @@ async function* framesOf(body: ReadableStream<Uint8Array>): AsyncGenerator<Frame
   }
 }
 
-const RETRY_FIRST_MS = 250;
-const RETRY_MAX_MS = 10_000;
 const SUSTAINED_CONNECTION_MS = 30_000;
-
-function retryAfterMs(value: string | null): number | undefined {
-  if (!value) return undefined;
-  const delay = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now();
-  if (Number.isNaN(delay)) return undefined;
-  return Math.max(0, Math.min(RETRY_MAX_MS, delay));
-}
-
-export function isTransient(error: unknown): boolean {
-  if (!(error instanceof BoardError)) return false;
-  if (error.status === 401 || error.status === 403 || error.code === "invalid_cursor") return false;
-  return (
-    error.code === "unreachable" ||
-    error.code === "unavailable" ||
-    (error instanceof ResponseError && [502, 503, 504].includes(error.status))
-  );
-}
-
-/**
- * How long to wait before reconnect `attempt`: doubling from 250 ms up to 10 s, with jitter (half to all of it) so
- * many tails waiting out one restart do not reconnect in step.
- */
-export function retryDelayMs(attempt: number, random: () => number = Math.random): number {
-  const ceiling = Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** Math.min(attempt, 16));
-  return Math.round(ceiling * (0.5 + random() / 2));
-}
-
-/** Wait while the board restarts, longer after each failed attempt, and wake immediately on cancellation. */
-function retryDelay(signal?: AbortSignal, attempt = 0, retryAfter = 0): Promise<void> {
-  if (signal?.aborted) return Promise.resolve();
-  return new Promise((resolve) => {
-    const finish = () => {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", finish);
-      resolve();
-    };
-    const timer = setTimeout(finish, Math.max(retryDelayMs(attempt), retryAfter));
-    signal?.addEventListener("abort", finish, { once: true });
-  });
-}
 
 /** The caller's filters only: the connection options are not query fields. */
 function feedInput(options: TailOptions): Omit<InputOf<typeof readEvents>, "wait"> {
@@ -172,9 +139,29 @@ function feedInput(options: TailOptions): Omit<InputOf<typeof readEvents>, "wait
     fetch: _fetch,
     signal: _signal,
     retryDelay: _retryDelay,
+    retry: _retry,
+    onState: _onState,
     ...input
   } = options;
   return input;
+}
+
+function tailConnection({ signal, onState, retry, retryDelay, fetch: fetcher }: TailOptions) {
+  const { now = Date.now, random = Math.random, sleep: delay = sleep } = retry ?? {};
+  const pause =
+    retryDelay ??
+    ((signal?: AbortSignal, attempt = 0, hint = 0) => delay(Math.max(retryDelayMs(attempt, random), hint), signal));
+  const base = fetcher ?? ((request: Request) => fetch(request));
+  let state: TailState | undefined;
+  return {
+    pause,
+    now,
+    send: (request: Request) => base(signal ? new Request(request, { signal }) : request),
+    changeState(next: TailState) {
+      if (next !== state) onState?.(next);
+      state = next;
+    },
+  };
 }
 
 /**
@@ -185,9 +172,7 @@ function feedInput(options: TailOptions): Omit<InputOf<typeof readEvents>, "wait
 export async function* tail(options: TailOptions): AsyncGenerator<BoardEvent, void, undefined> {
   if (!URL.canParse(options.url)) throw new TypeError(`not a board URL: ${options.url}`);
   const { signal } = options;
-  const pause = options.retryDelay ?? retryDelay;
-  const base = options.fetch ?? ((request: Request) => fetch(request));
-  const send = (request: Request) => base(signal ? new Request(request, { signal }) : request);
+  const { changeState, pause, now, send } = tailConnection(options);
   const { after, last, ...filters } = feedInput(options);
   let cursor: string | undefined;
   let connected = false;
@@ -212,7 +197,7 @@ export async function* tail(options: TailOptions): AsyncGenerator<BoardEvent, vo
         connected = true;
         openedAt = performance.now();
         if (response.body) {
-          for await (const frame of framesOf(response.body)) {
+          for await (const frame of framesOf(response.body, () => changeState("live"))) {
             if (signal?.aborted) return;
             const event = frame.event === "board" && frame.data !== undefined ? eventOf(frame.data) : undefined;
             const checkpoint = frame.id || (event === undefined ? undefined : event.cursor);
@@ -224,12 +209,12 @@ export async function* tail(options: TailOptions): AsyncGenerator<BoardEvent, vo
           }
         }
       } else {
-        if (!response.ok) retryAfter = retryAfterMs(response.headers.get("retry-after"));
-        const page = (await answerOf(response).catch(broken)) as OutputOf<typeof readEvents>;
+        const page = (await answerOf(response, undefined, now).catch(broken)) as OutputOf<typeof readEvents>;
         const resumingSse = !polling && cursor !== undefined;
         connected = true;
         failures = 0;
         polling = !bootstrapping;
+        if (!bootstrapping) changeState("live");
         // The JSON route ignores Last-Event-ID. Request the page again with `after`.
         if (resumingSse) continue;
         for (const event of page.events) {
@@ -246,9 +231,12 @@ export async function* tail(options: TailOptions): AsyncGenerator<BoardEvent, vo
         continue;
       }
       if (!connected || !isTransient(error)) throw error;
+      if (error instanceof ResponseError && error.retryAfter !== undefined)
+        retryAfter = Math.min(10_000, error.retryAfter * 1000);
     }
     if (openedAt !== undefined && performance.now() - openedAt >= SUSTAINED_CONNECTION_MS) failures = 0;
     if (!signal?.aborted) {
+      changeState("retrying");
       if (retryAfter === undefined) await pause(signal, failures++);
       else await pause(signal, failures++, retryAfter);
     }

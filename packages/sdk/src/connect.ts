@@ -1,5 +1,6 @@
-import { BoardError, type claimConnection, type InputOf, type OutputOf } from "@openboard/contract";
+import type { claimConnection, InputOf, OutputOf } from "@openboard/contract";
 import { type BoardClient, type Client, type ClientOptions, createClient } from "./client.ts";
+import { BoardError, ResponseError } from "./errors.ts";
 
 type ClaimOptions = Omit<InputOf<typeof claimConnection>, "profile"> & {
   readonly secret: string;
@@ -12,7 +13,7 @@ type ClaimOptions = Omit<InputOf<typeof claimConnection>, "profile"> & {
 
 export type OpenBoardOptions =
   | (ClientOptions & { readonly secret?: never })
-  | (Pick<ClientOptions, "url" | "fetch"> & ClaimOptions & { readonly token?: never });
+  | (Pick<ClientOptions, "url" | "fetch" | "retry"> & ClaimOptions & { readonly token?: never });
 
 type Send = NonNullable<ClientOptions["fetch"]>;
 type ClaimResult = OutputOf<typeof claimConnection>;
@@ -186,12 +187,14 @@ function managedClient(
   credential: Credential,
   now: () => number,
   schedule: NonNullable<ClaimOptions["schedule"]>,
+  retry?: ClientOptions["retry"],
 ): BoardClient {
   const tokens = rotatingCredential(url, send, credential, now, schedule);
   const client = createClient({
     url,
     // The generated client marks the requests that accept board authentication.
     token: "managed",
+    retry,
     fetch: async (request) => {
       if (!request.headers.has("authorization")) return send(request);
       const attempt = tokens.snapshot();
@@ -226,11 +229,17 @@ export async function openboard(options: OpenBoardOptions): Promise<BoardClient>
   const url = secretBoardUrl(options.url);
   const base = options.fetch ?? ((request: Request) => fetch(request));
   const send: Send = (request) => base(new Request(request, { redirect: "error" }));
-  const claim = await createClient({ url, token: secret, fetch: send })
+  const claim = await createClient({ url, token: secret, fetch: send, retry: options.retry })
     .claimConnection({ profile, can, ttl, idempotencyKey })
     .catch((error: unknown) => {
       // The server or transport may echo the secret in any part of its error.
-      throw new BoardError(error instanceof BoardError ? error.code : "remote_error", "the board refused the claim");
+      const redacted = new BoardError(
+        error instanceof BoardError ? error.code : "remote_error",
+        "the board refused the claim",
+      );
+      throw error instanceof ResponseError
+        ? Object.assign(redacted, { status: error.status, retryAfter: error.retryAfter })
+        : redacted;
     });
-  return managedClient(url, send, credentialOf(claim), now, schedule);
+  return managedClient(url, send, credentialOf(claim), now, schedule, options.retry);
 }

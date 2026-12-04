@@ -468,7 +468,7 @@ Options:
 
 Errors: `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: invalid_schema`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: reserved_schema`, `error: schema_immutable`, `error: too_many_schemas`, `error: unauthorized`, `error: unreachable`.
 
-MCP tool: none.
+MCP tool: `create_schema`.
 
 Example:
 

@@ -59,9 +59,15 @@ function nextText(step: NextStep): string {
 }
 
 function errorText(error: ErrorBody): string {
+  const next = (error.next ?? []).map((step) => `next: ${nextText(step)}`);
+  const redundant =
+    error.hint === "Correct the input described above. Run ob with no arguments to see command usage." &&
+    next.includes("next: ob");
   return [
     `error: ${error.code}: ${error.message}`,
-    ...(error.next ?? []).map((step) => `next: ${nextText(step)}`),
+    ...(error.reason ? [`reason: ${error.reason}`] : []),
+    ...(error.hint && !redundant ? [`hint: ${error.hint}`] : []),
+    ...next,
   ].join("\n");
 }
 
