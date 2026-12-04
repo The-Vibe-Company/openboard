@@ -128,13 +128,13 @@ function useMessageActions(
           ...(value === "" ? { unset: [key] } : { set: { [key]: value } }),
         });
       }),
-    saveEdit: (event: FormEvent) => {
+    saveEdit: (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
       if (!editText.trim()) return;
+      const form = event.currentTarget;
       void mutate(async () => {
         await client().editMessage({ id: message.id, text: editText });
-      }).then((saved) => {
-        if (saved) focusEdit();
+        if (form.contains(form.ownerDocument.activeElement)) focusEdit();
       });
     },
     deleteMsg: () => {
@@ -236,7 +236,7 @@ function MessageContent({
   busy: boolean;
   onEditText: (value: string) => void;
   onCancelEdit: () => void;
-  onSubmitEdit: (event: FormEvent) => void;
+  onSubmitEdit: (event: FormEvent<HTMLFormElement>) => void;
 }) {
   const { text, mentions, blocks, revision, deleted } = message;
   const body = useMemo(
@@ -265,7 +265,7 @@ function MessageContent({
             }
           }}
         />
-        <Button type="submit" size="small" pending={busy} disabled={!editText.trim()}>
+        <Button type="submit" size="small" aria-busy={busy} aria-disabled={busy} disabled={!editText.trim()}>
           Save
         </Button>
         <Button type="button" size="small" variant="secondary" disabled={busy} onClick={onCancelEdit}>

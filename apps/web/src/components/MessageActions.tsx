@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button, EditIcon, Input, SmileIcon, TagIcon, TrashIcon } from "../ui/index.ts";
+import { Button, Input } from "../ui/index.ts";
 
 export type ActiveTool = "react" | "label" | "edit" | null;
 const QUICK_EMOJIS = [
@@ -10,65 +10,6 @@ const QUICK_EMOJIS = [
   { name: "tada", glyph: "🎉" },
   { name: "heart", glyph: "❤️" },
 ] as const;
-
-export function MessageToolbar({
-  tool,
-  busy,
-  onToggle,
-  onDelete,
-}: {
-  tool: ActiveTool;
-  busy: boolean;
-  onToggle: (next: Exclude<ActiveTool, null>) => void;
-  onDelete: () => void;
-}) {
-  return (
-    <div className="message-toolbar" data-active={tool !== null}>
-      <button
-        type="button"
-        tabIndex={-1}
-        className="message-tool-btn"
-        title="Add reaction"
-        aria-label="Add reaction"
-        onClick={() => onToggle("react")}
-      >
-        <SmileIcon width={14} height={14} />
-      </button>
-      <button
-        type="button"
-        tabIndex={-1}
-        className="message-tool-btn"
-        title="Manage labels"
-        aria-label="Manage labels"
-        onClick={() => onToggle("label")}
-      >
-        <TagIcon width={14} height={14} />
-      </button>
-      <button
-        type="button"
-        tabIndex={-1}
-        className="message-tool-btn"
-        title="Edit message"
-        aria-label="Edit message"
-        onClick={() => onToggle("edit")}
-      >
-        <EditIcon width={14} height={14} />
-      </button>
-      <button
-        type="button"
-        tabIndex={-1}
-        className="message-tool-btn"
-        data-danger="true"
-        title="Delete message"
-        aria-label="Delete message"
-        disabled={busy}
-        onClick={onDelete}
-      >
-        <TrashIcon width={14} height={14} />
-      </button>
-    </div>
-  );
-}
 
 export function MessageReactTool({ busy, onReact }: { busy: boolean; onReact: (emoji: string) => Promise<boolean> }) {
   const [customEmoji, setCustomEmoji] = useState("");

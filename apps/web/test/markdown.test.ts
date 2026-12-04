@@ -171,3 +171,46 @@ test("maps canonical reactions and aliases and keeps custom shortcodes readable"
     "custom",
   ]);
 });
+
+test("renders indented fenced code inside a list without consuming the next item", () => {
+  const text = "- one\n  ```js\n    const value = 42;\n  ````literal\n  ```\n- two\n\nAfter";
+  expect(renderMarkdown(text)).toMatchObject([
+    element("ul", [
+      element("li", ["one", element("pre", element("code", "  const value = 42;\n````literal"))]),
+      element("li", ["two"]),
+    ]),
+    element("p", ["After"]),
+  ]);
+});
+
+test("keeps a fence with an outdented closing marker outside the list", () => {
+  expect(renderMarkdown("- one\n  ```js\n  const value = 42;\n```\nAfter")).toMatchObject([
+    element("ul", [element("li", ["one"])]),
+    element("pre", element("code", "  const value = 42;")),
+    element("p", ["After"]),
+  ]);
+});
+
+test.each([
+  ["- one\n  ````js\n  first\n    ````", ["one", element("pre", element("code", "first"))]],
+  ["- ```lang\n  ````literal\n    ```", [element("pre", element("code", "````literal"))]],
+])("recognizes an indented closing marker in %j before returning to the outer block", (list, children) => {
+  const text = list + "\n  ```js\n  second\n```\nAfter";
+  expect(renderMarkdown(text)).toMatchObject([
+    element("ul", [element("li", children)]),
+    element("pre", element("code", "  second")),
+    element("p", ["After"]),
+  ]);
+});
+
+test("renders 10 KB of unclosed list fence markers in under 15 ms", () => {
+  const payload = "- a\n" + "  ```x\n".repeat(1428);
+  renderMarkdown("- warmup\n  ```x\n");
+  // Take the best of three independent samples to allow for brief CI scheduling delays.
+  const timings = Array.from({ length: 3 }, () => {
+    const start = performance.now();
+    renderMarkdown(payload);
+    return performance.now() - start;
+  });
+  expect(Math.min(...timings)).toBeLessThan(15);
+});

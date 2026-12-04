@@ -388,7 +388,7 @@ As upstream's sandbox proxy refuses grants, watchers, sync's records,
 webhooks, and wake-ups (`06-sandboxed-agents.md`), an `obt_` token answers
 403 on:
 
-- grants (`POST /grants`, `/grants/batch`, `PATCH /grants/:id`,
+- grants (`POST /grants`, `/grants/batch`, `POST /grants/:id/update`,
   `/grants/:id/revoke`, `GET /grants`; `GET /grants/explain` about itself is
   allowed);
 - watchers (`POST /watchers`, `GET /watchers/matches`, acks), sync's records,

@@ -111,7 +111,7 @@ function ChannelBranches({ nodes, ...props }: BranchProps) {
   const { params, selected, onNavigate, state, update } = props;
   return (
     <ul>
-      {nodes.map(({ path, label, channel, children, unread, active }) => {
+      {nodes.map(({ path, label, channel, children, hasUnreadDescendant, active }) => {
         const hasChildren = children.length > 0;
         const foldKey = `fold:${path}`;
         const closed = hasChildren && state[foldKey] === true;
@@ -126,7 +126,9 @@ function ChannelBranches({ nodes, ...props }: BranchProps) {
                 onClick={() => update(foldKey, !closed)}
               >
                 <span aria-hidden="true">{closed ? "▸" : "▾"}</span>
-                {closed && unread && <span className="shell-channel-unread" role="img" aria-label="Unread channels" />}{" "}
+                {closed && hasUnreadDescendant && (
+                  <span className="shell-channel-unread" role="img" aria-label="Unread channels" />
+                )}{" "}
                 {label}
               </button>
             )}
