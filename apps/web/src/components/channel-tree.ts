@@ -5,7 +5,7 @@ export type ChannelNode = {
   label: string;
   channel?: Channel;
   children: ChannelNode[];
-  unread: boolean;
+  hasUnreadDescendant: boolean;
   active: boolean;
 };
 
@@ -22,6 +22,8 @@ export function channelTree(
   const root: ChannelNode[] = [];
   const paths = new Map<string, ChannelNode>();
   for (const channel of channels) {
+    const active = channel.path === selected;
+    const unread = !active && (channel.lastIndex ?? 0) > lastSeenIndex(seen, channel.path);
     // Keep any remaining path segments together at the maximum tree depth.
     const segments = channel.path.split("/");
     const labels = [...segments.slice(0, 7), segments.slice(7).join("/")].filter(Boolean);
@@ -31,12 +33,12 @@ export function channelTree(
       path = path ? `${path}/${label}` : label;
       let node = paths.get(path);
       if (!node) {
-        node = { path, label, children: [], unread: false, active: false };
+        node = { path, label, children: [], hasUnreadDescendant: false, active: false };
         paths.set(path, node);
         children.push(node);
       }
-      node.unread ||= channel.path !== selected && (channel.lastIndex ?? 0) > lastSeenIndex(seen, channel.path);
-      node.active ||= channel.path === selected;
+      node.hasUnreadDescendant ||= path !== channel.path && unread;
+      node.active ||= active;
       if (path === channel.path) node.channel = channel;
       children = node.children;
     }

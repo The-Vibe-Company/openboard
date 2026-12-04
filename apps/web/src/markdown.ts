@@ -137,30 +137,55 @@ function interrupts(line: string): boolean {
   return Boolean(fence(line) || heading(line) || quote.test(line) || rule.test(line) || listItem(line));
 }
 
+function listFenceEnds(lines: readonly string[]) {
+  // Index raw fence boundaries once, even when a list ends before its fence does.
+  const ends = new Map<number, number>();
+  const nextClose: number[] = [];
+  for (let index = lines.length - 1; index >= 0; index--) {
+    const [, marker, info] = fence(lines[index] ?? "") ?? [];
+    if (!marker) continue;
+    ends.set(index, nextClose[marker.length] ?? lines.length);
+    if (!info?.trim()) {
+      // A longer fence can close a shorter one. This loop is bounded by the
+      // number of backticks on this line.
+      for (let width = 3; width <= marker.length; width++) nextClose[width] = index;
+    }
+  }
+  return ends;
+}
+
 function renderList(
   lines: readonly string[],
   key: number,
   first: NonNullable<ReturnType<typeof listItem>>,
   inlineText: (text: string) => ReactNode[],
   depth: number,
+  findFenceEnd: (index: number) => number,
 ) {
   const items = [];
   let end = key;
   for (let item = first; item.marker === first.marker; ) {
     const start = end++;
-    const content = [item.text];
+    const task = /^\[([ xX])\](?:[ \t]+|$)/.exec(item.text);
+    const text = task ? item.text.slice(task[0].length) : item.text;
+    const content = [text];
     const indent = " ".repeat(item.indent);
+    let fenceWidth = fence(text)?.[1]?.length ?? 0;
     while (end < lines.length) {
       const line = (lines[end] ?? "").replace(/^ {0,3}\t/, "    ");
       if (line.trim() && !line.startsWith(indent)) break;
-      const marker = fence(line)?.[1];
-      const close = marker && lines[codeFenceEnd(lines, end + 1, marker.length)];
-      if (close && !close.startsWith(indent)) break;
-      content.push(line.slice(item.indent));
+      const stripped = line.slice(item.indent);
+      if (fenceWidth > 0) {
+        if (isClosingFence(stripped, fenceWidth)) fenceWidth = 0;
+      } else {
+        fenceWidth = fence(stripped)?.[1]?.length ?? 0;
+        // A raw opener with a closer outside the list belongs to the outer block.
+        const close = fenceWidth > 0 && fence(line) ? lines[findFenceEnd(end)] : undefined;
+        if (close && !close.startsWith(indent)) break;
+      }
+      content.push(stripped);
       end++;
     }
-    const task = /^\[([ xX])\](?:[ \t]+|$)/.exec(item.text);
-    if (task) content[0] = item.text.slice(task[0].length);
     const blocks = renderBlocks(content, inlineText, depth + 1, true);
     if (task) {
       blocks.unshift(
@@ -202,6 +227,11 @@ function renderBlocks(
   // Deeply nested user input must never exhaust the call stack.
   if (depth >= 32) return [createElement("p", { key: 0 }, lines.join("\n"))];
   const blocks = [];
+  let fenceEnds: Map<number, number> | undefined;
+  const findFenceEnd = (index: number) => {
+    fenceEnds ??= listFenceEnds(lines);
+    return fenceEnds.get(index) ?? lines.length;
+  };
   for (let index = 0; index < lines.length; ) {
     const key = index;
     const line = lines[index++] ?? "";
@@ -235,7 +265,7 @@ function renderBlocks(
     } else if (rule.test(line)) {
       blocks.push(createElement("hr", { key }));
     } else if (list) {
-      const result = renderList(lines, key, list, inlineText, depth);
+      const result = renderList(lines, key, list, inlineText, depth, findFenceEnd);
       blocks.push(result.node);
       index = result.end;
     } else if (table) {
