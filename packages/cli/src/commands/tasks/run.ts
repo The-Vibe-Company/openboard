@@ -24,8 +24,16 @@ type RunInput = {
 const requestTimeout = 5000;
 const signalCode = (signal: NodeJS.Signals) => 128 + (constants.signals[signal] ?? 0);
 const claimLost = (error: unknown) => error instanceof Error && "code" in error && error.code === "claim_lost";
+const isTimeout = (error: unknown): error is DOMException =>
+  error instanceof DOMException && error.name === "TimeoutError";
 const isInterrupt = (signal: NodeJS.Signals | null): signal is Interrupt => signal === "SIGINT" || signal === "SIGTERM";
 const requested = (signal: AbortSignal) => (signal.reason === "SIGTERM" ? "SIGTERM" : "SIGINT");
+
+class LeaseRenewalTimeout extends BoardError {
+  constructor() {
+    super("unreachable", "the board timed out while renewing the task lease");
+  }
+}
 
 function parseRun(ctx: CommandContext): RunInput {
   const [executable, ...args] = ctx.args.slice(ctx.optionsEnd);
@@ -168,6 +176,7 @@ async function maintainLease(ctx: CommandContext, held: Claimed, lease: number |
   const interval = Math.max(10_000, ((lease ?? 900) * 1000) / 3);
   let until = Date.parse(held.claim.until);
   let delay = interval;
+  let retryTimeout: DOMException | undefined;
   while (!done.aborted) {
     try {
       await ctx.wait(Math.max(0, Math.min(delay, until - ctx.now())), done);
@@ -178,7 +187,9 @@ async function maintainLease(ctx: CommandContext, held: Claimed, lease: number |
     if (done.aborted) return;
     try {
       const remaining = until - ctx.now();
-      if (remaining <= 0) throw new BoardError("claim_lost", "the task lease expired while the command ran");
+      if (remaining <= 0) {
+        throw retryTimeout ?? new BoardError("claim_lost", "the task lease expired while the command ran");
+      }
       const renewed = await ctx.client.renewTask(
         { ...proof(held), lease },
         {
@@ -187,6 +198,7 @@ async function maintainLease(ctx: CommandContext, held: Claimed, lease: number |
       );
       until = Date.parse(renewed.until);
       delay = interval;
+      retryTimeout = undefined;
     } catch (error) {
       if (claimLost(error)) {
         const task = await settledTask(ctx, held);
@@ -196,8 +208,12 @@ async function maintainLease(ctx: CommandContext, held: Claimed, lease: number |
       if (done.aborted) return; // The final fenced write can still settle the task.
       // Retry transient failures within the lease. An expired claim cannot fence further work.
       const remaining = until - ctx.now();
-      if (!(error instanceof BoardError) || error.status < 500 || !(remaining > 0)) throw error;
-      delay = Math.min(interval, 1000, remaining);
+      retryTimeout = isTimeout(error) ? error : undefined;
+      const transient = error instanceof BoardError && (error.status >= 500 || error.status === 429);
+      if (remaining <= 0 && retryTimeout) throw new LeaseRenewalTimeout();
+      if (!(remaining > 0) || !(retryTimeout || transient)) throw error;
+      const retryAfter = transient ? error.retryAfter : undefined;
+      delay = Math.min(interval, (retryAfter ?? 1) * 1000, remaining);
     }
   }
 }
@@ -259,7 +275,8 @@ async function execute(ctx: CommandContext, input: RunInput, held: Claimed, inte
     await stopping;
     if ("error" in result) {
       if (!claimLost(result.error)) {
-        await settle(ctx, held, exit, "SIGTERM");
+        if (result.error instanceof LeaseRenewalTimeout) await releaseAfterLeaseTimeout(ctx, held, result.error);
+        else await settle(ctx, held, exit, "SIGTERM");
         await savedClaim(ctx, held, true);
       }
       throw result.error;
@@ -267,6 +284,19 @@ async function execute(ctx: CommandContext, input: RunInput, held: Claimed, inte
     return { exit, settled: result.settled };
   } finally {
     interrupt.removeEventListener("abort", forward);
+  }
+}
+
+async function releaseAfterLeaseTimeout(ctx: CommandContext, held: Claimed, timeout: LeaseRenewalTimeout) {
+  try {
+    await ctx.client.releaseTask(proof(held), { signal: ctx.timeoutSignal(requestTimeout) });
+  } catch (error) {
+    if (claimLost(error)) return;
+    if (isTimeout(error) || error instanceof (await import("@the-vibe-company/openboard")).BoardError) {
+      // Renewal may have committed. Preserve its diagnostic and leave the proof for recovery.
+      throw timeout;
+    }
+    throw error;
   }
 }
 

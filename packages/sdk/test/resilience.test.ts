@@ -25,6 +25,44 @@ test("retryable HTTP responses carry Retry-After, and reads wait before replay",
   expect(attempts).toBe(3);
 });
 
+test.each([11, 3600, 86400])(
+  "Retry-After of %i seconds returns the original error without waiting",
+  async (seconds) => {
+    let attempts = 0;
+    const board = createClient({
+      url,
+      retry: {
+        sleep: async () => {
+          throw new Error("must not wait for an excessive Retry-After");
+        },
+      },
+      fetch: async () => {
+        attempts++;
+        return new Response(null, { status: 503, headers: { "retry-after": String(seconds) } });
+      },
+    });
+    const error = await board.readEvents({ wait: 0 }).catch((value: unknown) => value);
+    expect(error).toBeInstanceOf(BoardError);
+    expect(error).toMatchObject({ status: 503, retryAfter: seconds });
+    expect(attempts).toBe(1);
+  },
+);
+
+test("Retry-After of exactly ten seconds still retries", async () => {
+  const delays: number[] = [];
+  const page = { events: [], cursor: "0" };
+  let attempts = 0;
+  const board = createClient({
+    url,
+    retry: { sleep: async (ms) => void delays.push(ms) },
+    fetch: async () =>
+      ++attempts === 1 ? new Response(null, { status: 429, headers: { "retry-after": "10" } }) : Response.json(page),
+  });
+  expect(await board.readEvents({ wait: 0 })).toEqual(page);
+  expect(delays).toEqual([10_000]);
+  expect(attempts).toBe(2);
+});
+
 test("a targeted claim replays the original token even if the caller mutates the input", async () => {
   const requests: unknown[] = [];
   const claim = { epoch: 2, token: "caller-chosen", until: "tomorrow" };
@@ -105,4 +143,59 @@ test("wait surfaces permanent failures and ends quietly when canceled", async ()
   const board = createClient({ url, fetch: async () => new Response(null, { status: 401 }) });
   await expect(board.wait({ timeoutMs: 500 })).rejects.toMatchObject({ status: 401 });
   expect(await board.wait({ signal: AbortSignal.abort() })).toBeUndefined();
+});
+
+test("wait spaces out early empty long polls without delaying the head snapshot or exceeding its deadline", async () => {
+  let now = 0;
+  const polls: [string | null, number][] = [];
+  const delays: number[] = [];
+  const elapsed = [0, 0, 50, 300, 0];
+  const board = createClient({
+    url,
+    retry: {
+      now: () => now,
+      sleep: async (ms) => {
+        delays.push(ms);
+        now += ms;
+      },
+    },
+    fetch: async (request) => {
+      const duration = elapsed.shift();
+      if (duration === undefined) throw new Error("unexpected poll after the deadline");
+      polls.push([new URL(request.url).searchParams.get("after"), now]);
+      now += duration;
+      return Response.json({ cursor: String(polls.length), events: [] });
+    },
+  });
+  expect(await board.wait({ timeoutMs: 900 })).toBeUndefined();
+  expect(polls).toEqual([
+    [null, 0],
+    ["1", 0],
+    ["2", 250],
+    ["3", 500],
+    ["4", 800],
+  ]);
+  expect(delays).toEqual([250, 200, 100]);
+});
+
+test("canceling an abort-aware empty-page delay ends the wait quietly", async () => {
+  const stop = new AbortController();
+  let polls = 0;
+  const board = createClient({
+    url,
+    retry: {
+      now: () => 0,
+      sleep: async (ms, signal) => {
+        expect(ms).toBe(250);
+        stop.abort();
+        signal?.throwIfAborted();
+      },
+    },
+    fetch: async () => {
+      expect(++polls).toBe(1);
+      return Response.json({ cursor: "5", events: [] });
+    },
+  });
+  expect(await board.wait({ after: "4", signal: stop.signal })).toBeUndefined();
+  expect(stop.signal.aborted).toBe(true);
 });

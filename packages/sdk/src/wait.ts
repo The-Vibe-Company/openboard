@@ -21,9 +21,17 @@ export async function wait(
   const deadline = now() + timeoutMs;
   const timeout = AbortSignal.timeout(timeoutMs);
   const active = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const pauseUntilPoll = async (ms: number) => {
+    try {
+      await pause(ms, active);
+    } catch (error) {
+      if (!active.aborted) throw error;
+    }
+  };
   let attempt = 0;
   while (!active.aborted) {
-    const remaining = deadline - now();
+    const started = now();
+    const remaining = deadline - started;
     if (remaining <= 0) return;
     // Take a head snapshot before parking so a lost response cannot move the starting cursor.
     let page: Awaited<ReturnType<Client["readEvents"]>>;
@@ -39,11 +47,17 @@ export async function wait(
       const retryAfter = error instanceof BoardError ? (error.retryAfter ?? 0) * 1000 : 0;
       const timeLeft = deadline - now();
       if (timeLeft <= 0) return;
-      await pause(Math.min(timeLeft, Math.max(retryDelayMs(attempt++, random), retryAfter)), active);
+      await pauseUntilPoll(Math.min(timeLeft, Math.max(retryDelayMs(attempt++, random), retryAfter)));
       continue;
     }
-    if (active.aborted || now() >= deadline) return;
-    if (page.events[0]) return page.events[0];
+    const received = now();
+    if (active.aborted || received >= deadline) return;
+    if (page.events.length > 0) return page.events[0];
+    if (after !== undefined) {
+      // A draining server can return an empty page without waiting.
+      const delay = Math.min(250 - (received - started), deadline - received);
+      if (delay > 0) await pauseUntilPoll(delay);
+    }
     after = page.cursor;
     attempt = 0;
   }
