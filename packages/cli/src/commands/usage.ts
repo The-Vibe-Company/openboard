@@ -211,23 +211,25 @@ const HANDWRITTEN: Readonly<Record<string, Handwritten>> = {
     summary: "Reply in the thread of a message.",
     operations: ["postMessage"],
     example: 'ob reply 42 "On it" --after 45',
+    options: writeOptions,
   },
   wait: {
-    summary: "Block until something new lands in a channel or a thread, then print it.",
+    summary: "Wait for a new event across channels, or limit the wait to a channel or thread.",
     operations: ["readThread", "readEvents"],
     example: "ob wait dev --timeout 10m",
     options: {
       after: "A cursor: wait for what lands after it; absent, for what lands next.",
+      source: "Alias for --from.",
       timeout:
         "How long to wait (`30s`, `10m`, `1h`; a bare number is seconds), 30m by default, before `error: timeout`.",
     },
     errors: ["timeout"],
   },
   tail: {
-    summary: "Stream a channel's new messages until interrupted.",
+    summary: "Stream new events until interrupted. Omit the channel to stream across channels.",
     operations: ["readEvents"],
     example: "ob tail dev --last 10",
-    options: { last: "Print the last n messages (1 to 100) first." },
+    options: { last: "Print the last n events (1 to 100) first.", source: "Alias for --from." },
   },
   whoami: { summary: "Print the caller's actor on the board.", operations: ["getMe"], example: "ob whoami" },
 };
@@ -343,6 +345,7 @@ function referenceOf(command: CommandMetadata): CommandReference {
   const needed = `${shown} [`.split(" ").findIndex((word) => !word.startsWith("<"));
   const meanings = {
     ...handwritten?.options,
+    ...((words === "wait" || words === "tail") && { all: "Include bookkeeping events." }),
     ...(used.some(({ name }) => ["claimTask", "claimNextTask", "createTask", "renewTask"].includes(name)) && {
       lease:
         "Lease length in integer seconds or as a duration such as 30s, 15m, or 1h. The server accepts 30 to 3600 seconds and defaults to 900.",

@@ -73,20 +73,16 @@ export async function uploadFiles(ctx: CommandContext, paths: readonly string[])
   return ids;
 }
 
-function downloadName(response: Response, id: string) {
+function downloadName(response: Response) {
   const encoded = /filename\*=UTF-8''([^;]+)/i.exec(response.headers.get("content-disposition") ?? "")?.[1];
-  if (!encoded) return id;
+  if (!encoded) return "attachment";
   try {
-    const name = decodeURIComponent(encoded).split(/[\\/]/).at(-1);
-    return name &&
-      name !== "." &&
-      name !== ".." &&
-      Array.from(name).every((char) => char >= " " && char.charCodeAt(0) !== 127)
-      ? name
-      : id;
+    const name = decodeURIComponent(encoded);
+    if (/[\\/:]/u.test(name)) throw new Misuse("unsafe attachment filename. Specify an output path");
+    return name;
   } catch (error) {
     if (!(error instanceof URIError)) throw error;
-    return id;
+    throw new Misuse("invalid attachment filename. Specify an output path");
   }
 }
 
@@ -97,9 +93,15 @@ export const downloadCommand: Command = {
     const response = await ctx.client.download(id);
     const stream = response.body;
     if (!stream) throw new BoardError("remote_error", "the board did not send attachment bytes");
-    const target = path ?? downloadName(response, "attachment");
+
     let directory: string | undefined;
+    let target: string;
     try {
+      target = path ?? downloadName(response);
+      const name = target.split(/[\\/]/).at(-1);
+      if (path !== "-" && (!name || name.startsWith(".") || /[\p{Cc}\p{Cf}]/u.test(target))) {
+        throw new Misuse("unsafe output filename. Choose a visible filename without control characters");
+      }
       if (path === "-") {
         await pipeline(stream, process.stdout, { end: false });
         return 0;
@@ -110,6 +112,7 @@ export const downloadCommand: Command = {
       await link(temporary, target);
     } catch (error) {
       if (!stream.locked) await stream.cancel().catch(() => undefined);
+      if (error instanceof Misuse) throw error;
       throw new BoardError("invalid_request", error instanceof Error ? error.message : String(error));
     } finally {
       if (directory) await rm(directory, { recursive: true, force: true });
