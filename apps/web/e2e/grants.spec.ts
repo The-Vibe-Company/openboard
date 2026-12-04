@@ -169,3 +169,56 @@ test("a member sees the board's grants access restriction", async ({ page }) => 
     await app.stop();
   }
 });
+
+test("creates user, GitHub, OIDC and everyone grants and explains the winning access", async ({ page }) => {
+  const app = await serve();
+  try {
+    await createBoard(page, app.url);
+    const session = await (await page.request.get(`${app.url}/api/x/session`)).json();
+    const user = session.person.principal.replace(/^ob:user:/, "");
+    await page.goto(`${app.url}/acme/main/settings/grants`);
+    const issuer = "https://identity.example.com";
+    const form = page.getByRole("form", { name: "Add grant" });
+    for (const [kind, fields, rule, rendered] of [
+      ["user", [["User ID", user]], "dev=read", `--user ${user}`],
+      [
+        "github",
+        [
+          ["GitHub repository or ID", "example/release"],
+          ["Branch", "main"],
+        ],
+        "dev=read",
+        "--github example/release",
+      ],
+      [
+        "oidc",
+        [
+          ["OIDC issuer", issuer],
+          ["OIDC claims", "sub=release\nsub=nightly\ngroup=release crew "],
+        ],
+        "releases/prod=read,post\nreleases/=read",
+        `--oidc ${issuer}`,
+      ],
+      ["everyone", [], "releases/=read", "--everyone"],
+    ] as const) {
+      await page.getByRole("button", { name: "Add grant" }).click();
+      await form.getByLabel("Principal type").selectOption(kind);
+      for (const [label, value] of fields) await form.getByLabel(label, { exact: true }).fill(value);
+      await form.getByLabel("Permissions", { exact: true }).fill(rule);
+      await form.getByRole("button", { name: "Create grant" }).click();
+      await expect(page.getByRole("row").filter({ hasText: rendered })).toContainText(rule);
+    }
+    await page.getByText("Explain access", { exact: true }).click();
+    await page.getByLabel("Channel", { exact: true }).fill("releases/prod");
+    await page.getByLabel("Principal type").selectOption("oidc");
+    await page.getByLabel("OIDC issuer").fill(issuer);
+    await page.getByLabel("OIDC claims").fill("sub=release\ngroup=release crew ");
+    await page.getByRole("button", { name: "Explain", exact: true }).click();
+    const explanation = page.getByLabel("Access explanation");
+    const oidcGrant = page.getByRole("row").filter({ hasText: `--oidc ${issuer}` });
+    const id = await oidcGrant.getByRole("heading").innerText();
+    await expect(explanation.locator("dd")).toHaveText(["read, post", "releases/prod", "principal", id, "releases/"]);
+  } finally {
+    await app.stop();
+  }
+});

@@ -1,7 +1,38 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { browserClient } from "../src/api/client.ts";
 import { serve } from "./support/serve.ts";
 import { signIn } from "./support/sign-in.ts";
+
+async function checkSchemaView(page: Page, url: string, client: ReturnType<typeof browserClient>) {
+  const schema = {
+    type: "object",
+    properties: { report: { type: "string", description: "Published report" } },
+    required: ["report"],
+  };
+  for (const version of [1, 2]) await client.createSchema({ name: "release", version, schema });
+  const report = "https://example.com/report";
+  const fence = ["```json#release@2", JSON.stringify({ report }), "```"].join("\n");
+  const { message } = await client.postMessage({ channel: "dev", text: fence });
+  await page.goto(`${url}/acme/main/t/${message.id}`);
+  const block = page.getByRole("region", { name: "release@2" });
+  await expect(block.getByRole("link", { name: report })).toHaveAttribute("href", report);
+  await expect(block.getByText("Published report")).toBeVisible();
+  await block.getByRole("link", { name: "release@2" }).click();
+  await expect(page).toHaveURL(/settings\/schemas\?schema=release(%40|@)2/);
+  const details = page.getByRole("region", { name: "Schema release@2" });
+  await expect(details.getByRole("row", { name: "report string Yes Published report" })).toBeVisible();
+  await expect(details.getByText("```json#release@2", { exact: false })).toBeVisible();
+  const versions = page.getByRole("rowgroup").filter({ hasText: /release@2/ });
+  await expect(versions.getByRole("row")).toHaveText([/release/, /release@2/, /release@1/]);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.clipboard, "writeText", {
+      value: async (text: string) => sessionStorage.setItem("copied-schema", text),
+    });
+  });
+  await details.getByRole("button", { name: "Copy JSON" }).click();
+  await expect(details.getByRole("status")).toHaveText("JSON copied.");
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem("copied-schema") ?? "null"))).toEqual(schema);
+}
 
 test("a thread shows schema fields and raw JSON while nested fences remain code", async ({ page }, info) => {
   const server = await serve();
@@ -47,7 +78,7 @@ test("a thread shows schema fields and raw JSON while nested fences remain code"
     );
     await expect(body.locator(":scope > p")).toHaveText(["Commit details", "Fence example"]);
     await expect(block.locator("dt")).toHaveText(["sha", "title"]);
-    await expect(block.locator("dd")).toHaveText([sha, "Fix display"]);
+    await expect(block.locator("dd")).toHaveText([`${sha}Full lowercase commit SHA`, "Fix display"]);
     const raw = block.locator("pre > code");
     await expect(raw).toBeHidden();
     await block.getByText("Raw JSON", { exact: true }).click();
@@ -61,6 +92,7 @@ test("a thread shows schema fields and raw JSON while nested fences remain code"
       ...examples.map(([, prefix]) => [...prefix, ...fence].join(" ")),
     ]);
     await expect(articles.getByRole("region", { name: "git-commit@1" })).toHaveCount(1);
+    await checkSchemaView(page, server.url, client);
   } finally {
     await server.stop();
   }

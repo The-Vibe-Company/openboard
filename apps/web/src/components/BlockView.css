@@ -28,3 +28,8 @@
   min-block-size: calc(8 * var(--space));
   align-content: center;
 }
+
+.block-field-description {
+  display: block;
+  color: var(--muted);
+}
