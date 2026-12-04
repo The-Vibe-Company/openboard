@@ -35,7 +35,7 @@ test("a scoped manager can write above an everyone closure but cannot override i
     expect(created.status).toBe(200);
     const { grant } = (await created.json()) as { grant: GrantView };
     const path = `/grants/${grant.id}`;
-    expect((await send("PATCH", path, { can: { "work/build/": ["read"] } })).status).toBe(200);
+    expect((await send("POST", `${path}/update`, { can: { "work/build/": ["read"] } })).status).toBe(200);
     expect(await (await send("POST", `${path}/revoke`)).json()).toEqual({ revoked: true });
   } finally {
     await app.close();
@@ -56,7 +56,7 @@ test("everyone admission applies to creates and widening updates, but not to rev
       (await call(app, "POST", "/grants", { principals: [{ kind: "everyone" }], can: { "public/": ["read"] } })).status,
     ).toBe(200);
     await forbidden(await send("POST", "/grants", { principals, can }));
-    await forbidden(await send("PATCH", path, { can }));
+    await forbidden(await send("POST", `${path}/update`, { can }));
     expect(await (await send("POST", `${path}/revoke`)).json()).toEqual({ revoked: true });
   } finally {
     await app.close();

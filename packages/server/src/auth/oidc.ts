@@ -222,6 +222,7 @@ function issuerVerifier(now: Deps["now"]) {
       typeof header.kid !== "string" ||
       header.crit !== undefined ||
       !matchesAudience(claims.aud, audience) ||
+      (typeof claims.sub === "string" && /[\s\]]/.test(claims.sub)) ||
       typeof claims.exp !== "number" ||
       !Number.isFinite(claims.exp) ||
       (claims.nbf !== undefined && (typeof claims.nbf !== "number" || !Number.isFinite(claims.nbf)))
@@ -267,7 +268,7 @@ export async function currentWorkload(
 }
 
 function oidcIdentity(issuer: string, claims: Claims): { id: string; principal: OidcPrincipal } | null {
-  if (typeof claims.sub !== "string" || !claims.sub) return null;
+  if (typeof claims.sub !== "string" || !claims.sub || claims.sub.includes("+")) return null;
   // Preserve the separator even when an issuer path or explicit port contains a colon.
   const escapeActorPart = (part: string) => part.replaceAll("%", "%25").replaceAll("+", "%2B");
   const label = escapeActorPart(issuer.slice("https:".length)).replaceAll(":", "%3A");

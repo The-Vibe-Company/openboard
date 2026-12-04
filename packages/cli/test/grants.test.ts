@@ -183,8 +183,8 @@ test("grants update sends add and remove flags and prints the returned principal
     { BOARD_URL: boardUrl },
     {
       fetch: async (request) => {
-        expect(request.method).toBe("PATCH");
-        expect(request.url).toBe(`${boardUrl}/grants/g5`);
+        expect(request.method).toBe("POST");
+        expect(request.url).toBe(`${boardUrl}/grants/g5/update`);
         expect(await request.json()).toEqual({
           add: [
             { kind: "connection", connection },
@@ -199,6 +199,7 @@ test("grants update sends add and remove flags and prints the returned principal
             principals: [
               { kind: "project", projectId: "prj_x", environments: ["production", "preview"] },
               { kind: "connection", connection },
+              { kind: "github", repository: "#123456", repositoryId: "123456" },
             ],
             can: { "deploys/": ["read"] },
           },
@@ -214,7 +215,7 @@ test("grants update sends add and remove flags and prints the returned principal
   );
   expect(status).toBe(0);
   expect(out).toEqual([
-    `updated g5  --project prj_x --environment production,preview --connection ${connection}  deploys/=read`,
+    `updated g5  --project prj_x --environment production,preview --connection ${connection} --github 123456  deploys/=read`,
   ]);
 });
 

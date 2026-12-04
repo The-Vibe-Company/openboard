@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { AuditEvent, createConnection, GrantPrincipalInput, GrantView, OutputOf } from "@openboard/contract";
-import { seed } from "../isolation/seed.ts";
+import { seed, signIn } from "../isolation/seed.ts";
 import { BOARD_URL, call, makeApp } from "../support/app.ts";
 
 test("POST /grants stores and shows every supported principal in the upstream view shape", async () => {
@@ -79,6 +79,7 @@ test.each([
   { principals: [{ kind: "project", project: "prj_example" }], can: { "*": "all" } },
   { principals: [{ kind: "all-projects", environments: ["custom"] }], can: { "*": "all" } },
   { principals: [{ kind: "github", repository: "example/web", branch: "refs/heads/" }], can: { "*": "all" } },
+  { principals: [{ kind: "github", repository: "1".repeat(65) }], can: { "*": "all" } },
   { principals: [{ kind: "user", email: "ada@example.com" }], can: { "*": "all" } },
   { principals: [{ kind: "oidc", issuer: "https://issuer.example", claims: {} }], can: { "*": "all" } },
   { principals: [{ kind: "oidc", issuer: "https://issuer.example", claims: { sub: "abc*" } }], can: { "*": "all" } },
@@ -139,6 +140,24 @@ test("a GitHub grant matches the linked identity on the next session and persona
     expect(grant.status).toBe(200);
     expect((await post(a.session)).status).toBe(403);
     expect((await post(a.personal)).status).toBe(403);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a repository ID grant leaves a person with the same linked subject's permissions unchanged", async () => {
+  const { app, store, send } = await seed();
+  try {
+    const { headers } = await signIn(store, "numeric-subject", "2");
+    expect((await send("POST", "/api/x/orgs", headers, { slug: "numeric", name: "Numeric" })).status).toBe(201);
+    const base = "/api/numeric/main";
+    const grant = await send("POST", `${base}/grants`, headers, {
+      principals: [{ kind: "github", repository: "2" }],
+      can: { restricted: ["read"] },
+    });
+    expect(grant.status).toBe(200);
+    expect(await grant.json()).toMatchObject({ grant: { principals: [{ repository: "#2", repositoryId: "2" }] } });
+    expect((await send("POST", `${base}/messages`, headers, { channel: "restricted", text: "hi" })).status).toBe(201);
   } finally {
     await app.close();
   }

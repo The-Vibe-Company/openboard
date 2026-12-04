@@ -150,7 +150,7 @@ test("an organization needs a name and a slug of the documented shape", async ()
   expect(await (await get(app, "/api/x/me", ada)).json()).toMatchObject({ memberships: [] });
 });
 
-test.each(["api", "settings", "x", "messages", "watchers"])(
+test.each(["api", "settings", "x", "messages", "watchers", "syncs"])(
   "creating an organization with %s is 400 reserved_slug",
   async (slug) => {
     const { app, at } = await start(["ada"]);

@@ -48,8 +48,8 @@ test("refuses an everyone closure with recovery guidance and rolls back the gran
     expect((await send("POST", "/grants", closure)).status).toBe(200);
 
     const withKeeper = await listed();
-    await expectRefused(await send("PATCH", "/grants/g5", { can: { "factory/": ["read"] } }), id);
-    await expectRefused(await send("PATCH", "/grants/g5", { can: { "*": "all" } }), id);
+    await expectRefused(await send("POST", "/grants/g5/update", { can: { "factory/": ["read"] } }), id);
+    await expectRefused(await send("POST", "/grants/g5/update", { can: { "*": "all" } }), id);
     await expectRefused(await send("POST", "/grants/g5/revoke"), id);
     expect(await listed()).toEqual(withKeeper);
     expect((await send("POST", "/grants/g5/revoke", { lockMeOut: true })).status).toBe(200);
@@ -72,7 +72,7 @@ test("the local owner can create, narrow and revoke a grant even when it closes 
   const app = makeApp();
   try {
     expect((await call(app, "POST", "/grants", closure)).status).toBe(200);
-    expect((await call(app, "PATCH", "/grants/g4", { can: { "factory/": [] } })).status).toBe(200);
+    expect((await call(app, "POST", "/grants/g4/update", { can: { "factory/": [] } })).status).toBe(200);
     expect((await call(app, "POST", "/grants/g4/revoke")).status).toBe(200);
   } finally {
     await app.close();

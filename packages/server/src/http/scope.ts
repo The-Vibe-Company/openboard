@@ -51,8 +51,10 @@ export function boardPath(pathname: string, mode: "local" | "hosted"): BoardPath
   if (pathname !== "/api" && !pathname.startsWith("/api/")) return null;
   const relative = pathname.slice("/api".length) || "/";
   const [, first = ""] = relative.split("/", 2);
-  const reserved = BOARD_ROUTE_SEGMENTS.includes(first);
-  if (mode === "local" && (relative === "/" || reserved)) {
+  // New organization slugs reserve "syncs", but an existing organization can still use its explicit mount.
+  const reserved = first !== "syncs" && BOARD_ROUTE_SEGMENTS.includes(first);
+  const managedSyncAlias = first === "syncs" && /^\/syncs(?:\/[^/]+\/remove)?\/*$/.test(relative);
+  if (mode === "local" && (relative === "/" || reserved || managedSyncAlias)) {
     return { org: "local", board: "main", mount: "/api", rest: relative };
   }
 
@@ -67,7 +69,7 @@ export function mcpPath(pathname: string, mode: "local" | "hosted"): BoardPath |
     return { org: "local", board: "main", mount: "/mcp", rest: relative };
   }
   const [, first = ""] = relative.split("/", 2);
-  const path = explicitBoardPath("/mcp", relative, BOARD_ROUTE_SEGMENTS.includes(first));
+  const path = explicitBoardPath("/mcp", relative, first !== "syncs" && BOARD_ROUTE_SEGMENTS.includes(first));
   return path?.rest === "/" ? path : null;
 }
 

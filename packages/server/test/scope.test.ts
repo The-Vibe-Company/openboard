@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { boardPath } from "../src/http/scope.ts";
+import { boardPath, mcpPath } from "../src/http/scope.ts";
 import type { createApp } from "../src/index.ts";
 import { call, LOCAL_OWNER, makeApp, NOW, OWNER, PUBLIC_URL, unexpectedTimer } from "./support/app.ts";
 import { createCluster } from "./support/cluster.ts";
@@ -67,3 +67,17 @@ test.each(["/api", "/api/messages/10", "/api/tasks/main", "/api/x/main"])(
 test("an account route reserves no organization slug: /api/session/main is a board path", () => {
   expect(boardPath("/api/session/main/messages", "hosted")).toMatchObject({ org: "session", board: "main" });
 });
+
+test.each(["local", "hosted"] as const)(
+  "keeps explicit mounts for an existing syncs organization in %s mode",
+  (mode) => {
+    app = makeApp();
+    expect(boardPath("/api/syncs/main", mode)).toMatchObject({ org: "syncs", board: "main", rest: "/" });
+    expect(boardPath("/api/syncs/main/syncs", mode)).toMatchObject({ org: "syncs", board: "main", rest: "/syncs" });
+    expect(mcpPath("/mcp/syncs/main", mode)).toMatchObject({ org: "syncs", board: "main" });
+    if (mode === "local") {
+      expect(boardPath("/api/syncs", mode)).toMatchObject({ org: "local", board: "main", rest: "/syncs" });
+      expect(boardPath("/api/syncs/entry/remove", mode)).toMatchObject({ org: "local", board: "main" });
+    }
+  },
+);

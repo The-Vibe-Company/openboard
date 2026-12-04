@@ -164,7 +164,12 @@ function principalKey(principal: GrantPrincipal, position: number): string {
     case "everyone":
       return "";
     case "github":
-      if (principal.workflow === undefined && principal.branch === undefined && principal.event === undefined) {
+      if (
+        principal.repositoryId === null &&
+        principal.workflow === undefined &&
+        principal.branch === undefined &&
+        principal.event === undefined
+      ) {
         return principal.repository;
       }
       break;
