@@ -61,6 +61,8 @@ test("ob read dev shows each root's handle or actor ID and age on its summary li
     "#4  fixer · 15s  second  (0 replies)",
     "#2  ada · 3m  first …  (0 replies)",
     "#1  original-actor · 2h  earlier  (0 replies)",
+    "cursor: 4",
+    "new since then: ob read dev --after 4",
   ]);
 });
 

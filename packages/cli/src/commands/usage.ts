@@ -1,4 +1,4 @@
-import { type ErrorCode, claimTask, operations, unblockTask } from "@openboard/contract";
+import { claimTask, type ErrorCode, operations, unblockTask } from "@openboard/contract";
 import { derivedCommands } from "./derived.ts";
 import type { CommandMetadata } from "./index.ts";
 import { handwrittenCommands } from "./reference/registry.ts";
@@ -188,12 +188,12 @@ const HANDWRITTEN: Readonly<Record<string, Handwritten>> = {
     },
   },
   read: {
-    summary:
-      "List a channel's threads by activity with each root's author handle and age, or print one thread by message ID.",
+    summary: "List a channel's threads by activity and show its cursor, or print the full thread by message ID.",
     operations: ["listThreads", "readThread"],
     example: "ob read dev --label status=open --limit 20",
     options: {
-      label: "A label `key` that must be set, or `key=value` it must have; repeatable, all must match.",
+      label:
+        "Match a label key or key=value. Repeat to require every filter. With an ID, keep replies that match themselves or through the root.",
       after:
         "With a channel, a decimal cursor or message ID: the threads active after it. With an ID, the replies after this message.",
       limit: "With a channel, the maximum threads, 50 by default. With an ID, the maximum replies.",

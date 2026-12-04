@@ -35,6 +35,23 @@ export const consoleOutput: Output = Object.freeze({
   write: (line: string, signal: AbortSignal) => writeLine(process.stdout, line, signal),
 });
 
+/** Keep ordinary line breaks and tabs in bodies while making terminal controls visible. */
+export function terminalText(text: string): string {
+  return text
+    .replaceAll("\r\n", "\n")
+    .replace(/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/gu, (char) =>
+      char === "\n" || char === "\t" ? char : escapedControl(char),
+    );
+}
+
+export function terminalLine(text: string): string {
+  return terminalText(text).replace(/[\n\t]/g, escapedControl);
+}
+
+function escapedControl(char: string): string {
+  return `\\u{${char.codePointAt(0)?.toString(16)}}`;
+}
+
 export function webhookText(webhook: Webhook): string {
   const state = webhook.enabled ? "enabled" : ["disabled", webhook.disabledReason].filter(Boolean).join(": ");
   const line = `${webhook.id}  ${webhook.name}  ${webhook.url}  ${state}`;
@@ -99,7 +116,7 @@ type Written = {
 };
 
 /** Who wrote a message as upstream shows it: `fixer-2 via laptop`, or the author's name alone. */
-function authorText(author: NonNullable<Written["author"]>): string {
+export function authorText(author: NonNullable<Written["author"]>): string {
   return author.via ? `${author.name} via ${author.via.name}` : author.name;
 }
 
