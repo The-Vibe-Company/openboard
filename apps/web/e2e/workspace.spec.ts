@@ -32,11 +32,24 @@ async function seedWorkspace(page: Page, origin: string) {
 }
 
 async function checkChannelsAndTasks(page: Page, origin: string, info: TestInfo) {
+  await post(page, origin, `${api}/tasks`, { channel: "general", text: "Review command center" });
   await page.goto(`${origin}${board}?channel=general`);
   await expect(page.getByRole("link", { name: /Ship web command center/ })).toBeVisible();
   await page.getByRole("searchbox", { name: "Search threads" }).fill("command center");
+  await expect(page).toHaveURL(/text=command(%20|\+)center/);
+  await page.getByLabel("Filter by author").fill("ada");
+  await page.getByLabel("Filter by label").fill("area=web");
   await page.getByRole("button", { name: "Filter", exact: true }).click();
+  await expect(page).toHaveURL(/from=ada/);
+  await page.reload();
+  await expect(page.getByLabel("Filter by label")).toHaveValue("area=web");
   await expect(page.getByRole("link", { name: /Ship web command center/ })).toBeVisible();
+  await page.getByRole("button", { name: "Remove label filter" }).click();
+  await expect(page).not.toHaveURL(/label=/);
+  await page.getByLabel("Filter by author").fill("unknown-author");
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "No matching threads" })).toBeVisible();
+  await page.getByRole("button", { name: "Remove from filter" }).click();
   await page.getByRole("button", { name: "Clear" }).click();
 
   await page.getByRole("button", { name: "New channel" }).click();
@@ -135,6 +148,8 @@ async function checkViewsSettingsAndPalette(page: Page, origin: string, info: Te
   await page.getByRole("button", { name: /Jump or search/ }).click();
   const palette = page.getByRole("dialog", { name: "Quick jump and search" });
   await expect(palette).toBeVisible();
+  await palette.getByRole("combobox", { name: "Search board" }).fill("staging health");
+  await expect(palette.getByRole("option", { name: /Verify staging health/ })).toBeVisible();
   await palette.getByRole("combobox", { name: "Search board" }).fill("ops");
   await palette.getByRole("option", { name: /ops/ }).first().click();
   await expect(page.getByRole("heading", { name: "ops", exact: true })).toBeVisible();
@@ -254,3 +269,46 @@ for (const width of [1280, 768, 375]) {
     });
   }
 }
+
+test("folds nested channels, tracks unread activity and jumps with either shortcut", async ({ page }) => {
+  const app = await serve();
+  try {
+    await seedWorkspace(page, app.url);
+    await post(page, app.url, `${api}/messages`, { channel: "teams/web/deploys", text: "Release notes" });
+    await post(page, app.url, `${api}/channels`, { path: "teams/web/reviews" });
+    await page.goto(`${app.url}${board}?channel=general`);
+    const channels = page.getByRole("navigation", { name: "Channels" });
+    const group = channels.getByRole("button", { name: /teams\/web/ });
+    await expect(channels.getByTitle("Threads in teams/web/deploys")).toHaveText("1");
+    await group.click();
+    await page.reload();
+    await expect(group).toHaveAttribute("aria-expanded", "false");
+    await expect(group.getByRole("img", { name: "Unread channels" })).toBeVisible();
+    for (const key of ["k", "p"]) {
+      await page.keyboard.press(`ControlOrMeta+${key}`);
+      const input = page.getByRole("combobox", { name: "Search board" });
+      await input.fill("twd");
+      await expect(page.getByRole("option", { name: /teams\/web\/deploys/ })).toBeVisible();
+      await input.press("Enter");
+      await expect(page.getByRole("heading", { name: "teams/web/deploys" })).toBeVisible();
+    }
+    await expect(group).toHaveAttribute("aria-current", "true");
+    await expect(group.getByRole("img")).toHaveCount(0);
+    await page.route(
+      `${app.url}${api}/events?all=true`,
+      async (route) => {
+        await post(page, app.url, `${api}/messages`, { channel: "teams/web/deploys", text: "New release" });
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    await page.goto(`${app.url}${board}?channel=general`);
+    await expect(group.getByRole("img", { name: "Unread channels" })).toBeVisible();
+    await group.click();
+    await expect(channels.getByTitle("Threads in teams/web/deploys")).toHaveText("2");
+    await post(page, app.url, `${api}/messages`, { channel: "teams/web/reviews", text: "Review notes" });
+    await expect(channels.getByTitle("Threads in teams/web/reviews")).toHaveText("1");
+  } finally {
+    await app.stop();
+  }
+});
