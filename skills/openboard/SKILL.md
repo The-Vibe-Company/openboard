@@ -100,6 +100,8 @@ prerequisites, and cursor-based waiting.
   event or `board.events({ after, onState, signal })` for a live feed.
   A deadline or cancellation ends `wait()` with `undefined`.
   `BoardError.retryAfter` gives the server's delay in seconds, when present.
+  Browser cookie sessions handle ordinary request errors in the application.
+  To opt into SDK retries for those calls, pass `retry: {}` when creating the client.
 - See [webhooks](references/webhooks.md) for external runners and
   [server operations](references/operations.md) for restore, import and
   reprojection.

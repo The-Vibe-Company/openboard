@@ -215,9 +215,10 @@ function operationCaller(options: ClientOptions, send: NonNullable<ClientOptions
     input: Readonly<Record<string, unknown>>,
     call?: CallOptions & Partial<SignedCallOptions>,
   ) => {
-    const replayable = call?.retry !== false && canReplay(operation, input);
     const request = requestOf(operation, input, options, call?.signal, call?.signed);
-    const cacheable = operation.scope === "board" && request.method === "GET" && !operation.responseType;
+    const session = typeof window !== "undefined" && !request.headers.has("authorization");
+    const replayable = (!session || options.retry) && call?.retry !== false && canReplay(operation, input);
+    const cacheable = !session && operation.scope === "board" && request.method === "GET" && !operation.responseType;
     for (let attempt = 0; ; attempt++) {
       const cached = cacheable ? cache.get(request.url) : undefined;
       const outgoing = replayable || cached ? request.clone() : request;
