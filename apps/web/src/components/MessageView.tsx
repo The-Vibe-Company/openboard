@@ -1,18 +1,22 @@
 import { findBlockFences } from "@openboard/contract";
-import { useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, Fragment, memo, useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type FormEvent, Fragment, memo, useCallback, useMemo, useRef, useState } from "react";
 import { boardKeys } from "../api/board.ts";
 import { browserClient } from "../api/client.ts";
+import { taskActorsQuery } from "../api/tasks.ts";
 import { type ThreadMessage, threadKeys } from "../api/thread.ts";
 import { markdownCodeRanges, renderMarkdown } from "../markdown.ts";
 import { Avatar, Button, Textarea } from "../ui/index.ts";
 import { BlockView } from "./BlockView.tsx";
-import { type ActiveTool, MessageLabelTool, MessageReactTool, MessageToolbar } from "./MessageActions.tsx";
+import { emojiGlyph } from "./EmojiGlyph.ts";
+import { type ActiveTool, MessageLabelTool, MessageReactTool } from "./MessageActions.tsx";
+import { MessageViewToolbar } from "./MessageViewToolbar.tsx";
 import "./MessageView.css";
 import "./markdown.css";
 
 type Board = { org: string; board: string };
-const INLINE_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+const INLINE_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif", "image/avif"];
+const INLINE_VIDEO_TYPES = ["video/mp4", "video/webm"];
 
 function matchesBlock(
   block: unknown,
@@ -69,7 +73,12 @@ function attachmentHref(board: Board, id: string): string {
 
 type MessageActor = { principal?: string; csrf?: string };
 
-function useMessageActions(board: Board, message: ThreadMessage, { principal, csrf }: MessageActor) {
+function useMessageActions(
+  board: Board,
+  message: ThreadMessage,
+  { principal, csrf }: MessageActor,
+  focusEdit: () => void,
+) {
   const queryClient = useQueryClient();
   const [tool, setTool] = useState<ActiveTool>(null);
   const [editText, setEditText] = useState(message.text);
@@ -124,6 +133,8 @@ function useMessageActions(board: Board, message: ThreadMessage, { principal, cs
       if (!editText.trim()) return;
       void mutate(async () => {
         await client().editMessage({ id: message.id, text: editText });
+      }).then((saved) => {
+        if (saved) focusEdit();
       });
     },
     deleteMsg: () => {
@@ -141,7 +152,8 @@ export const MessageView = memo(function MessageView({
   principal,
   csrf,
 }: { message: ThreadMessage; board: Board } & MessageActor) {
-  const actions = useMessageActions(board, message, { principal, csrf });
+  const editButton = useRef<HTMLButtonElement>(null);
+  const actions = useMessageActions(board, message, { principal, csrf }, () => editButton.current?.focus());
   const kind = message.author?.kind;
   const author = message.author?.name ?? message.from ?? message.by.profile ?? message.by.actor;
 
@@ -157,17 +169,19 @@ export const MessageView = memo(function MessageView({
             edited
           </span>
         )}
-        {actions.canInteract && (
-          <MessageToolbar
-            tool={actions.tool}
-            busy={actions.busy}
-            onToggle={(next) => {
-              if (next === "edit") actions.setEditText(message.text);
-              actions.setTool((cur) => (cur === next ? null : next));
-            }}
-            onDelete={actions.deleteMsg}
-          />
-        )}
+        <MessageViewToolbar
+          id={message.id}
+          text={message.deleted ? undefined : message.text}
+          tool={actions.tool}
+          canInteract={actions.canInteract}
+          busy={actions.busy}
+          editButton={editButton}
+          onToggle={(next) => {
+            if (next === "edit") actions.setEditText(message.text);
+            actions.setTool((cur) => (cur === next ? null : next));
+          }}
+          onDelete={actions.deleteMsg}
+        />
       </header>
       <MessageContent
         message={message}
@@ -176,7 +190,10 @@ export const MessageView = memo(function MessageView({
         editText={actions.editText}
         busy={actions.busy}
         onEditText={actions.setEditText}
-        onCancelEdit={() => actions.setTool(null)}
+        onCancelEdit={() => {
+          actions.setTool(null);
+          editButton.current?.focus();
+        }}
         onSubmitEdit={actions.saveEdit}
       />
       {actions.tool === "react" && <MessageReactTool busy={actions.busy} onReact={actions.toggleReaction} />}
@@ -190,6 +207,8 @@ export const MessageView = memo(function MessageView({
       )}
       <MessageAttachments board={board} attachments={message.deleted ? [] : message.attachments} />
       <MessageMeta
+        board={board}
+        principal={principal}
         labels={Object.entries(message.labels)}
         reactions={Object.entries(message.reactions)}
         canInteract={actions.canInteract}
@@ -224,15 +243,27 @@ function MessageContent({
     () => <Fragment key={revision}>{deleted ? null : messageBody({ text, mentions, blocks }, board)}</Fragment>,
     [text, mentions, blocks, revision, deleted, board],
   );
+  const focusEdit = useCallback((field: HTMLTextAreaElement | null) => field?.focus(), []);
   if (editing) {
     return (
       <form className="message-inline-panel" onSubmit={onSubmitEdit}>
         <Textarea
+          ref={focusEdit}
           rows={3}
           aria-label="Edit message text"
           value={editText}
-          disabled={busy}
+          readOnly={busy}
           onChange={(event) => onEditText(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (busy || event.nativeEvent.isComposing) return;
+            if (event.key === "Escape") {
+              event.preventDefault();
+              onCancelEdit();
+            } else if (event.key === "Enter" && !event.shiftKey) {
+              event.preventDefault();
+              event.currentTarget.form?.requestSubmit();
+            }
+          }}
         />
         <Button type="submit" size="small" pending={busy} disabled={!editText.trim()}>
           Save
@@ -259,13 +290,19 @@ function MessageAttachments({ board, attachments }: { board: Board; attachments:
     <ul className="thread-message-attachments" aria-label="Attachments">
       {attachments.map((file) => {
         const href = attachmentHref(board, file.id);
-        const inlineImage = INLINE_IMAGE_TYPES.has(file.type.toLowerCase());
+        const type = file.type.toLowerCase();
+        const inlineImage = INLINE_IMAGE_TYPES.includes(type);
+        const inlineVideo = INLINE_VIDEO_TYPES.includes(type);
         return (
-          <li key={file.id} className={inlineImage ? "attachment-item attachment-image" : "attachment-item"}>
+          <li key={file.id} className="attachment-item">
             {inlineImage && (
               <a className="attachment-preview" href={href} target="_blank" rel="noopener noreferrer">
                 <img src={href} alt={file.name} loading="lazy" />
               </a>
+            )}
+            {inlineVideo && (
+              // biome-ignore lint/a11y/useMediaCaption: Attachments have no associated caption track.
+              <video className="attachment-preview" src={href} controls preload="metadata" playsInline />
             )}
             <a className="attachment-chip" href={href} download={file.name}>
               <span className="attachment-name">{file.name}</span>
@@ -279,50 +316,60 @@ function MessageAttachments({ board, attachments }: { board: Board; attachments:
 }
 
 function MessageMeta({
+  board,
+  principal,
   labels,
   reactions,
   canInteract,
   busy,
   onToggleReaction,
 }: {
+  board: Board;
+  principal?: string;
   labels: [string, string][];
   reactions: [string, string[]][];
   canInteract: boolean;
   busy: boolean;
   onToggleReaction: (emoji: string) => Promise<boolean>;
 }) {
+  const { data: people } = useQuery(taskActorsQuery(board, reactions.length > 0));
   return (
     <>
       {labels.length > 0 && (
         <ul className="thread-message-metadata" aria-label="Labels">
           {labels.map(([key, value]) => (
-            <li key={key}>
-              {key}={value}
+            <li key={key} className="message-label" title={`${key}=${value}`}>
+              {`${key}=${value}`}
             </li>
           ))}
         </ul>
       )}
       {reactions.length > 0 && (
         <ul className="thread-message-metadata" aria-label="Reactions">
-          {reactions.map(([emoji, actors]) => (
-            <li key={emoji}>
-              {canInteract ? (
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  className="message-reaction-chip"
-                  disabled={busy}
-                  onClick={() => void onToggleReaction(emoji)}
-                >
-                  {emoji} {actors.length}
-                </button>
-              ) : (
-                <>
-                  {emoji} {actors.length}
-                </>
-              )}
-            </li>
-          ))}
+          {reactions.map(([emoji, actors]) => {
+            const mine = principal !== undefined && actors.includes(principal);
+            const names = actors.map((actor) => people?.get(actor)?.name ?? actor).join(", ");
+            const caption = `${emojiGlyph(emoji)} ${actors.length}`;
+            return (
+              <li key={emoji} className={mine ? "mine" : undefined} title={names}>
+                {canInteract ? (
+                  <button
+                    type="button"
+                    className="message-reaction-chip"
+                    title={names}
+                    aria-label={`${emoji}, ${actors.length}: ${names}`}
+                    aria-pressed={mine}
+                    disabled={busy}
+                    onClick={() => void onToggleReaction(emoji)}
+                  >
+                    {caption}
+                  </button>
+                ) : (
+                  caption
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
     </>

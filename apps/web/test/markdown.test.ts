@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { emojiGlyph } from "../src/components/EmojiGlyph.ts";
 import { markdownPreview, renderMarkdown } from "../src/markdown.ts";
 
 function element(type: string, children: unknown, props = {}) {
@@ -69,10 +70,12 @@ test("resolves stored mentions using the actor ID in message metadata", () => {
     ),
   ).toMatchObject([
     element("p", [
-      "Hello @ada, @[missing], ",
-      element("strong", ["ask @ada"]),
+      "Hello ",
+      element("span", "@ada", { className: "message-mention" }),
+      ", @[missing], ",
+      element("strong", ["ask ", element("span", "@ada")]),
       ", ",
-      element("em", ["tell @ada please"]),
+      element("em", ["tell ", element("span", "@ada"), " please"]),
       " and ",
       element("code", "@[ob:user:u_example]"),
       ". ",
@@ -130,4 +133,41 @@ test("resolves title mentions outside literal code and HTML", () => {
   expect(markdownPreview("[Ask @[actor]](/notes) `@[actor]` <i data-name='@[actor]'>", mentions)).toBe(
     "Ask @ada @[actor] <i data-name='@[actor]'>",
   );
+});
+
+test("renders aligned cells and escaped pipes without activating raw HTML or unsafe links", () => {
+  const unsafe = "<img src=x> [click](javascript:alert(1))";
+  const header = ["Status", "Detail", "Notes"].map((name) => element("th", [name]));
+  const data = [
+    element("td", [element("del", ["Old"])], { align: "left" }),
+    element("td", [element("code", "x|y")], { align: "right" }),
+    element("td", [unsafe], { align: "center" }),
+  ];
+  const table = element("table", [element("thead", element("tr", header)), element("tbody", [element("tr", data)])]);
+  const text = `Status | Detail | Notes\n:--- | ---: | :---:\n~~Old~~ | \`x\\|y\` | ${unsafe}`;
+  expect(renderMarkdown(text)).toMatchObject([element("div", table)]);
+});
+
+test("renders nested quotes, mixed lists, disabled tasks, and a thematic break", () => {
+  const checkbox = (checked: boolean) => ({ type: "input", props: { type: "checkbox", disabled: true, checked } });
+  const child = element("ol", [element("li", ["Next"])], { start: 3 });
+  expect(
+    renderMarkdown("> @ada\ncontinued\n\n> > ~old~\n> \noutside\n\n- [x] Ready\n\t3. Next\n- [ ] Waiting\n* * *"),
+  ).toMatchObject([
+    element("blockquote", [element("p", [[element("span", "@ada")], ["\ncontinued"]])]),
+    element("blockquote", [element("blockquote", [element("p", [element("del", ["old"])])])]),
+    element("p", ["outside"]),
+    element("ul", [element("li", [checkbox(true), "Ready", child]), element("li", [checkbox(false), "Waiting"])]),
+    { type: "hr" },
+  ]);
+});
+
+test("maps canonical reactions and aliases and keeps custom shortcodes readable", () => {
+  expect(["thumbs_up", "white_check_mark", "check", "party", "custom"].map(emojiGlyph)).toEqual([
+    "👍",
+    "✅",
+    "✅",
+    "🎉",
+    "custom",
+  ]);
 });

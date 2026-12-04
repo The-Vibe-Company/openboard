@@ -1,5 +1,6 @@
-import { createElement, type ReactNode } from "react";
+import { createElement, isValidElement, type ReactNode } from "react";
 import type { ThreadMessage } from "./api/thread.ts";
+import { renderTable, tableHeader } from "./markdown-table.ts";
 
 type Mention = NonNullable<ThreadMessage["mentions"]>[number];
 
@@ -8,19 +9,24 @@ const actorReference = String.raw`@\[${actorId}\]`;
 const mentionToken = new RegExp(String.raw`@\[(${actorId})\]`, "gu");
 const ordinaryAt = String.raw`@(?!\[${actorId}\])`;
 
+const handleName = "[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?";
+const bareMention = String.raw`(?<![\w@.-])@(?<handle>${handleName}(?:/${handleName})?)(?!:\S|[a-z0-9_/-]|\.(?=[a-z0-9]))`;
+
 const linkToken = String.raw`(?<image>!?)\[(?<label>(?:${actorReference}|${ordinaryAt}|[^@\[\]\n])+)\]\((?<url>(?:[^()\s]|\([^()\s]*\))+)\)`;
 
 // Keep stored references together inside labels and emphasis, where they can contain delimiters.
 const inlineTokens = new RegExp(
   [
     String.raw`<[^<>\n]*>`,
-    "`(?<code>[^`\\n]+)`",
+    String.raw`(?<!\x60)(?<ticks>\x60+)(?!\x60)(?<code>.+?)(?<!\x60)\k<ticks>(?!\x60)`,
     String.raw`@\[(?<actor>${actorId})\]`,
     linkToken,
+    bareMention,
+    String.raw`(?<!~)(?<tildes>~~?)(?!~)(?=\S)(?<strike>[^~\n]*?\S)(?<!~)\k<tildes>(?!~)`,
     String.raw`\*\*(?<bold>[^*\n]+)\*\*`,
     String.raw`(?<![\p{L}\p{N}_])_(?<italic>(?:${actorReference}|${ordinaryAt}|[^@_\n])+)_(?![\p{L}\p{N}_])`,
   ].join("|"),
-  "gu",
+  "giu",
 );
 
 const previewLiterals = /<[^<>]*>|(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)|\uFFFC/g;
@@ -76,9 +82,9 @@ function inline(text: string, handles: ReadonlyMap<string, string>): ReactNode[]
   for (const { 0: token, index, groups } of text.matchAll(inlineTokens)) {
     plain += text.slice(offset, index);
     offset = index + token.length;
-    const { code, actor, image, label, url, bold, italic } = groups ?? {};
+    const { code, actor, handle, image, label, url, bold, italic, strike } = groups ?? {};
     const href = url && image === "" ? httpsUrl(url) : undefined;
-    const key = index;
+    const key = `inline-${index}`;
     let element: ReactNode;
     if (code !== undefined) element = createElement("code", { key }, code);
     else if (href && label !== undefined) {
@@ -86,8 +92,12 @@ function inline(text: string, handles: ReadonlyMap<string, string>): ReactNode[]
       element = createElement("a", { key, href, target: "_blank", rel: "noopener noreferrer nofollow" }, caption);
     } else if (bold !== undefined) element = createElement("strong", { key }, inline(bold, handles));
     else if (italic !== undefined) element = createElement("em", { key }, inline(italic, handles));
-    else {
-      plain += actor === undefined ? token : resolveMention(token, actor, handles);
+    else if (strike !== undefined) element = createElement("del", { key }, inline(strike, handles));
+    else if (handle || (actor && handles.has(actor))) {
+      const caption = actor ? resolveMention(token, actor, handles) : token;
+      element = createElement("span", { key, className: "message-mention" }, caption);
+    } else {
+      plain += token;
       continue;
     }
     if (plain) nodes.push(plain);
@@ -108,58 +118,136 @@ function heading(line: string) {
 }
 
 function listItem(line: string) {
-  return /^ {0,3}(?:[-*+]|(\d{1,9})\.)[ \t]+(.+)$/.exec(line);
+  const [, leading = "", marker, start, space = "", text = ""] =
+    /^( {0,3})([-*+]|(\d{1,9})[.)])([ \t]+|$)(.*)$/.exec(line) ?? [];
+  if (!marker) return;
+  const width = leading.length + marker.length;
+  const padding = space.startsWith("\t") ? 4 - (width % 4) : space.length > 4 ? 1 : Math.max(1, space.length);
+  return { marker: marker.slice(-1), start, indent: width + padding, text: space.slice(padding) + text };
 }
 
 function mentionHandles(mentions: readonly Mention[]) {
   return new Map(mentions.flatMap(({ actor }) => (actor ? [[actor.id, actor.handle]] : [])));
 }
 
+const quote = /^ {0,3}>[ \t]?/;
+const rule = /^ {0,3}(?:([-*_])(?:[ \t]*\1){2,})[ \t]*$/;
+
+function interrupts(line: string): boolean {
+  return Boolean(fence(line) || heading(line) || quote.test(line) || rule.test(line) || listItem(line));
+}
+
+function renderList(
+  lines: readonly string[],
+  key: number,
+  first: NonNullable<ReturnType<typeof listItem>>,
+  inlineText: (text: string) => ReactNode[],
+  depth: number,
+) {
+  const items = [];
+  let end = key;
+  for (let item = first; item.marker === first.marker; ) {
+    const start = end++;
+    const content = [item.text];
+    const indent = " ".repeat(item.indent);
+    while (end < lines.length) {
+      const line = (lines[end] ?? "").replace(/^ {0,3}\t/, "    ");
+      if (line.trim() && !line.startsWith(indent)) break;
+      const marker = fence(line)?.[1];
+      const close = marker && lines[codeFenceEnd(lines, end + 1, marker.length)];
+      if (close && !close.startsWith(indent)) break;
+      content.push(line.slice(item.indent));
+      end++;
+    }
+    const task = /^\[([ xX])\](?:[ \t]+|$)/.exec(item.text);
+    if (task) content[0] = item.text.slice(task[0].length);
+    const blocks = renderBlocks(content, inlineText, depth + 1, true);
+    if (task) {
+      blocks.unshift(
+        createElement("input", {
+          key: "task",
+          type: "checkbox",
+          disabled: true,
+          checked: task[1] !== " ",
+          "aria-label": "Task completion",
+        }),
+      );
+    }
+    items.push(createElement("li", { key: start, className: task ? "message-task" : undefined }, blocks));
+    const next = rule.test(lines[end] ?? "") ? undefined : listItem(lines[end] ?? "");
+    if (!next) break;
+    item = next;
+  }
+  return {
+    node: createElement(
+      first.start === undefined ? "ul" : "ol",
+      { key, start: first.start === undefined ? undefined : Number(first.start) },
+      items,
+    ),
+    end,
+  };
+}
+
 export function renderMarkdown(text: string, mentions: readonly Mention[] = []): ReactNode[] {
   const handles = mentionHandles(mentions);
-  const lines = text.split(/\r\n?|\n/);
-  const blocks: ReactNode[] = [];
-  let index = 0;
-  while (index < lines.length) {
+  return renderBlocks(text.split(/\r\n?|\n/), (text) => inline(text, handles), 0);
+}
+
+function renderBlocks(
+  lines: readonly string[],
+  inlineText: (text: string) => ReactNode[],
+  depth: number,
+  tight = false,
+): ReactNode[] {
+  // Deeply nested user input must never exhaust the call stack.
+  if (depth >= 32) return [createElement("p", { key: 0 }, lines.join("\n"))];
+  const blocks = [];
+  for (let index = 0; index < lines.length; ) {
     const key = index;
     const line = lines[index++] ?? "";
     if (!line.trim()) continue;
 
-    const opening = fence(line)?.[1];
-    if (opening) {
-      const start = index;
-      index = codeFenceEnd(lines, start, opening.length);
-      blocks.push(createElement("pre", { key }, createElement("code", null, lines.slice(start, index).join("\n"))));
-      index++;
-      continue;
-    }
-
+    const marker = fence(line)?.[1];
     const [, hashes, title] = heading(line) ?? [];
-    if (hashes) {
-      const text = (title ?? "").replace(/(?:^|[ \t]+)#+[ \t]*$/, "").trim();
-      blocks.push(createElement(`h${hashes.length}`, { key }, inline(text, handles)));
-      continue;
-    }
-
-    const first = listItem(line);
-    if (first) {
-      const ordered = first[1] !== undefined;
-      const items = [createElement("li", { key }, inline(first[2] ?? "", handles))];
-      for (let next = listItem(lines[index] ?? ""); next && (next[1] !== undefined) === ordered; ) {
-        items.push(createElement("li", { key: index }, inline(next[2] ?? "", handles)));
-        index++;
-        next = listItem(lines[index] ?? "");
-      }
-      blocks.push(createElement(ordered ? "ol" : "ul", { key, start: ordered ? Number(first[1]) : undefined }, items));
-      continue;
-    }
-
-    while (index < lines.length) {
-      const next = lines[index] ?? "";
-      if (!next.trim() || fence(next) || heading(next) || listItem(next)) break;
+    const list = listItem(line);
+    const table = !interrupts(line) && tableHeader(line, lines[index] ?? "");
+    if (marker) {
+      index = codeFenceEnd(lines, index, marker.length);
+      blocks.push(createElement("pre", { key }, createElement("code", null, lines.slice(key + 1, index).join("\n"))));
       index++;
+    } else if (hashes) {
+      const text = (title ?? "").replace(/(?:^|[ \t]+)#+[ \t]*$/, "").trim();
+      blocks.push(createElement(`h${hashes.length}`, { key }, inlineText(text)));
+    } else if (quote.test(line)) {
+      while (quote.test(lines[index] ?? "")) index++;
+      const content = lines.slice(key, index).map((line) => line.replace(quote, ""));
+      const children = renderBlocks(content, inlineText, depth + 1);
+      const tail = children.at(-1);
+      if (content.at(-1)?.trim() && isValidElement<{ children: ReactNode }>(tail) && tail.type === "p") {
+        const start = index;
+        while (lines[index]?.trim() && !interrupts(lines[index] ?? "")) index++;
+        if (index > start) {
+          const continuation = inlineText(`\n${lines.slice(start, index).join("\n")}`);
+          children.splice(-1, 1, createElement("p", { key: tail.key }, tail.props.children, continuation));
+        }
+      }
+      blocks.push(createElement("blockquote", { key }, children));
+    } else if (rule.test(line)) {
+      blocks.push(createElement("hr", { key }));
+    } else if (list) {
+      const result = renderList(lines, key, list, inlineText, depth);
+      blocks.push(result.node);
+      index = result.end;
+    } else if (table) {
+      const result = renderTable(lines, key, table, inlineText, interrupts);
+      blocks.push(result.node);
+      index = result.end;
+    } else {
+      while ((lines[index] ?? "").trim() && !interrupts(lines[index] ?? "")) index++;
+      const content = inlineText(lines.slice(key, index).join("\n"));
+      if (tight && key === 0) blocks.push(...content);
+      else blocks.push(createElement("p", { key }, content));
     }
-    blocks.push(createElement("p", { key }, inline(lines.slice(key, index).join("\n"), handles)));
   }
   return blocks;
 }

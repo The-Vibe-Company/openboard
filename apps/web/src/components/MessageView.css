@@ -29,6 +29,7 @@
 
 .message-toolbar {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space);
   margin-inline-start: auto;
@@ -157,7 +158,8 @@
   background: var(--surface);
 }
 
-.thread-message-attachments .attachment-preview img {
+.thread-message-attachments .attachment-preview img,
+.thread-message-attachments video.attachment-preview {
   display: block;
   max-inline-size: min(100%, 24rem);
   max-block-size: 16rem;
@@ -244,4 +246,45 @@
     min-inline-size: 100%;
     font-size: 16px;
   }
+}
+
+.thread-message .thread-message-metadata .message-label {
+  display: block;
+  max-inline-size: min(100%, 22rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.thread-message .thread-message-metadata .mine {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.message-mention {
+  padding-inline: var(--space);
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+}
+
+.thread-message-text .message-table {
+  overflow-x: auto;
+}
+
+.message-table table {
+  white-space: normal;
+}
+.message-table :is(th, td) {
+  padding: var(--space);
+  border: var(--stroke) solid var(--border);
+}
+
+.thread-message-text blockquote {
+  margin-inline: 0;
+  padding-inline-start: calc(3 * var(--space));
+  border-inline-start: 3px solid var(--border);
+}
+
+.thread-message-text .message-task {
+  list-style: none;
 }
