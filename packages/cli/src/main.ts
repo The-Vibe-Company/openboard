@@ -16,7 +16,7 @@ export { clientEnvironment } from "./config.ts";
 export interface CliOptions {
   readonly output?: Output;
   readonly fetch?: (request: Request) => Promise<Response>;
-  readonly wait?: (ms: number) => Promise<void>;
+  readonly wait?: CommandContext["wait"];
   readonly now?: () => number;
   readonly timeoutSignal?: (ms: number) => AbortSignal;
   readonly readStdin?: () => string;
@@ -48,12 +48,12 @@ function usage(output: Output, problem: string, next?: string): number {
   return 2;
 }
 
-/** A signal aborted by the process's next SIGINT, so a command that runs until Ctrl-C can end and exit 130. */
-function nextSigint(): { signal: AbortSignal; release(): void } {
+function processInterrupt(name: "SIGINT" | "SIGTERM", injected?: AbortSignal) {
+  if (name === "SIGINT" && injected) return { signal: injected, release: () => {} };
   const controller = new AbortController();
-  const abort = () => controller.abort();
-  process.once("SIGINT", abort);
-  return { signal: controller.signal, release: () => process.off("SIGINT", abort) };
+  const abort = () => controller.abort(name);
+  process.on(name, abort);
+  return { signal: controller.signal, release: () => process.off(name, abort) };
 }
 
 /** `--as <name>` before `--`, upstream's way to pick a profile on every command; the flags without it. */
@@ -119,11 +119,12 @@ export async function runCli(
     const code = await command.run({
       ...context,
       ...lazyBoard(connection),
-      interrupt: () => (options.interrupt ? { signal: options.interrupt, release: () => {} } : nextSigint()),
+      env,
+      interrupt: (name = "SIGINT") => processInterrupt(name, options.interrupt),
       boardUrl: config.boardUrl,
       home: env.HOME,
       now: options.now ?? Date.now,
-      wait: options.wait ?? setTimeout,
+      wait: options.wait ?? ((ms, signal) => setTimeout(ms, undefined, { signal })),
       timeoutSignal: options.timeoutSignal ?? AbortSignal.timeout,
     });
     // A blocked stdout write can keep the process alive after the SIGINT handler finishes.

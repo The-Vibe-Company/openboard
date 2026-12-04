@@ -90,5 +90,9 @@ export const handwrittenCommands: readonly (RegisteredCommand | StandaloneComman
     import("../wait.ts").then((m) => m.waitCommand),
   ),
   board("ob tail <channel> [--last <n>]", () => import("../tail.ts").then((m) => m.tailCommand)),
+  board(
+    "ob tasks run (<id> | --ready <channel> [--label <k=v>]... [--from <id>]... [--wait <duration>]) [--lease <duration>] [--result <text>] [--json] -- <cmd...>",
+    () => import("../tasks/run.ts").then((m) => m.runCommand),
+  ),
   board("ob whoami", () => import("../whoami.ts").then((m) => m.whoamiCommand)),
 ];
