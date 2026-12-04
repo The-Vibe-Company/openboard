@@ -6,6 +6,7 @@ import { boardKeys, channelsQuery } from "../../../api/board.ts";
 import { browserClient } from "../../../api/client.ts";
 import { subscribeBoardEvents } from "../../../api/live.ts";
 import { sessionQuery } from "../../../api/session.ts";
+import { buildScheduleTiming, type ScheduleTimingInput } from "../../../components/SendLaterPopover.tsx";
 import { Badge, Button, EmptyState, Input, PlusIcon, Table, Textarea } from "../../../ui/index.ts";
 
 export const Route = createFileRoute("/$org/$board/schedules")({
@@ -142,24 +143,14 @@ function BoardSchedulesPage() {
   );
 }
 
-type ScheduleDraft = {
-  channel: string;
-  replyTo: string;
-  text: string;
-  inDuration: string;
-  every: string;
-  times: string;
-};
+type ScheduleDraft = ScheduleTimingInput & { channel: string; replyTo: string; text: string };
 
 async function saveSchedule(board: Board & { csrf?: string }, defaultChannel: string, draft: ScheduleDraft) {
   const targetReply = draft.replyTo.replace(/^#/, "").trim();
-  const parsedTimes = draft.times.trim() ? Number.parseInt(draft.times.trim(), 10) : undefined;
   await browserClient(window.location.origin, board).createSchedule({
     ...(targetReply ? { re: targetReply } : { channel: draft.channel.trim() || defaultChannel }),
     text: draft.text,
-    ...(draft.inDuration.trim() ? { in: draft.inDuration.trim() } : {}),
-    ...(draft.every.trim() ? { every: draft.every.trim() } : {}),
-    ...(parsedTimes && Number.isInteger(parsedTimes) ? { times: parsedTimes } : {}),
+    ...buildScheduleTiming(draft),
   });
 }
 
@@ -167,13 +158,15 @@ function LabeledInput({
   id,
   label,
   placeholder,
+  type,
   value,
   disabled,
   onChange,
 }: {
   id: string;
   label: string;
-  placeholder: string;
+  placeholder?: string;
+  type?: string;
   value: string;
   disabled: boolean;
   onChange: (value: string) => void;
@@ -183,6 +176,7 @@ function LabeledInput({
       <label htmlFor={id}>{label}</label>
       <Input
         id={id}
+        type={type}
         placeholder={placeholder}
         value={value}
         disabled={disabled}
@@ -229,8 +223,16 @@ function ScheduleFields({
           label="First fire in (e.g. 5m, 2h)"
           placeholder="5m"
           value={draft.inDuration}
-          disabled={busy}
+          disabled={busy || Boolean(draft.atLocal.trim())}
           onChange={(inDuration) => onChange({ inDuration })}
+        />
+        <LabeledInput
+          id={`${id}-at`}
+          label="Or send at (date & time)"
+          type="datetime-local"
+          value={draft.atLocal}
+          disabled={busy}
+          onChange={(atLocal) => onChange({ atLocal })}
         />
         <LabeledInput
           id={`${id}-ev`}
@@ -281,6 +283,7 @@ function NewScheduleForm({
     replyTo: "",
     text: "",
     inDuration: "5m",
+    atLocal: "",
     every: "",
     times: "",
   });

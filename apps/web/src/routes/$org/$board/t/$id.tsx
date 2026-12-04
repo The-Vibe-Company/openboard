@@ -47,6 +47,12 @@ async function sendThreadReply(
   await Promise.all([refresh(queryKey), refresh(threadsQuery(params, root.channel).queryKey)]);
 }
 
+function editLastOwnMessage(root: ThreadMessage, replies: readonly ThreadMessage[], principal: string) {
+  const target = [root, ...replies].findLast((m) => !m.deleted && m.by.principal === principal);
+  if (target)
+    document.querySelector<HTMLButtonElement>(`#reply-${target.id} button[aria-label="Edit message"]`)?.click();
+}
+
 function useThreadHeading(root: ThreadMessage | undefined, id: string, error: Error | null) {
   const text = root?.deleted ? "" : root?.text;
   const mentions = root?.mentions;
@@ -112,7 +118,10 @@ function ThreadDetail({ params }: { params: { org: string; board: string; id: st
             <Composer
               key={person.principal}
               board={params}
+              replyTo={data.message.id}
               placeholder="Write a reply… Markdown supported"
+              onEditLastOwn={() => editLastOwnMessage(data.message, data.replies, person.principal)}
+              onScheduled={() => queryClient.invalidateQueries({ queryKey: options.queryKey, exact: true })}
               onPost={(draft) =>
                 sendThreadReply(
                   params,
@@ -177,7 +186,7 @@ function ThreadMessages({
 }) {
   return (
     <ol className="thread-messages" aria-label="Thread messages">
-      <li>
+      <li id={`reply-${root.id}`}>
         <MessageView message={root} board={board} principal={principal} csrf={csrf} />
       </li>
       {loadOlder && (
