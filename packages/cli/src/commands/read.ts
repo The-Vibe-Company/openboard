@@ -2,6 +2,7 @@ import { threadHandles, threadMessage } from "../format-thread.ts";
 import { messageLine, messagePreview, shellWord, terminalLine } from "../output.ts";
 import { type Command, type CommandContext, Misuse } from "./index.ts";
 import { scheduleLine } from "./schedule/index.ts";
+import { closest } from "./utility/suggest.ts";
 
 /** A decimal argument names a message, as upstream's `read` takes it; anything else names a channel. */
 const MESSAGE_ID = /^\d+$/;
@@ -38,7 +39,7 @@ type ChannelInput = Parameters<CommandContext["client"]["listThreads"]>[0];
 /** Keep the channel, filters and limit in the next read. */
 function channelReadCommand(
   { channel, label = [], by, mentions, text, limit }: ChannelInput,
-  profile: string | undefined,
+  { profile, urlOverride }: CommandContext,
   boundary: "--before" | "--after",
   cursor: string,
 ): string {
@@ -48,7 +49,21 @@ function channelReadCommand(
   const as = (by === "me" || mentions === "me") && profile !== undefined ? ["--as", profile] : [];
   const search = text === undefined ? [] : ["--text", text];
   const pageSize = limit === undefined ? [] : ["--limit", String(limit)];
-  return ["ob", ...as, "read", channel, ...labels, ...author, ...mentioned, ...search, boundary, cursor, ...pageSize]
+  const board = urlOverride === undefined ? [] : ["--url", urlOverride];
+  return [
+    "ob",
+    ...as,
+    ...board,
+    "read",
+    channel,
+    ...labels,
+    ...author,
+    ...mentioned,
+    ...search,
+    boundary,
+    cursor,
+    ...pageSize,
+  ]
     .map(shellWord)
     .join(" ");
 }
@@ -83,7 +98,10 @@ async function readChannel(ctx: CommandContext, input: ChannelInput): Promise<vo
   const page = await ctx.client.listThreads(input);
   if (ctx.json) return ctx.output.out(JSON.stringify(page, null, 2));
   if (page.threads.length === 0 && !(await channelExists(ctx.client, input.channel))) {
-    ctx.output.err(terminalLine(`warning: unknown channel ${input.channel}`));
+    const directory = await ctx.client.listChannels({ limit: 500 }).catch(() => undefined);
+    const match = closest(input.channel.replace(/\/$/, ""), directory?.channels.map(({ path }) => path) ?? []);
+    const suggestion = match ? `. Did you mean ${match}?` : "";
+    ctx.output.err(terminalLine(`warning: unknown channel ${input.channel}${suggestion}`));
   }
   const now = ctx.now();
   for (const { message, replies, last } of page.threads) {
@@ -100,14 +118,14 @@ async function readChannel(ctx: CommandContext, input: ChannelInput): Promise<vo
   const last = page.threads.at(-1);
   // A full forward page may leave unseen threads below the board head.
   if (input.after !== undefined && last && page.threads.length === (input.limit ?? 50)) {
-    const after = channelReadCommand(input, ctx.profile, "--after", (last.last ?? last.message).id);
+    const after = channelReadCommand(input, ctx, "--after", (last.last ?? last.message).id);
     ctx.output.out(`more since then: ${terminalLine(after)}`);
   } else {
-    const after = channelReadCommand(input, ctx.profile, "--after", page.cursor);
+    const after = channelReadCommand(input, ctx, "--after", page.cursor);
     ctx.output.out(`new since then: ${terminalLine(after)}`);
   }
   if (typeof page.older === "string") {
-    ctx.output.out(`older: ${terminalLine(channelReadCommand(input, ctx.profile, "--before", page.older))}`);
+    ctx.output.out(`older: ${terminalLine(channelReadCommand(input, ctx, "--before", page.older))}`);
   }
 }
 

@@ -1,8 +1,9 @@
-import { readFileSync } from "node:fs";
 import type { ScheduleView } from "@openboard/contract";
 import { messagePreview } from "../../output.ts";
 import { uploadFiles } from "../attachments/attach.ts";
 import { type Command, type CommandContext, Misuse } from "../index.ts";
+
+import { writeOptions, writeText } from "../input/write.ts";
 
 const timingFlags = ["in", "at", "every", "until", "for"] as const;
 
@@ -13,6 +14,8 @@ function parse(ctx: CommandContext) {
   const timing: Partial<Record<(typeof timingFlags)[number], string>> = {};
   let times: number | undefined;
   let noSync = false;
+  let file: string | undefined;
+  let schema: string | undefined;
   for (let at = 0; at < ctx.args.length; at++) {
     const word = ctx.args[at] ?? "";
     if (at >= ctx.optionsEnd || !word.startsWith("--")) {
@@ -25,13 +28,16 @@ function parse(ctx: CommandContext) {
       continue;
     }
     const time = timingFlags.find((name) => name === flag);
-    if (!time && !["times", "attach", "label"].includes(flag)) throw new Misuse(`unknown option ${word}`);
+    if (!time && !["times", "attach", "label", "file", "schema"].includes(flag))
+      throw new Misuse(`unknown option ${word}`);
     const value = ctx.args[++at];
     if (value === undefined || at >= ctx.optionsEnd || value.startsWith("--")) {
       throw new Misuse(`${word} takes a value`);
     }
     if (time) timing[time] = value;
     else if (flag === "attach") files.push(value);
+    else if (flag === "file") file = value;
+    else if (flag === "schema") schema = value;
     else if (flag === "times") {
       if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) throw new Misuse("--times takes a count");
       times = Number(value);
@@ -42,7 +48,7 @@ function parse(ctx: CommandContext) {
     }
   }
   const [target, body, ...extra] = positional;
-  if (!target || extra.length || (body === undefined && !files.length)) {
+  if (!target || extra.length || (body === undefined && file === undefined && !files.length)) {
     throw new Misuse("expected a channel or message ID and the text to schedule");
   }
   const repeats =
@@ -53,7 +59,8 @@ function parse(ctx: CommandContext) {
     throw new Misuse("pass exactly one of --in or --at");
   }
   const where = /^#?\d+$/.test(target) ? { re: target.replace(/^#/, "") } : { channel: target };
-  const text = body === "-" ? readFileSync(0, "utf8").trimEnd() : (body ?? "");
+  const written = writeText(body, file, schema, ctx.readStdin) ?? "";
+  const text = body === "-" && schema === undefined ? written.trimEnd() : written;
   return {
     files,
     input: { ...where, text, ...timing, times, noSync, ...(labels.length && { labels: Object.fromEntries(labels) }) },
@@ -141,6 +148,7 @@ export const scheduleReference = {
     until: "Stop a repeat after this ISO time.",
     for: "Stop a repeat after this duration from its first send.",
     times: "Stop a repeat after this many sends.",
+    ...writeOptions,
     label: "Set a label with key=value. Repeatable.",
     attach: "Upload and attach a file. Repeatable.",
     "no-sync": "Keep the scheduled message on this board.",

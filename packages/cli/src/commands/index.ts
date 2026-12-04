@@ -9,7 +9,9 @@ export interface CommandContext {
   readonly env: CliEnvironment;
   readonly home?: string;
   readonly boardUrl: string;
+  readonly urlOverride?: string;
   readonly now: () => number;
+  readonly readStdin?: () => string;
   readonly wait: (ms: number, signal?: AbortSignal) => Promise<void>;
   readonly timeoutSignal: (ms: number) => AbortSignal;
   /** The SDK's live tail of the board at `BOARD_URL`, with the client's credentials. */

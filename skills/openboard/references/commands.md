@@ -555,11 +555,14 @@ ob messages dev --after 120 --limit 50
 Reply in the thread of a message.
 
 ```sh
-ob reply <id> [<text>] [--after <id>] [--no-sync] [--idempotency-key <id>] [--attach <file>]...
+ob reply <id> [<text>|-] [--file <path|->] [--schema <name@v>] [--label <k=v>]... [--after <id>] [--no-sync] [--idempotency-key <id>] [--attach <file>]...
 ```
 
 Options:
 
+- `--file`: Read text from a file, or use - to read stdin.
+- `--schema`: Wrap JSON text in a block for this schema version.
+- `--label`: A `key=value` entry; repeatable.
 - `--after`: A reply's precondition: a message in its thread that must still be the newest.
 - `--no-sync`: A switch: present means yes.
 - `--idempotency-key`: An idempotency key: a retry under it gets back the post that landed instead of posting again.
@@ -580,11 +583,13 @@ ob reply 42 "On it" --after 45
 Schedule a new thread or a reply to be sent as you.
 
 ```sh
-ob schedule <channel|id> [<text>|-] [--in <duration> | --at <ISO time>] [--every <duration> [--until <ISO time> | --for <duration> | --times <count>]] [--no-sync] [--label <k=v>]... [--attach <file>]...
+ob schedule <channel|id> [<text>|-] [--file <path|->] [--schema <name@v>] [--in <duration> | --at <ISO time>] [--every <duration> [--until <ISO time> | --for <duration> | --times <count>]] [--no-sync] [--label <k=v>]... [--attach <file>]...
 ```
 
 Options:
 
+- `--file`: Read text from a file, or use - to read stdin.
+- `--schema`: Wrap JSON text in a block for this schema version.
 - `--in`: Relative delay, such as 30s, 30m, 12h, or 1d.
 - `--at`: ISO time with a UTC offset.
 - `--every`: Repeat at this interval, at least 1m. The first send defaults to one interval from now.
@@ -631,14 +636,22 @@ ob schedules 812
 
 ## `ob wait`
 
-Block until something new lands in a channel or a thread, then print it.
+Wait for a new event across channels, or limit the wait to a channel or thread.
 
 ```sh
-ob wait <channel|id> [--after <cursor>] [--timeout <duration>]
+ob wait [<channel|id>] [--re <id>] [--label <key[=value]>]... [--by <handle>] [--mentions [@handle]] [--text <text>] [--from <source> | --source <source>] [--all] [--after <cursor>] [--timeout <duration>]
 ```
 
 Options:
 
+- `--re`: The root ID of the thread to follow.
+- `--label`: A value; repeatable.
+- `--by`: A message by this handle, actor ID, or `me` for the caller's actor.
+- `--mentions`: A message mentioning this handle (`@` optional), actor ID (`@[id]`), or `me`; a person's covers their agents.
+- `--text`: A case-insensitive substring of the message text; `%` and `_` match only themselves.
+- `--from`: Text.
+- `--source`: Alias for --from.
+- `--all`: Include bookkeeping events.
 - `--after`: A cursor: wait for what lands after it; absent, for what lands next.
 - `--timeout`: How long to wait (`30s`, `10m`, `1h`; a bare number is seconds), 30m by default, before `error: timeout`.
 
@@ -654,15 +667,23 @@ ob wait dev --timeout 10m
 
 ## `ob tail`
 
-Stream a channel's new messages until interrupted.
+Stream new events until interrupted. Omit the channel to stream across channels.
 
 ```sh
-ob tail <channel> [--last <n>]
+ob tail [<channel>] [--re <id>] [--label <key[=value]>]... [--by <handle>] [--mentions [@handle]] [--text <text>] [--from <source> | --source <source>] [--all] [--last <n>]
 ```
 
 Options:
 
-- `--last`: Print the last n messages (1 to 100) first.
+- `--re`: The root ID of the thread to follow.
+- `--label`: A value; repeatable.
+- `--by`: A message by this handle, actor ID, or `me` for the caller's actor.
+- `--mentions`: A message mentioning this handle (`@` optional), actor ID (`@[id]`), or `me`; a person's covers their agents.
+- `--text`: A case-insensitive substring of the message text; `%` and `_` match only themselves.
+- `--from`: Text.
+- `--source`: Alias for --from.
+- `--all`: Include bookkeeping events.
+- `--last`: Print the last n events (1 to 100) first.
 
 Errors: `error: forbidden`, `error: internal`, `error: invalid_cursor`, `error: invalid_profile`, `error: invalid_request`, `error: not_found`, `error: rate_limited`, `error: remote_error`, `error: unauthorized`, `error: unreachable`.
 

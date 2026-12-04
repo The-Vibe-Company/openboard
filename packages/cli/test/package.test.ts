@@ -78,7 +78,7 @@ test("the npm CLI can print help and reject invalid arguments without loading th
       [["--help"], 0, "Messages & channels"],
       [["-V"], 0, "ob "],
       [["post", "--help"], 0, "ob post <channel>"],
-      [["tail", "--help"], 0, "ob tail <channel>"],
+      [["tail", "--help"], 0, "ob tail [<channel>]"],
       [["unknown"], 2, "unknown command: unknown"],
       [["tail", "dev", "--unknown"], 2, "unknown option --unknown"],
       [["post", "dev"], 2, "expected a channel"],

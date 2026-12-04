@@ -1,6 +1,7 @@
 import { reportMentions } from "../format-mentions.ts";
 import { uploadFiles } from "./attachments/attach.ts";
 import { type Command, type CommandContext, Misuse } from "./index.ts";
+import { writeText } from "./input/write.ts";
 
 interface ReplyInput {
   readonly re: string;
@@ -9,18 +10,22 @@ interface ReplyInput {
   readonly after?: string;
   readonly noSync?: boolean;
   readonly id?: string;
+  readonly labels?: Record<string, string>;
 }
 
 /** The message ID, text and options of `ob reply`; options come only before `--`. */
 function parse(ctx: CommandContext): ReplyInput {
   const positional: string[] = [];
   const files: string[] = [];
+  const labels: [string, string][] = [];
+  let file: string | undefined;
+  let schema: string | undefined;
   const options: { after?: string; noSync?: boolean; id?: string } = {};
   for (let at = 0; at < ctx.args.length; at++) {
     const word = ctx.args[at] ?? "";
     if (at >= ctx.optionsEnd || !word.startsWith("--")) positional.push(word);
     else if (word === "--no-sync") options.noSync = true;
-    else if (word !== "--after" && word !== "--idempotency-key" && word !== "--attach")
+    else if (!["--after", "--idempotency-key", "--attach", "--file", "--schema", "--label"].includes(word))
       throw new Misuse(`unknown option ${word}`);
     else {
       const value = ctx.args[at + 1];
@@ -29,15 +34,22 @@ function parse(ctx: CommandContext): ReplyInput {
       }
       if (word === "--after") options.after = value;
       else if (word === "--attach") files.push(value);
-      else options.id = value;
+      else if (word === "--file") file = value;
+      else if (word === "--schema") schema = value;
+      else if (word === "--label") {
+        const split = value.indexOf("=");
+        if (split <= 0 || split === value.length - 1) throw new Misuse("--label takes k=v, a key and a value");
+        labels.push([value.slice(0, split), value.slice(split + 1)]);
+      } else options.id = value;
       at += 1;
     }
   }
-  const [re, text, ...extra] = positional;
-  if (re === undefined || (text === undefined && !files.length) || extra.length > 0) {
+  const [re, body, ...extra] = positional;
+  if (re === undefined || (body === undefined && file === undefined && !files.length) || extra.length > 0) {
     throw new Misuse("expected a message ID and the reply's text");
   }
-  return { re, text: text ?? "", files, ...options };
+  const text = writeText(body, file, schema, ctx.readStdin);
+  return { re, text: text ?? "", files, ...options, ...(labels.length && { labels: Object.fromEntries(labels) }) };
 }
 
 /**

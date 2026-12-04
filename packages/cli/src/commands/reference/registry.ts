@@ -1,4 +1,5 @@
 import type { Command, CommandMetadata, RegisteredCommand, StandaloneHandler } from "../index.ts";
+import { writeUsage } from "../input/write.ts";
 
 type StandaloneCommand = CommandMetadata & StandaloneHandler & { readonly standalone: true };
 
@@ -15,6 +16,9 @@ function board(usage: string, load: () => Promise<Command>): RegisteredCommand {
 function standalone(usage: string, load: () => Promise<StandaloneHandler>): StandaloneCommand {
   return { words: commandWords(usage), usage, standalone: true, run: async (ctx) => (await load()).run(ctx) };
 }
+
+const feedFilters =
+  "[--re <id>] [--label <key[=value]>]... [--by <handle>] [--mentions [@handle]] [--text <text>] [--from <source> | --source <source>] [--all]";
 
 export const handwrittenCommands: readonly (RegisteredCommand | StandaloneCommand)[] = [
   standalone("ob start [--json]", () => import("../utility/start.ts").then((m) => m.startCommand)),
@@ -76,20 +80,21 @@ export const handwrittenCommands: readonly (RegisteredCommand | StandaloneComman
   board("ob messages <channel> [--after <cursor>] [--limit <limit>]", () =>
     import("../messages.ts").then((m) => m.messagesCommand),
   ),
-  board("ob reply <id> [<text>] [--after <id>] [--no-sync] [--idempotency-key <id>] [--attach <file>]...", () =>
-    import("../reply.ts").then((m) => m.replyCommand),
+  board(
+    `ob reply <id> ${writeUsage} [--label <k=v>]... [--after <id>] [--no-sync] [--idempotency-key <id>] [--attach <file>]...`,
+    () => import("../reply.ts").then((m) => m.replyCommand),
   ),
   board(
-    "ob schedule <channel|id> [<text>|-] [--in <duration> | --at <ISO time>] [--every <duration> [--until <ISO time> | --for <duration> | --times <count>]] [--no-sync] [--label <k=v>]... [--attach <file>]...",
+    `ob schedule <channel|id> ${writeUsage} [--in <duration> | --at <ISO time>] [--every <duration> [--until <ISO time> | --for <duration> | --times <count>]] [--no-sync] [--label <k=v>]... [--attach <file>]...`,
     () => import("../schedule/index.ts").then((m) => m.scheduleCommand),
   ),
   board("ob schedules [<id>] [--channel <channel>] [--by <actor|handle>] [--all]", () =>
     import("../schedule/index.ts").then((m) => m.schedulesCommand),
   ),
-  board("ob wait <channel|id> [--after <cursor>] [--timeout <duration>]", () =>
+  board(`ob wait [<channel|id>] ${feedFilters} [--after <cursor>] [--timeout <duration>]`, () =>
     import("../wait.ts").then((m) => m.waitCommand),
   ),
-  board("ob tail <channel> [--last <n>]", () => import("../tail.ts").then((m) => m.tailCommand)),
+  board(`ob tail [<channel>] ${feedFilters} [--last <n>]`, () => import("../tail.ts").then((m) => m.tailCommand)),
   board(
     "ob tasks run (<id> | --ready <channel> [--label <k=v>]... [--from <id>]... [--wait <duration>]) [--lease <duration>] [--result <text>] [--json] -- <cmd...>",
     () => import("../tasks/run.ts").then((m) => m.runCommand),
