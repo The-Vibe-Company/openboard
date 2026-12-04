@@ -1,15 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { BoardError } from "@the-vibe-company/openboard";
-import type { ChangeEvent, FormEvent, ReactNode, RefObject } from "react";
+import type { ChangeEvent, FormEvent, ReactNode } from "react";
 import { type Ref, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { browserClient } from "../api/client.ts";
 import { sessionQuery } from "../api/session.ts";
 import { Button, Input, PaperclipIcon, TagIcon, Textarea, XIcon } from "../ui/index.ts";
+import { type Board, onComposerKeyDown, type Uploaded, useComposerFiles, useDraftText } from "./ComposerHelpers.ts";
+import { SendLaterButton, SendLaterPopover } from "./SendLaterPopover.tsx";
 import "./Composer.css";
-
-type Board = { org: string; board: string };
-type Uploaded = { id: string; name: string; size: number };
 
 export type ComposerDraft = { text: string; id: string; attachments?: string[]; labels?: Record<string, string> };
 export type TaskComposerDraft = ComposerDraft & { needs?: string[] };
@@ -17,15 +15,16 @@ export type TaskComposerDraft = ComposerDraft & { needs?: string[] };
 type ComposerProps = {
   ref?: Ref<HTMLFormElement>;
   board?: Board;
+  replyTo?: string;
   allowTask?: boolean;
   defaultMode?: "message" | "task";
   placeholder?: string;
   submitLabel?: string;
   onPost: (draft: ComposerDraft) => Promise<void>;
   onCreateTask?: (draft: TaskComposerDraft) => Promise<void>;
+  onEditLastOwn?: () => void;
+  onScheduled?: () => Promise<void> | void;
 };
-
-const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024;
 
 export function parseLabelInput(raw: string): Record<string, string> | undefined {
   const entries = raw
@@ -79,79 +78,42 @@ async function dispatchComposerDraft(
   }
 }
 
-function useFileAttachments(
-  board: (Board & { csrf: string }) | undefined,
-  clientId: RefObject<string | null>,
-  setError: (error: Error | null) => void,
-) {
-  const [files, setFiles] = useState<Uploaded[]>([]);
-  const [uploading, setUploading] = useState(false);
-
-  async function onFilesSelected(event: ChangeEvent<HTMLInputElement>) {
-    const selected = Array.from(event.currentTarget.files ?? []);
-    event.currentTarget.value = "";
-    if (!board || uploading || selected.length === 0) return;
-    setUploading(true);
-    setError(null);
-    try {
-      const oversized = selected.find((file) => file.size > MAX_ATTACHMENT_BYTES);
-      if (oversized) throw new Error(`"${oversized.name}" exceeds the 4 MB upload limit.`);
-      const client = browserClient(window.location.origin, board);
-      const uploaded = await Promise.all(
-        selected.map((file) => client.upload(file, { name: file.name, type: file.type || "application/octet-stream" })),
-      );
-      setFiles((current) => [...current, ...uploaded]);
-      clientId.current = null;
-    } catch (cause) {
-      setError(cause instanceof Error ? cause : new Error("Could not upload attachment."));
-    } finally {
-      setUploading(false);
-    }
-  }
-
-  function removeFile(id: string) {
-    setFiles((current) => current.filter((file) => file.id !== id));
-    clientId.current = null;
-  }
-
-  return { files, setFiles, removeFile, uploading, onFilesSelected };
-}
-
-function useComposerState({ board, defaultMode, onPost, onCreateTask, allowTask }: ComposerProps) {
+function useComposerState({ board, replyTo, defaultMode, onPost, onCreateTask, allowTask }: ComposerProps) {
   const [selectedMode, setMode] = useState(defaultMode ?? "message");
   const mode = allowTask && onCreateTask ? selectedMode : "message";
   const [showLabels, setShowLabels] = useState(false);
-  const [text, setText] = useState("");
+  const [showSendLater, setShowSendLater] = useState(false);
+  const { channel, text, setText, clearDraft } = useDraftText(board, replyTo);
   const [labelsText, setLabelsText] = useState("");
   const [needsText, setNeedsText] = useState("");
   const [pending, setPending] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const clientId = useRef<string | null>(null);
   const submitting = useRef(false);
   const { data: session, error: sessionError } = useQuery({ ...sessionQuery, enabled: Boolean(board) });
   // An explicit empty proof skips per-upload session lookups in tokenless sessions.
   const uploadBoard = board && session ? { ...board, csrf: session.csrf ?? "" } : undefined;
-  const { files, setFiles, removeFile, uploading, onFilesSelected } = useFileAttachments(
-    uploadBoard,
-    clientId,
-    setError,
-  );
-  const canSubmit = Boolean(text.trim() || (mode === "message" && files.length > 0));
-
+  const att = useComposerFiles(uploadBoard, clientId, setError);
+  const canSubmit = Boolean(text.trim() || (mode === "message" && att.files.length > 0));
+  const clear = () => {
+    clearDraft();
+    setLabelsText("");
+    setNeedsText("");
+    att.setFiles([]);
+    clientId.current = null;
+  };
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting.current || uploading || !canSubmit) return;
+    if (submitting.current || att.uploading || !canSubmit) return;
     clientId.current ??= randomClientId();
     submitting.current = true;
     setPending(true);
     setError(null);
+    setStatus(null);
     try {
-      await dispatchComposerDraft(mode, text, clientId.current, files, labelsText, needsText, onPost, onCreateTask);
-      setText("");
-      setLabelsText("");
-      setNeedsText("");
-      setFiles([]);
-      clientId.current = null;
+      await dispatchComposerDraft(mode, text, clientId.current, att.files, labelsText, needsText, onPost, onCreateTask);
+      clear();
     } catch (cause) {
       setError(cause instanceof Error ? cause : new Error("Could not post the message."));
     } finally {
@@ -159,65 +121,71 @@ function useComposerState({ board, defaultMode, onPost, onCreateTask, allowTask 
       setPending(false);
     }
   }
-
   const update = (setter: (value: string) => void) => (value: string) => {
     setter(value);
+    setStatus(null);
     clientId.current = null;
   };
   return {
     mode,
     setMode: (next: typeof mode) => {
       if (next !== mode) clientId.current = null;
+      if (next === "task") setShowSendLater(false);
       setMode(next);
     },
+    channel,
     showLabels,
     setShowLabels,
+    showSendLater,
+    setShowSendLater,
+    uploadBoard,
+    clear,
+    status,
+    setStatus,
     text,
     setText: update(setText),
     labelsText,
     setLabelsText: update(setLabelsText),
     needsText,
     setNeedsText: update(setNeedsText),
-    files,
-    removeFile,
+    ...att,
     canSubmit,
     canAttach: Boolean(uploadBoard),
-    uploading,
     pending,
+    hint:
+      mode === "task" ? "Describe the task… First line becomes the task title" : "Write a message… Markdown supported",
     error: error ?? (board && !session ? sessionError : null),
-    onFilesSelected,
     submit,
   };
 }
 
 export function Composer(props: ComposerProps) {
-  const { ref, board, allowTask, placeholder, submitLabel, onCreateTask } = props;
+  const { ref, board, replyTo, allowTask, placeholder, submitLabel, onCreateTask, onEditLastOwn, onScheduled } = props;
   const messageId = useId();
   const s = useComposerState(props);
   const isTask = s.mode === "task";
-
   return (
-    <form ref={ref} className="composer" onSubmit={s.submit}>
+    <form
+      ref={ref}
+      className="composer"
+      data-dragging={s.dragging || undefined}
+      onSubmit={s.submit}
+      {...s.dragHandlers}
+    >
       <label htmlFor={messageId} className={allowTask ? "sr-only" : "composer-label"}>
         Message
       </label>
       <Textarea
         id={messageId}
         rows={3}
-        placeholder={
-          placeholder ??
-          (isTask ? "Describe the task… First line becomes the task title" : "Write a message… Markdown supported")
-        }
+        placeholder={placeholder ?? s.hint}
         value={s.text}
         readOnly={s.pending}
         onChange={(e) => s.setText(e.currentTarget.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
-            e.preventDefault();
-            e.currentTarget.form?.requestSubmit();
-          }
-        }}
+        onPaste={s.pending ? undefined : s.onPaste}
+        onKeyDown={(e) => onComposerKeyDown(e, s.setText, onEditLastOwn)}
       />
+      {s.dragging && <div className="composer-drop-hint">Drop files to attach</div>}
       <ComposerExtras
         isTask={isTask}
         showLabels={s.showLabels}
@@ -227,6 +195,15 @@ export function Composer(props: ComposerProps) {
         onLabels={s.setLabelsText}
         onNeeds={s.setNeedsText}
       />
+      {s.showSendLater && !isTask && (
+        <SendLaterPopover
+          s={s}
+          replyTo={replyTo}
+          labels={parseLabelInput(s.labelsText)}
+          onClose={() => s.setShowSendLater(false)}
+          onScheduled={onScheduled}
+        />
+      )}
       <ComposerAttachments files={s.files} onRemove={s.removeFile} />
       <ComposerFooter
         hasBoard={Boolean(board)}
@@ -239,6 +216,7 @@ export function Composer(props: ComposerProps) {
         canAttach={s.canAttach}
         onFilesSelected={s.onFilesSelected}
         onToggleLabels={() => s.setShowLabels((cur) => !cur)}
+        sendLater={{ show: s.showSendLater, onToggle: () => s.setShowSendLater((cur) => !cur) }}
       >
         {allowTask && onCreateTask && (
           <fieldset className="composer-mode" aria-label="Post type">
@@ -251,6 +229,7 @@ export function Composer(props: ComposerProps) {
           </fieldset>
         )}
       </ComposerFooter>
+      {s.status && <p role="status">{s.status}</p>}
       {s.error && (
         <div role="alert">
           <div>{s.error.message}</div>
@@ -333,6 +312,7 @@ function ComposerFooter({
   hasBoard,
   isTask,
   showLabels,
+  sendLater,
   submitLabel,
   uploading,
   pending,
@@ -345,6 +325,7 @@ function ComposerFooter({
   hasBoard: boolean;
   isTask: boolean;
   showLabels: boolean;
+  sendLater: { show: boolean; onToggle: () => void };
   submitLabel?: string;
   uploading: boolean;
   pending: boolean;
@@ -390,6 +371,7 @@ function ComposerFooter({
         >
           <TagIcon width={14} height={14} /> Labels
         </button>
+        {hasBoard && !isTask && <SendLaterButton {...sendLater} disabled={pending || uploading || !canAttach} />}
       </div>
       <span className="composer-hint">⌘↵ to {isTask ? "create" : "post"}</span>
       <Button type="submit" pending={pending} disabled={uploading || !canSubmit}>

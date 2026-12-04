@@ -167,3 +167,58 @@ test.describe("empty board", () => {
     expect((await response.json()).threads).toHaveLength(1);
   });
 });
+
+test("composer shortcuts, drafts, drop/paste queuing, send-later, schedules at, and arrow-up edit", async ({
+  page,
+  boardUrl,
+}) => {
+  const base = new URL(boardUrl).origin;
+  const draft = page.getByRole("textbox", { name: "Message" });
+  await draft.fill("ship");
+  await draft.selectText();
+  for (const key of ["b", "i", "e"]) await draft.press(`ControlOrMeta+${key}`);
+  await expect(draft).toHaveValue("**_`ship`_**");
+  await page.goto(`${base}/acme/main/schedules`);
+  await page.getByRole("button", { name: "New schedule" }).click();
+  await page.getByLabel("Or send at (date & time)").fill(new Date(Date.now() + 86_400_000).toISOString().slice(0, 16));
+  await expect(page.getByLabel("First fire in (e.g. 5m, 2h)")).toBeDisabled();
+  await page.getByLabel("Message text").fill("Scheduled via at");
+  await page.getByRole("button", { name: "Schedule post" }).click();
+  await expect(page.getByRole("table", { name: "Board schedules" })).toContainText("Scheduled via at");
+  await page.goto(`${base}/acme/main?channel=dev`);
+  await expect(draft).toHaveValue("**_`ship`_**");
+  const sendLater = page.getByRole("button", { name: "Send later" });
+  await expect(sendLater).toBeEnabled();
+  await page.evaluate(() => {
+    const form = document.querySelector<HTMLFormElement>("form.composer");
+    const ta = form?.querySelector<HTMLTextAreaElement>("textarea");
+    if (!form || !ta) throw new Error("Missing composer");
+    const [drop, paste] = [new DataTransfer(), new DataTransfer()];
+    drop.items.add(new File(["drop"], "dropped.txt", { type: "text/plain" }));
+    paste.items.add(new File(["png"], "", { type: "image/png" }));
+    form.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: drop }));
+    ta.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: paste }));
+  });
+  const pending = page.getByRole("list", { name: "Pending attachments" });
+  await expect(pending).toContainText(/dropped\.txt[\s\S]*pasted-1\.png|pasted-1\.png[\s\S]*dropped\.txt/);
+  await sendLater.click();
+  await page.getByLabel("Repeat every").fill("1h");
+  await page.getByLabel("Max runs").fill("2");
+  await page.getByRole("button", { name: "Schedule send" }).click();
+  await expect(page.getByRole("status")).toContainText("Message scheduled.");
+  await expect(draft).toHaveValue("");
+  const { schedules } = await (await page.request.get(`${boardUrl}/schedules`)).json();
+  expect(schedules).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ text: "Scheduled via at" }),
+      expect.objectContaining({ text: "**_`ship`_**", every: 3_600_000, times: 2 }),
+    ]),
+  );
+  await draft.fill("Editable post");
+  await page.getByRole("button", { name: "Post", exact: true }).click();
+  await page.getByRole("link", { name: /Editable post/ }).click();
+  await expect(page.getByRole("list", { name: "Thread messages" })).toContainText("Editable post");
+  await draft.focus();
+  await draft.press("ArrowUp");
+  await expect(page.getByRole("textbox", { name: "Edit message text" })).toHaveValue("Editable post");
+});
