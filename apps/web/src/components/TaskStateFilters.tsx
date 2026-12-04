@@ -1,52 +1,52 @@
 import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
+import { defaultParseSearch } from "@tanstack/react-router";
 import type { Client } from "@the-vibe-company/openboard";
 import { type FormEvent, useEffect, useRef } from "react";
 import type { ThreadSummary } from "../api/board.ts";
 import {
   activeBoardTasksQuery,
-  boardTaskCountsQuery,
   boardTasksQuery,
+  hasTaskFacets,
   STATE_FILTERS,
   type StateFilter,
+  type TaskFacets,
 } from "../api/board-tasks.ts";
 import { browserClient } from "../api/client.ts";
 import { Button, Input, Textarea } from "../ui/index.ts";
 
 type Board = { org: string; board: string };
 type ListInput = Parameters<Client["listTasks"]>[0];
-export type TaskFacets = Pick<ListInput, "label" | "owner" | "for">;
-
 function textFilter(value: unknown) {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
-export function validateTaskSearch({
-  state,
-  label,
-  owner,
-  for: assignee,
-}: Record<string, unknown>): TaskFacets & { state?: StateFilter } {
-  // The router canonicalizes search before the route renders, including number-like label keys.
-  const raw =
-    typeof label === "number" && typeof window !== "undefined"
-      ? new URLSearchParams(window.location.search).get("label")
-      : null;
-  const decoded = raw && Number(raw) === label ? raw : label;
-  const labels = (Array.isArray(decoded) ? decoded : [decoded])
-    .flatMap((value) =>
-      value === null || ["string", "number", "boolean"].includes(typeof value) ? [String(value)] : [],
-    )
+function restoreSearchText(value: unknown, raw?: string, parsed?: unknown) {
+  if (typeof value !== "number" && typeof value !== "boolean") return value;
+  return raw !== undefined && Object.is(value, parsed) ? raw : String(value);
+}
+
+export function validateTaskSearch(
+  { state, label, owner, for: assignee }: Record<string, unknown>,
+  search = typeof window === "undefined" ? "" : window.location.search,
+): TaskFacets & { state?: StateFilter } {
+  // Recover coerced values only when the current URL parses to the facet being validated.
+  const raw = new URLSearchParams(search);
+  const parsed = defaultParseSearch(search) as Record<string, unknown>;
+  const rawLabels = raw.getAll("label");
+  const values = Array.isArray(label) ? label : [label];
+  const parsedLabels: unknown[] = rawLabels.length > 1 && Array.isArray(parsed.label) ? parsed.label : [parsed.label];
+  const match =
+    rawLabels.length === values.length && values.every((value, index) => Object.is(value, parsedLabels[index]));
+  const labels = values
+    .map((value, index) => restoreSearchText(value, match ? rawLabels[index] : undefined, parsedLabels[index]))
+    .flatMap((value) => (value === null || typeof value === "string" ? [String(value)] : []))
     .filter(Boolean);
   return {
     state: STATE_FILTERS.find((item) => item === state),
     label: labels.length ? labels : undefined,
-    owner: textFilter(owner),
-    for: textFilter(assignee),
+    owner: textFilter(restoreSearchText(owner, raw.get("owner") ?? undefined, parsed.owner)),
+    for: textFilter(restoreSearchText(assignee, raw.get("for") ?? undefined, parsed.for)),
   };
-}
-
-export function hasTaskFacets(facets: TaskFacets) {
-  return Boolean(facets.label?.length || facets.owner || facets.for);
 }
 
 export function TaskFacetForm({ facets, onApply }: { facets: TaskFacets; onApply: (facets: TaskFacets) => void }) {
@@ -135,27 +135,6 @@ export function activeFacetTasksQuery(board: Board, channel: string, facets: Tas
         tasks.push(item),
       );
       return tasks;
-    },
-  });
-}
-
-export function facetTaskCountsQuery(board: Board, channel: string, facets: TaskFacets) {
-  const options = boardTaskCountsQuery(board, channel);
-  const filtered = hasTaskFacets(facets);
-  return queryOptions<Record<StateFilter, number>>({
-    queryKey: filtered ? [...options.queryKey, facets] : options.queryKey,
-    queryFn: async ({ signal }) => {
-      const input = { channel: channel || undefined };
-      if (!filtered) return (await browserClient(window.location.origin, board).countTasks(input, { signal })).counts;
-      const counts = Object.fromEntries(STATE_FILTERS.map((state) => [state, 0])) as Record<StateFilter, number>;
-      await scanTasks(board, { ...facets, channel: channel || undefined, state: "all" }, signal, ({ message }) => {
-        const state = message.task?.state;
-        if (!state) return;
-        counts[state]++;
-        counts.all++;
-        if (state === "waiting" || state === "ready" || state === "claimed" || state === "blocked") counts.open++;
-      });
-      return counts;
     },
   });
 }

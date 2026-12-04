@@ -47,5 +47,5 @@ export type {
   StoreMetrics,
   WebhookOutcome,
 } from "./store.ts";
-export type { BoardTaskReads, BoardTaskWriter, TaskListQuery } from "./tasks.ts";
+export type { BoardTaskReads, BoardTaskWriter, TaskCountQuery, TaskListQuery } from "./tasks.ts";
 export * from "./webhooks/index.ts";

@@ -6,10 +6,13 @@ import { channelsQuery, type ThreadSummary } from "../../../api/board.ts";
 import { boardKeys } from "../../../api/board-keys.ts";
 import {
   affectedTaskStates,
+  facetTaskCountsQuery,
+  hasTaskFacets,
   matchesTaskChannel,
   STATE_FILTERS,
   type StateFilter,
   stateFilterMatches,
+  type TaskFacets,
 } from "../../../api/board-tasks.ts";
 import { subscribeBoardEvents } from "../../../api/live.ts";
 import { sessionQuery } from "../../../api/session.ts";
@@ -18,11 +21,8 @@ import { TasksKanban, TasksQueue } from "../../../components/BoardTasksViews.tsx
 import { NewTaskForm } from "../../../components/TaskActionsCreate.tsx";
 import {
   activeFacetTasksQuery,
-  facetTaskCountsQuery,
   facetTasksQuery,
-  hasTaskFacets,
   TaskFacetForm,
-  type TaskFacets,
   validateTaskSearch,
 } from "../../../components/TaskStateFilters.tsx";
 import { Button, EmptyState, PlusIcon, Select } from "../../../ui/index.ts";

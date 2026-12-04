@@ -1345,12 +1345,18 @@ ob tasks batch id
 Count tasks by state in a channel, subtree, or the whole board.
 
 ```sh
-ob tasks counts [channel]
+ob tasks counts [channel] [--label <label>]... [--owner <owner>] [--for <for>]
 ```
 
 Arguments:
 
 - `channel`: A channel by its whole name, or `dev/` for `dev` and every channel under it.
+
+Options:
+
+- `--label`: A root label `key` that must be set, or `key=value` (`key=v|w`): repeatable, all must match.
+- `--owner`: A task this principal owns: its handle or principal ID.
+- `--for`: A task assigned to this actor: its handle or actor ID.
 
 Errors: `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: not_found`, `error: remote_error`, `error: unauthorized`, `error: unreachable`.
 

@@ -13,7 +13,7 @@ import {
   taskCursor,
   taskStates,
 } from "@openboard/core";
-import type { BoardWriter, TaskListQuery } from "@openboard/ports";
+import type { BoardWriter, TaskCountQuery, TaskListQuery } from "@openboard/ports";
 import { canListMentionActors, canReadChannel, unrestrictedLocalOwner, withoutMentionDetails } from "../auth/access.ts";
 import { authorOf } from "../auth/author.ts";
 import { resolveAttachments } from "./attachments/index.ts";
@@ -188,9 +188,11 @@ export const listTasksHandler: Handler<typeof listTasks> = async (ctx, input) =>
   return { tasks, cursor: formatId(cursor) };
 };
 
-export const countTasksHandler: Handler<typeof countTasks> = async (ctx, { channel }) => ({
-  counts:
+export const countTasksHandler: Handler<typeof countTasks> = async (ctx, { channel, label, owner, for: assignee }) => {
+  const facets: TaskCountQuery = { labels: labelFilters(label), owner, for: assignee };
+  const counts =
     channel === undefined && !unrestrictedLocalOwner(ctx.by)
-      ? await readableTaskCounts(ctx)
-      : await ctx.board.countTasks(channel === undefined ? {} : channelFilter(channel)),
-});
+      ? await readableTaskCounts(ctx, facets)
+      : await ctx.board.countTasks({ ...facets, ...(channel === undefined ? {} : channelFilter(channel)) });
+  return { counts };
+};

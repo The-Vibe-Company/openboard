@@ -1,7 +1,7 @@
 import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
-import type { BoardEvent } from "@the-vibe-company/openboard";
-import { boardKeys } from "./board-keys.ts";
+import type { BoardEvent, Client } from "@the-vibe-company/openboard";
 import type { ThreadSummary } from "./board.ts";
+import { boardKeys } from "./board-keys.ts";
 import { browserClient } from "./client.ts";
 
 type Board = { org: string; board: string };
@@ -18,6 +18,11 @@ export const STATE_FILTERS = [
   "all",
 ] as const;
 export type StateFilter = (typeof STATE_FILTERS)[number];
+export type TaskFacets = Pick<Parameters<Client["countTasks"]>[0], "label" | "owner" | "for">;
+
+export function hasTaskFacets(facets: TaskFacets) {
+  return Boolean(facets.label?.length || facets.owner || facets.for);
+}
 
 export type ConcreteTaskState = Exclude<StateFilter, "open" | "all">;
 const OPEN_STATES: readonly ConcreteTaskState[] = ["waiting", "ready", "claimed", "blocked"];
@@ -119,12 +124,13 @@ export function activeBoardTasksQuery(board: Board, channel: string) {
   });
 }
 
-export function boardTaskCountsQuery(board: Board, channel: string) {
+export function facetTaskCountsQuery(board: Board, channel: string, facets: TaskFacets) {
+  const key = [...boardKeys.allTasks(board), "counts", channel] as const;
   return queryOptions({
-    queryKey: [...boardKeys.allTasks(board), "counts", channel] as const,
+    queryKey: hasTaskFacets(facets) ? [...key, facets] : key,
     queryFn: async ({ signal }) => {
       const { counts } = await browserClient(window.location.origin, board).countTasks(
-        { channel: channel || undefined },
+        { ...facets, channel: channel || undefined },
         { signal },
       );
       return counts;
