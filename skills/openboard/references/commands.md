@@ -501,15 +501,15 @@ ob connections rotate cn_7k2m4q3t5v2w6x7y --overlap 10m --secret-file ./secret
 
 ## `ob read`
 
-List a channel's threads by activity with each root's author handle and age, or print one thread by message ID.
+List a channel's threads by activity and show its cursor, or print the full thread by message ID.
 
 ```sh
-ob read <channel> [--label <key[=value]>]... [--by <handle>] [--mentions <handle>] [--text <text>] [--before <older> | --after <cursor>] [--limit <limit>] | ob read <id> [--after <id>] [--limit <limit>]
+ob read <channel> [--label <key[=value]>]... [--by <handle>] [--mentions <handle>] [--text <text>] [--before <older> | --after <cursor>] [--limit <limit>] | ob read <id> [--label <key[=value]>]... [--after <id>] [--limit <limit>]
 ```
 
 Options:
 
-- `--label`: A label `key` that must be set, or `key=value` it must have; repeatable, all must match.
+- `--label`: Match a label key or key=value. Repeat to require every filter. With an ID, keep replies that match themselves or through the root.
 - `--by`: A message by this handle, actor ID, or `me` for the caller's actor.
 - `--mentions`: A message mentioning this handle (`@` optional), actor ID (`@[id]`), or `me`; a person's covers their agents.
 - `--text`: A case-insensitive substring of the message text; `%` and `_` match only themselves.

@@ -1,3 +1,4 @@
+import { reportMentions } from "../format-mentions.ts";
 import { uploadFiles } from "./attachments/attach.ts";
 import { type Command, type CommandContext, Misuse } from "./index.ts";
 
@@ -49,6 +50,7 @@ export const replyCommand: Command = {
     const attachments = files.length ? await uploadFiles(ctx, files) : undefined;
     const answer = await ctx.client.postMessage({ ...input, ...(attachments && { attachments }) });
     ctx.output.out(ctx.json ? JSON.stringify(answer, null, 2) : answer.message.id);
+    reportMentions(ctx, answer);
     return 0;
   },
 };

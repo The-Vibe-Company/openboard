@@ -1,4 +1,5 @@
-import { messageLine, messagePreview, shellWord } from "../output.ts";
+import { threadHandles, threadMessage } from "../format-thread.ts";
+import { messageLine, messagePreview, shellWord, terminalLine } from "../output.ts";
 import { type Command, type CommandContext, Misuse } from "./index.ts";
 import { scheduleLine } from "./schedule/index.ts";
 
@@ -10,21 +11,36 @@ const OPTIONS = new Set(["--label", "--by", "--mentions", "--text", "--after", "
 async function readThread(
   ctx: CommandContext,
   input: Parameters<CommandContext["client"]["readThread"]>[0],
+  labels: readonly string[],
 ): Promise<void> {
   const thread = await ctx.client.readThread(input);
-  if (ctx.json) return ctx.output.out(JSON.stringify(thread, null, 2));
-  ctx.output.out(messageLine(thread.message));
-  for (const reply of thread.replies) ctx.output.out(`  ${messageLine(reply)}`);
-  for (const schedule of thread.schedules ?? []) ctx.output.out(`  ${scheduleLine(schedule, ctx.now())}`);
+  const filters = labels.map((label) => {
+    const at = label.indexOf("=");
+    return at < 0 ? { key: label } : { key: label.slice(0, at), values: label.slice(at + 1).split("|") };
+  });
+  const replies = thread.replies.filter((reply) =>
+    filters.every(({ key, values }) =>
+      [reply, thread.message].some(({ labels }) => {
+        const value = labels && Object.hasOwn(labels, key) ? labels[key] : undefined;
+        return value !== undefined && (values === undefined || values.includes(value));
+      }),
+    ),
+  );
+  if (ctx.json) return ctx.output.out(JSON.stringify({ ...thread, replies }, null, 2));
+  const handles = await threadHandles(ctx.client, [thread.message, ...replies]);
+  ctx.output.out(threadMessage(thread.message, handles));
+  for (const reply of replies) ctx.output.out(threadMessage(reply, handles, "  "));
+  for (const schedule of thread.schedules ?? []) ctx.output.out(`  ${terminalLine(scheduleLine(schedule, ctx.now()))}`);
 }
 
 type ChannelInput = Parameters<CommandContext["client"]["listThreads"]>[0];
 
-/** The command that reads the next older page: the same channel, filters and limit, before `older`. */
-function readOlder(
+/** Keep the channel, filters and limit in the next read. */
+function channelReadCommand(
   { channel, label = [], by, mentions, text, limit }: ChannelInput,
-  older: string,
   profile: string | undefined,
+  boundary: "--before" | "--after",
+  cursor: string,
 ): string {
   const labels = label.flatMap((value) => ["--label", value]);
   const author = by === undefined ? [] : ["--by", by];
@@ -32,7 +48,7 @@ function readOlder(
   const as = (by === "me" || mentions === "me") && profile !== undefined ? ["--as", profile] : [];
   const search = text === undefined ? [] : ["--text", text];
   const pageSize = limit === undefined ? [] : ["--limit", String(limit)];
-  return ["ob", ...as, "read", channel, ...labels, ...author, ...mentioned, ...search, "--before", older, ...pageSize]
+  return ["ob", ...as, "read", channel, ...labels, ...author, ...mentioned, ...search, boundary, cursor, ...pageSize]
     .map(shellWord)
     .join(" ");
 }
@@ -46,20 +62,53 @@ function age(createdAt: string, now: number): string {
   return `${Math.floor(seconds / 86400)}d`;
 }
 
+async function channelExists(client: CommandContext["client"], target: string): Promise<boolean> {
+  const subtree = target.endsWith("/");
+  const exact = subtree ? target.slice(0, -1) : target;
+  // The directory caps prefix length even though channel paths can be longer.
+  const prefix = exact.slice(0, 501);
+  let after: string | undefined;
+  do {
+    const page = await client.listChannels({ prefix, after });
+    if (page.channels.some(({ path }) => path === exact || (subtree && path.startsWith(target)))) return true;
+    const next = page.next;
+    if (next && ((after !== undefined && next <= after) || (!subtree && next > exact))) return false;
+    after = next ?? undefined;
+  } while (after !== undefined);
+  return false;
+}
+
 /** A channel's thread roots and latest reply previews, ordered by activity, then the command for older ones. */
 async function readChannel(ctx: CommandContext, input: ChannelInput): Promise<void> {
   const page = await ctx.client.listThreads(input);
   if (ctx.json) return ctx.output.out(JSON.stringify(page, null, 2));
+  if (page.threads.length === 0 && !(await channelExists(ctx.client, input.channel))) {
+    ctx.output.err(terminalLine(`warning: unknown channel ${input.channel}`));
+  }
   const now = ctx.now();
   for (const { message, replies, last } of page.threads) {
     const count = replies === 1 ? "1 reply" : `${replies} replies`;
     const author = message.author?.handle || message.by.actor;
     ctx.output.out(
-      `#${message.id}  ${author} · ${age(message.createdAt, now)}  ${messagePreview(message.text)}  (${count})`,
+      terminalLine(
+        `#${message.id}  ${author} · ${age(message.createdAt, now)}  ${messagePreview(message.text)}  (${count})`,
+      ),
     );
-    if (last) ctx.output.out(`  Latest reply: ${messageLine(last)}`);
+    if (last) ctx.output.out(`  Latest reply: ${terminalLine(messageLine(last))}`);
   }
-  if (typeof page.older === "string") ctx.output.out(`older: ${readOlder(input, page.older, ctx.profile)}`);
+  ctx.output.out(`cursor: ${terminalLine(page.cursor)}`);
+  const last = page.threads.at(-1);
+  // A full forward page may leave unseen threads below the board head.
+  if (input.after !== undefined && last && page.threads.length === (input.limit ?? 50)) {
+    const after = channelReadCommand(input, ctx.profile, "--after", (last.last ?? last.message).id);
+    ctx.output.out(`more since then: ${terminalLine(after)}`);
+  } else {
+    const after = channelReadCommand(input, ctx.profile, "--after", page.cursor);
+    ctx.output.out(`new since then: ${terminalLine(after)}`);
+  }
+  if (typeof page.older === "string") {
+    ctx.output.out(`older: ${terminalLine(channelReadCommand(input, ctx.profile, "--before", page.older))}`);
+  }
 }
 
 export const readCommand: Command = {
@@ -96,16 +145,13 @@ export const readCommand: Command = {
     const [target] = positional;
     if (target === undefined || positional.length !== 1) throw new Misuse("expected one channel or message ID");
     if (MESSAGE_ID.test(target)) {
-      if (
-        labels.length > 0 ||
-        by !== undefined ||
-        mentions !== undefined ||
-        text !== undefined ||
-        before !== undefined
-      ) {
-        throw new Misuse("--label, --by, --mentions, --text and --before require a channel");
+      if (by !== undefined || mentions !== undefined || text !== undefined || before !== undefined) {
+        throw new Misuse("--by, --mentions, --text and --before require a channel");
       }
-      await readThread(ctx, { id: target, after, limit });
+      if (labels.some((label) => !/^[a-z0-9][a-z0-9_.-]*(=.*)?$/.test(label))) {
+        throw new Misuse("--label takes a key or key=value");
+      }
+      await readThread(ctx, { id: target, after, limit }, labels);
     } else {
       await readChannel(ctx, { channel: target, label: labels, by, mentions, text, before, after, limit });
     }

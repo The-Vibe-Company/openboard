@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { BoardError, type CliSpec, claimNextTask, createTaskBatch, operations } from "@openboard/contract";
 import { leaseSeconds } from "../duration.ts";
-import { formats } from "../output.ts";
+import { printDerivedResult, reportMentions, taskMentions } from "../format-mentions.ts";
 import { type RegisteredCommand as Command, type CommandContext, Misuse } from "./index.ts";
 import { isQualified, profileActor, taskAssignCommand } from "./tasks/assign.ts";
 import { taskNeedsCommand } from "./tasks/needs.ts";
@@ -291,15 +291,15 @@ async function runDerived(ctx: CommandContext, name: Contracted["name"], input: 
       ...args: Parameters<Invoke>
     ) => ReturnType<Parameters<typeof runTaskCommand>[2]>;
     const { runTaskCommand } = await import("./tasks/claim.ts");
-    return runTaskCommand(ctx, name === "claimTask" || input.claim === true, () => invoke(input));
+    return runTaskCommand(ctx, name === "claimTask" || input.claim === true, () =>
+      name === "createTask" && input.re === undefined ? taskMentions(ctx, invoke(input)) : invoke(input),
+    );
   }
   if (acceptsConnectionName(name)) {
     const { resolveConnectionId } = await import("./connections.ts");
     input.id = await resolveConnectionId(ctx, String(input.id));
   }
-  const answer = await (ctx.client[name] as Invoke)(input);
-  const format = formats[name];
-  ctx.output.out(ctx.json || !format ? JSON.stringify(answer, null, 2) : format(answer, input, ctx.now));
+  printDerivedResult(ctx, name, await (ctx.client[name] as Invoke)(input), input);
   return 0;
 }
 
@@ -350,6 +350,7 @@ function taskCreateWithBatch(single: Command, usesFile: (ctx: CommandContext) =>
         return `${id} ${task.state}${needs} ${text.split("\n")[0]}`;
       });
       ctx.output.out(ctx.json ? JSON.stringify(answer, null, 2) : rows.join("\n"));
+      reportMentions(ctx, answer);
       return 0;
     },
   };
