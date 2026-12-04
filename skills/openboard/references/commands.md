@@ -674,6 +674,34 @@ Example:
 ob tail dev --last 10
 ```
 
+## `ob tasks run`
+
+Run a command with BOARD_TASK set, renew its lease, and settle the task when it exits. With terminal input or on Windows, signals are forwarded to the direct child.
+
+```sh
+ob tasks run (<id> | --ready <channel> [--label <k=v>]... [--from <id>]... [--wait <duration>]) [--lease <duration>] [--result <text>] [--json] -- <cmd...>
+```
+
+Options:
+
+- `--ready`: Claim the next ready task in this channel or subtree.
+- `--label`: Match an exact root label as key=value. Repeatable with --ready.
+- `--from`: Additional principal IDs whose unassigned tasks are eligible.
+- `--wait`: Wait up to 5m for a ready task. Use seconds or a duration such as 30s.
+- `--lease`: Lease length in integer seconds or as a duration such as 30s, 15m, or 1h. The server accepts 30 to 3600 seconds and defaults to 900.
+- `--result`: Text.
+- `--json`: Print the task outcome as JSON and send the child command's output to stderr.
+
+Errors: `error: claim_lost`, `error: forbidden`, `error: internal`, `error: invalid_from`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_a_task`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: task_assigned`, `error: task_blocked`, `error: task_claimed`, `error: task_finished`, `error: task_waiting`, `error: unauthorized`, `error: unreachable`.
+
+MCP tool: none.
+
+Example:
+
+```sh
+ob tasks run 812 --result 'checks passed' -- npm test
+```
+
 ## `ob whoami`
 
 Print the caller's actor on the board.

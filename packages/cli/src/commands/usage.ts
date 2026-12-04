@@ -5,6 +5,7 @@ import { handwrittenCommands } from "./reference/registry.ts";
 import type { Handwritten, Schema } from "./reference/types.ts";
 
 import { scheduleReference, schedulesReference } from "./schedule/index.ts";
+import { runReference } from "./tasks/index.ts";
 
 type Contracted = (typeof operations)[number];
 
@@ -19,6 +20,7 @@ const HANDWRITTEN: Readonly<Record<string, Handwritten>> = {
   },
   schedule: scheduleReference,
   schedules: schedulesReference,
+  "tasks run": runReference,
   download: {
     summary: "Download a file from a message you can read.",
     operations: ["download"],

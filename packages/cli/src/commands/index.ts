@@ -6,17 +6,18 @@ import type { Output } from "../output.ts";
 /** What a command runs with: the client of the board at `BOARD_URL`, its arguments, and where to print. */
 export interface CommandContext {
   readonly client: Client;
+  readonly env: CliEnvironment;
   readonly home?: string;
   readonly boardUrl: string;
   readonly now: () => number;
-  readonly wait: (ms: number) => Promise<void>;
+  readonly wait: (ms: number, signal?: AbortSignal) => Promise<void>;
   readonly timeoutSignal: (ms: number) => AbortSignal;
   /** The SDK's live tail of the board at `BOARD_URL`, with the client's credentials. */
   readonly tail: (
     input: Omit<TailOptions, "url" | "token" | "csrf" | "profile" | "fetch">,
   ) => AsyncIterable<BoardEvent>;
-  /** A signal aborted when the person presses Ctrl-C, and `release` to stop listening; only a command that runs until interrupted asks for it. */
-  readonly interrupt: () => { readonly signal: AbortSignal; release(): void };
+  /** A signal aborted on SIGINT by default, and `release` to stop listening. */
+  readonly interrupt: (name?: "SIGINT" | "SIGTERM") => { readonly signal: AbortSignal; release(): void };
   readonly args: readonly string[];
   /** The explicit `--as` override. */
   readonly profile: string | undefined;
@@ -28,7 +29,6 @@ export interface CommandContext {
 
 export interface StandaloneContext
   extends Omit<CommandContext, "client" | "boardUrl" | "now" | "wait" | "timeoutSignal" | "tail" | "interrupt"> {
-  readonly env: CliEnvironment;
   readonly options: CliOptions;
 }
 
