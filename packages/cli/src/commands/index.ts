@@ -8,8 +8,10 @@ export interface CommandContext {
   readonly client: Client;
   readonly env: CliEnvironment;
   readonly home?: string;
+  readonly randomId: () => string;
   readonly boardUrl: string;
   readonly now: () => number;
+  readonly readStdin?: () => string;
   readonly wait: (ms: number, signal?: AbortSignal) => Promise<void>;
   readonly timeoutSignal: (ms: number) => AbortSignal;
   /** The SDK's live tail of the board at `BOARD_URL`, with the client's credentials. */
@@ -28,7 +30,10 @@ export interface CommandContext {
 }
 
 export interface StandaloneContext
-  extends Omit<CommandContext, "client" | "boardUrl" | "now" | "wait" | "timeoutSignal" | "tail" | "interrupt"> {
+  extends Omit<
+    CommandContext,
+    "client" | "boardUrl" | "now" | "wait" | "timeoutSignal" | "tail" | "interrupt" | "randomId"
+  > {
   readonly options: CliOptions;
 }
 
