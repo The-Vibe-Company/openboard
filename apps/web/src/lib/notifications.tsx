@@ -1,8 +1,8 @@
 import type { Person, SessionState } from "@openboard/contract";
-import { type QueryClient, type QueryKey, useQuery } from "@tanstack/react-query";
+import type { QueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import type { BoardEvent } from "@the-vibe-company/openboard";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { sessionQuery } from "../api/session.ts";
 import { markdownPreview } from "../markdown.ts";
 import "./notifications.css";
@@ -22,6 +22,7 @@ export interface NotificationConstructorLike {
 
 const PREF_KEY = "ob:notify:mentions";
 const PREF_EVENT = "ob:notify-pref";
+const OPEN_EVENT = "ob:mention-open";
 
 function defaultNotificationCtor(): NotificationConstructorLike | null {
   return typeof Notification === "function" ? (Notification as unknown as NotificationConstructorLike) : null;
@@ -148,35 +149,26 @@ export function useMentionNotifications() {
   };
 }
 
-type Subscribe = (
+export function notifyLiveMention(
   board: { org: string; board: string },
-  listener: (event: BoardEvent, invalidate: (key: QueryKey) => void) => void,
-) => () => void;
-
-export function useLiveMentionNotifications(
-  subscribe: Subscribe,
-  board: { org: string; board: string },
+  event: BoardEvent,
   queries: Pick<QueryClient, "getQueryData">,
-  enabled: boolean,
 ) {
-  const navigate = useNavigate();
-  const { data: session } = useQuery(sessionQuery);
-  const personRef = useRef(session?.person ?? null);
-  personRef.current = session?.person ?? null;
-  const { org, board: slug } = board;
-  useEffect(() => {
-    if (!enabled) return;
-    return subscribe({ org, board: slug }, (event) => {
-      const person = personRef.current ?? queries.getQueryData<SessionState>(sessionQuery.queryKey)?.person;
-      notifyMentionEvent(event, {
-        org,
-        board: slug,
-        person,
-        onSelect: (id) =>
-          void navigate({ to: "/$org/$board/t/$id", params: { org, board: slug, id }, hash: `reply-${id}` }),
-      });
-    });
-  }, [subscribe, org, slug, queries, enabled, navigate]);
+  const person = queries.getQueryData<SessionState>(sessionQuery.queryKey)?.person;
+  return notifyMentionEvent(event, {
+    org: board.org,
+    board: board.board,
+    person,
+    onSelect: (id) => {
+      const detail = { org: board.org, board: board.board, id };
+      const nav = new CustomEvent(OPEN_EVENT, { cancelable: true, detail });
+      window.dispatchEvent(nav);
+      if (!nav.defaultPrevented) {
+        const path = `/${encodeURIComponent(board.org)}/${encodeURIComponent(board.board)}/t/${encodeURIComponent(id)}`;
+        window.location.assign(`${path}#reply-${encodeURIComponent(id)}`);
+      }
+    },
+  });
 }
 
 export function useReplyHighlight(rootId: string | undefined, replies: readonly { id: string }[] | undefined) {
@@ -198,7 +190,22 @@ export function useReplyHighlight(rootId: string | undefined, replies: readonly 
 }
 
 export function MentionAlertsButton() {
+  const navigate = useNavigate();
   const { status, toggle } = useMentionNotifications();
+  useEffect(() => {
+    const onOpen = (event: Event) => {
+      const detail = (event as CustomEvent<{ org: string; board: string; id: string }>).detail;
+      if (!detail) return;
+      event.preventDefault();
+      void navigate({
+        to: "/$org/$board/t/$id",
+        params: { org: detail.org, board: detail.board, id: detail.id },
+        hash: `reply-${detail.id}`,
+      });
+    };
+    window.addEventListener(OPEN_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_EVENT, onOpen);
+  }, [navigate]);
   if (status === "unsupported") return null;
   const label = status === "denied" ? "Alerts blocked" : status === "on" ? "Alerts on" : "Alerts";
   return (

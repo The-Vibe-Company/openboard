@@ -1,7 +1,7 @@
 import { type QueryClient, type QueryKey, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { BoardEvent, Client } from "@the-vibe-company/openboard";
 import { useEffect, useState } from "react";
-import { useLiveMentionNotifications } from "../lib/notifications.tsx";
+import { notifyLiveMention } from "../lib/notifications.tsx";
 import { markBoardLiveHealth } from "../query-client.ts";
 import { affectedTaskStates, matchesBoardTaskKey, stateFilterMatches } from "./board-tasks.ts";
 import { boardKeys, channelsQuery, hasChannelChangesAfter, refreshThreadHead } from "./board.ts";
@@ -47,7 +47,8 @@ function boardEventsPath(board: Board) {
   return `/api/${encodeURIComponent(board.org)}/${encodeURIComponent(board.board)}/events`;
 }
 
-function notifyLiveListeners(board: Board, event: BoardEvent, invalidate: (key: QueryKey) => void) {
+function notifyLiveListeners(board: Board, event: BoardEvent, invalidate: (key: QueryKey) => void, queries: Queries) {
+  notifyLiveMention(board, event, queries);
   const listeners = liveListeners.get(boardIdKey(board));
   if (!listeners) return;
   for (const listener of listeners) {
@@ -264,7 +265,7 @@ function boardRefreshes(board: Board, queries: Queries, schedule: Schedule) {
     onEvent({ data }: MessageEvent<string>) {
       const event = parseBoardEvent(data);
       if (!event || event.type === "task.renewed") return;
-      notifyLiveListeners(board, event, add);
+      notifyLiveListeners(board, event, add, queries);
       invalidateInactiveBoardTasks(board, queries, event, add);
       if ("message" in event && event.message) channelPaths.add(event.message.channel);
       if (recordBoardEvent(event, board, add, threads, addCached, addThreads) || channelPaths.size || pending.size) {
@@ -370,7 +371,6 @@ export function followBoard(
 export function useBoardLive({ org, board }: Board, enabled: boolean) {
   const queries = useQueryClient();
   const [reconnecting, setReconnecting] = useState(false);
-  useLiveMentionNotifications(subscribeBoardEvents, { org, board }, queries, enabled);
   useEffect(() => {
     if (!enabled) return;
     const stop = followBoard({ org, board }, queries, undefined, undefined, setReconnecting);
