@@ -10,9 +10,10 @@ import {
   parseId,
 } from "@openboard/core";
 import type { CommittedEvents } from "@openboard/ports";
-import { canListMentionActors, canReadChannel, withoutMentionDetails } from "../auth/access.ts";
+import { canListMentionActors, unrestrictedLocalOwner, withoutMentionDetails } from "../auth/access.ts";
 import { withLiveWait } from "../http/limits.ts";
 import { tailBoard } from "../live/fan-out.ts";
+import { feedVisibleTo, readStablePage } from "../live/feed-access.ts";
 import { longPoll } from "../live/long-poll.ts";
 import { eventStream } from "../live/sse.ts";
 import type { BoardContext, Handler } from "./index.ts";
@@ -29,7 +30,9 @@ type EventInput = InputOf<typeof readEvents>;
 
 export const readEventsHandler: Handler<typeof readEvents> = async (ctx, input) => {
   const { position, read } = prepareFeed(ctx, input);
-  const page = input.wait ? await waitForEvents(ctx, position, input.wait, read) : await read(position);
+  const page = input.wait
+    ? await waitForEvents(ctx, position, input.wait, read)
+    : await readStablePage(() => read(position), AbortSignal.any([ctx.signal, ctx.shutdown]));
   return { cursor: formatId(page.cursor), events: page.events };
 };
 
@@ -73,8 +76,7 @@ export async function streamEvents(
     closeTail = tail.close;
     opening.addEventListener("abort", close, { once: true });
     tail.take(position);
-    let first = await read(position);
-    while (first.retry && !opening.aborted) first = await read(position);
+    const first = await readStablePage(() => read(position), opening);
     if (ctx.shutdown.aborted) throw new BoardError("unavailable", "the instance is draining");
     if (opening.aborted) throw new BoardError("unavailable", "the event stream request ended");
     tail.settle(first);
@@ -120,7 +122,6 @@ function prepareFeed(
   const authorLookup = author === "me" ? undefined : author;
   const filters = {
     channel,
-    last,
     thread: thread === undefined ? undefined : formatId(thread),
     labels: labelFilters(label),
     from,
@@ -144,8 +145,10 @@ function prepareFeed(
         : [];
     const scan = {
       ...filters,
+      // Read the store's full newest window when visibility may hide candidates before the requested limit.
+      last: last !== undefined && channel === undefined && !everywhere ? 2000 : last,
       // The store excludes board-wide bookkeeping from channel-filtered reads.
-      all: (all === "true" || all === "1") && (everywhere || channel !== undefined),
+      all: all === "true" || all === "1",
       authors: author === undefined ? undefined : eventAuthors(author, current.actor, actors),
       mentions: mentions === undefined ? undefined : eventMentions(mentions, current.actor, mentionActors),
     };
@@ -155,33 +158,23 @@ function prepareFeed(
     if (after !== undefined && after > head) {
       throw new BoardError("invalid_cursor", "after: cursor is ahead of the board");
     }
-    if (wait || streaming) {
+    if (wait || streaming || !unrestrictedLocalOwner(current)) {
       // A write can introduce an actor between lookup and scan. Re-read without advancing the cursor in that case.
       const latest =
         resolved && resolved.head < head && (after !== undefined || last !== undefined)
           ? ((await lookup())?.actors ?? [])
           : actors;
       current = await reauthorize();
-      if ((mentions !== undefined && everywhere !== canListMentionActors(current)) || !sameActors(actors, latest)) {
+      const changed = everywhere !== canListMentionActors(current);
+      if ((changed && (mentions !== undefined || last !== undefined)) || !sameActors(actors, latest)) {
         return { cursor: after ?? head, head, events: [], retry: true };
       }
     }
     const revealMentions = canListMentionActors(current);
-    const readable = new Map<string, boolean>();
-    return {
-      head,
-      cursor,
-      events: events
-        .filter((event) => {
-          if (event.visibility === 1) return revealMentions;
-          const cached = readable.get(event.channel);
-          if (cached !== undefined) return cached;
-          const allowed = canReadChannel(current, event.channel);
-          readable.set(event.channel, allowed);
-          return allowed;
-        })
-        .flatMap((event) => projectEvent(event, revealMentions, text !== undefined || mentions !== undefined)),
-    };
+    const visible = feedVisibleTo(events, current, revealMentions).flatMap((event) =>
+      projectEvent(event, revealMentions, text !== undefined || mentions !== undefined),
+    );
+    return { head, cursor, events: last === undefined ? visible : visible.slice(-last) };
   };
   return { position, read, newest: last !== undefined };
 }

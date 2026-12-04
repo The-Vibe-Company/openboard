@@ -309,7 +309,11 @@ test("a channel-limited credential reads only events it may see", async () => {
           headers: { authorization: `Bearer ${secret}` },
         }),
       );
-    expect((await read("after=0")).status).toBe(403);
+    const board = await read("after=0");
+    expect(board.status).toBe(200);
+    expect(
+      aboutMessages((await board.json()) as OutputOf<typeof readEvents>).map(({ message }) => message.channel),
+    ).toEqual(["dev"]);
     const response = await read("after=0&channel=dev");
     expect(response.status).toBe(200);
     const page = (await response.json()) as OutputOf<typeof readEvents>;

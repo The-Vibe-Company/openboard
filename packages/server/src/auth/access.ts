@@ -36,6 +36,9 @@ type MessageAccess = Pick<BoardView, "thread"> | Pick<BoardWriter, "message">;
 type Permission = NonNullable<Operation["access"]>["permission"] | "label";
 type Access = { readonly permission: Permission; readonly channel: NonNullable<Operation["access"]>["channel"] };
 
+// These discovery handlers filter the returned records using the caller's effective read permissions.
+const filteredReads = ["listChannels", "readEvents", "listTasks", "countTasks"] as const;
+
 /** A write that sets labels, a post or a task with `labels`, also needs `label` where it lands (upstream `03-http.md` "Access"). */
 function permissionsFor(permission: Permission, input: unknown): Permission[] {
   const { labels, claim } = input as { labels?: unknown; claim?: unknown };
@@ -90,11 +93,11 @@ async function checkMessage(by: Principal, can: Can, permission: Permission, boa
  * connection's grant, a member's role-capped grant through a session or an `obp_` token), as upstream checks every grant (docs/auth.md "Pinned
  * narrowing"). An operation on a channel needs the permission there: the channel its input names (`channel`, or
  * `path` when it creates one; for a subtree, every pattern inside it too), and the channel of the message it reads or replies to (`id`, `re`). One that reaches
- * every channel needs the permission at `*` and under every other pattern, since nothing narrows its answer yet. The
- * local owner holds no `can` and may do everything; any other caller without one may do nothing.
+ * every channel needs the permission at `*` and under every other pattern unless it filters discovery results.
+ * The local owner holds no `can` and may do everything; any other caller without one may do nothing.
  */
 export async function keepInsideCan(
-  operation: Pick<Operation, "access">,
+  operation: Pick<Operation, "access"> & Partial<Pick<Operation, "name">>,
   input: unknown,
   by: Principal,
   board: MessageAccess,
@@ -104,8 +107,10 @@ export async function keepInsideCan(
   const can: Can = by[callerCan] ?? {};
   // A call naming `re` may need another permission there, as making a task of a thread needs `label` (upstream).
   const named = (input as { re?: unknown }).re !== undefined ? (access.re ?? access.permission) : access.permission;
+  const filtered =
+    filteredReads.some((name) => name === operation.name) && (input as { channel?: string }).channel === undefined;
   for (const permission of permissionsFor(named, input)) {
-    await checkPermission(by, can, { ...access, permission }, input, board);
+    await checkPermission(by, can, { channel: filtered ? "some" : access.channel, permission }, input, board);
   }
 }
 

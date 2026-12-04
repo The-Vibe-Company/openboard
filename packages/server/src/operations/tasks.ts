@@ -13,13 +13,14 @@ import {
   taskCursor,
   taskStates,
 } from "@openboard/core";
-import type { BoardWriter } from "@openboard/ports";
-import { canListMentionActors, canReadChannel, withoutMentionDetails } from "../auth/access.ts";
+import type { BoardWriter, TaskListQuery } from "@openboard/ports";
+import { canListMentionActors, canReadChannel, unrestrictedLocalOwner, withoutMentionDetails } from "../auth/access.ts";
 import { authorOf } from "../auth/author.ts";
 import { resolveAttachments } from "./attachments/index.ts";
 import type { BoardContext, Handler } from "./index.ts";
 import { resolvePostMentions, visibleReplay, writeWithMentionVisibility } from "./messages.ts";
 import { writeNewTask } from "./tasks/claim.ts";
+import { readableTaskCounts, readableTasks } from "./tasks/discovery.ts";
 
 /**
  * Starts a thread as a ready task (`channel` and `text`), or makes one of the thread `re` roots as it is: that write
@@ -131,7 +132,8 @@ async function makeTask(ctx: BoardContext, re: string, input: InputOf<typeof cre
  * A board's tasks, each as its thread's summary (upstream `GET /tasks`): a channel's, a subtree's
  * (`dev/`), or every channel's; open ones unless `state` asks for `all` or one state. `cursor` reads on as `after`.
  */
-export const listTasksHandler: Handler<typeof listTasks> = async ({ board, by }, input) => {
+export const listTasksHandler: Handler<typeof listTasks> = async (ctx, input) => {
+  const { board } = ctx;
   if (input.latest && input.after !== undefined) {
     throw new BoardError("invalid_request", "latest: cannot be combined with after");
   }
@@ -139,18 +141,25 @@ export const listTasksHandler: Handler<typeof listTasks> = async ({ board, by },
   if (after === null) throw new BoardError("invalid_cursor", "after: expected a page's cursor or a task ID");
   const limit = input.limit ?? 50;
   const needs = input.needs === undefined ? undefined : (parseId(input.needs) ?? -1);
-  const { tasks: matched, head } = await board.listTasks({
+  const query: TaskListQuery = {
     ...(input.channel === undefined ? {} : channelFilter(input.channel)),
     states: taskStates(input.state),
     labels: labelFilters(input.label),
-    by: input.by === "me" ? by.actor : input.by,
+    by: input.by === "me" ? ctx.by.actor : input.by,
     owner: input.owner,
     for: input.for,
     needs,
     after,
     latest: input.latest,
     limit,
-  });
+  };
+  const {
+    tasks: matched,
+    head,
+    by,
+  } = input.channel === undefined && !unrestrictedLocalOwner(ctx.by)
+    ? await readableTasks(ctx, query)
+    : { ...(await board.listTasks(query)), by: ctx.by };
   if ((after ?? 0) > head) throw new BoardError("invalid_cursor", "after: cursor is ahead of the board");
   const boardWideRead = canListMentionActors(by);
   let page = matched;
@@ -176,6 +185,9 @@ export const listTasksHandler: Handler<typeof listTasks> = async ({ board, by },
   return { tasks, cursor: formatId(cursor) };
 };
 
-export const countTasksHandler: Handler<typeof countTasks> = async ({ board }, { channel }) => ({
-  counts: await board.countTasks(channel === undefined ? {} : channelFilter(channel)),
+export const countTasksHandler: Handler<typeof countTasks> = async (ctx, { channel }) => ({
+  counts:
+    channel === undefined && !unrestrictedLocalOwner(ctx.by)
+      ? await readableTaskCounts(ctx)
+      : await ctx.board.countTasks(channel === undefined ? {} : channelFilter(channel)),
 });
