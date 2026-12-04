@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.9.1](https://github.com/The-Vibe-Company/openboard/compare/v0.9.0...v0.9.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **web:** refresh terminal task history and state filters ([#1004](https://github.com/The-Vibe-Company/openboard/issues/1004)) ([d47eff0](https://github.com/The-Vibe-Company/openboard/commit/d47eff02561b9ddbd9d06e64af22969cca942a1f))
+
+
+### Performance Improvements
+
+* **bench:** add high-row-count scale workloads ([#1001](https://github.com/The-Vibe-Company/openboard/issues/1001)) ([4381c39](https://github.com/The-Vibe-Company/openboard/commit/4381c396f99639c35e501d3cd399fee6080d17de))
+* **drivers:** tune query execution and planner maintenance ([#1002](https://github.com/The-Vibe-Company/openboard/issues/1002)) ([a5d6c14](https://github.com/The-Vibe-Company/openboard/commit/a5d6c140bd2a4294b931ee7b5109917af87c1d8b))
+* **jobs:** compact superseded task lease renewals ([#1005](https://github.com/The-Vibe-Company/openboard/issues/1005)) ([c5604af](https://github.com/The-Vibe-Company/openboard/commit/c5604af65391e942338ab6dd4d28b904410159b8))
+* **jobs:** reduce idle churn and bound retention ([#996](https://github.com/The-Vibe-Company/openboard/issues/996)) ([6a01453](https://github.com/The-Vibe-Company/openboard/commit/6a0145394856ee695ed02710066d47b3e127b83e))
+* **server:** reduce operation locks and repeated queries ([#997](https://github.com/The-Vibe-Company/openboard/issues/997)) ([f1795c3](https://github.com/The-Vibe-Company/openboard/commit/f1795c3a32b165dbfd0cd105ac976b58e3d9eb4a))
+* **sql:** accelerate task list, count, and ready reads ([#1003](https://github.com/The-Vibe-Company/openboard/issues/1003)) ([0eba6e7](https://github.com/The-Vibe-Company/openboard/commit/0eba6e7fc6df33db35dd54a22f7f24df68ab2cb0))
+* **sql:** add hot-path indexes and seek channel prefixes ([#994](https://github.com/The-Vibe-Company/openboard/issues/994)) ([cab8429](https://github.com/The-Vibe-Company/openboard/commit/cab84297526ce16de61144faa036e1948a4d9750))
+* **sql:** index thread search and mention evidence ([#999](https://github.com/The-Vibe-Company/openboard/issues/999)) ([5e56028](https://github.com/The-Vibe-Company/openboard/commit/5e560287c2ba86d9708158606542ccbe682893ec))
+* **web,http:** add stateless ETag/304 on board reads and cut web query fan-out ([#998](https://github.com/The-Vibe-Company/openboard/issues/998)) ([1c7c656](https://github.com/The-Vibe-Company/openboard/commit/1c7c656f90754967d025ac020ed7c72b746541b6))
+
 ## [0.9.0](https://github.com/The-Vibe-Company/openboard/compare/v0.8.0...v0.9.0) (2026-11-26)
 
 
