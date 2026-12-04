@@ -3,9 +3,10 @@ import { createFileRoute } from "@tanstack/react-router";
 import { BoardError, type Client, principalFlags } from "@the-vibe-company/openboard";
 import { useState } from "react";
 import { browserClient } from "../../../../api/client.ts";
-import { addConnectionGrant, type Can, formatCan, type Grant, grantList } from "../../../../api/grants.ts";
+import { type Can, formatCan, type Grant, grantList } from "../../../../api/grants.ts";
 import { sessionQuery } from "../../../../api/session.ts";
 import { GrantError, GrantForm } from "../../../../components/GrantForm.tsx";
+import { GrantExplain } from "../../../../components/GrantFormExplain.tsx";
 import { Button, Table } from "../../../../ui/index.ts";
 
 export const Route = createFileRoute("/$org/$board/settings/grants")({
@@ -44,6 +45,7 @@ function GrantsPage({ client, org, board }: { client: Client; org: string; board
         ) : (
           <GrantError error={error} />
         ))}
+      <GrantExplain key={String(Boolean(grants))} client={client} canInspectOthers={Boolean(grants)} />
       {grants && (
         <>
           {adding ? (
@@ -111,19 +113,15 @@ function NewGrant({
       {error && <GrantError error={error} />}
       {list.isPending && <p role="status">Loading connections…</p>}
       {connections?.length === 0 && <p role="status">No active connections.</p>}
-      {connections?.length ? (
-        <GrantForm
-          connections={connections}
-          onCancel={onCancel}
-          onSave={async (can, connection) => {
-            await addConnectionGrant(client, connection, can);
-            await refresh();
-            onCancel();
-          }}
-        />
-      ) : (
-        <Button onClick={onCancel}>Cancel</Button>
-      )}
+      <GrantForm
+        connections={connections ?? []}
+        onCancel={onCancel}
+        onSave={async (can, principal) => {
+          await client.createGrant({ principals: [principal], can });
+          await refresh();
+          onCancel();
+        }}
+      />
     </>
   );
 }

@@ -1,7 +1,8 @@
 import { BoardError, type Client } from "@the-vibe-company/openboard";
 import { useState } from "react";
 import { type Can, formatCan, grantError, parseCan } from "../api/grants.ts";
-import { Button, Card, Field, Select, Textarea } from "../ui/index.ts";
+import { Button, Card, Field, Textarea } from "../ui/index.ts";
+import { type Connections, GrantPrincipalFields, grantPrincipal } from "./GrantFormPrincipal.tsx";
 import "./GrantForm.css";
 
 export function GrantError({ error }: { error: unknown }) {
@@ -40,14 +41,14 @@ type FormProps = {
 } & (
   | { initial: Can; onSave: (can: Can) => Promise<void> }
   | {
-      connections: Awaited<ReturnType<Client["listConnections"]>>["connections"];
-      onSave: (can: Can, connection: string) => Promise<void>;
+      connections: Connections;
+      onSave: (can: Can, principal: Parameters<Client["createGrant"]>[0]["principals"][number]) => Promise<void>;
     }
 );
 
 export function GrantForm(props: FormProps) {
   const [text, setText] = useState(() => ("initial" in props ? formatCan(props.initial) : ""));
-  const [connection, setConnection] = useState("");
+  const [kind, setKind] = useState("connection");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<{ value: unknown; permissions: boolean }>();
   function updatePermissions(value: string) {
@@ -57,19 +58,23 @@ export function GrantForm(props: FormProps) {
 
   return (
     <form
+      aria-label={"initial" in props ? "Edit grant permissions" : "Add grant"}
       onSubmit={async (event) => {
         event.preventDefault();
         if (pending) return;
+        const fields = new FormData(event.currentTarget);
         setPending(true);
         setError(undefined);
         let parsed = false;
         try {
           const can = parseCan(text);
           parsed = true;
-          await props.onSave(can, connection);
+          if ("connections" in props) await props.onSave(can, grantPrincipal(kind, fields));
+          else await props.onSave(can);
         } catch (error) {
           const permissions =
-            !parsed || (error instanceof BoardError && ["invalid_grant", "grant_empty"].includes(error.code));
+            !parsed ||
+            (error instanceof BoardError && (error.reason === "invalid_channel" || error.code === "grant_empty"));
           setError({ value: error, permissions });
         } finally {
           setPending(false);
@@ -79,18 +84,7 @@ export function GrantForm(props: FormProps) {
       <Card className="grant-form">
         <fieldset disabled={pending}>
           {"connections" in props && (
-            <Field label="Connection">
-              {(field) => (
-                <Select {...field} required value={connection} onChange={(event) => setConnection(event.target.value)}>
-                  <option value="">Select a connection</option>
-                  {props.connections.map(({ id, name }) => (
-                    <option key={id} value={id}>
-                      {name}
-                    </option>
-                  ))}
-                </Select>
-              )}
-            </Field>
+            <GrantPrincipalFields kind={kind} onKind={setKind} connections={props.connections} />
           )}
           <AccessPresets value={text} onSelect={updatePermissions} />
           <Field

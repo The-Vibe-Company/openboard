@@ -1,15 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { type ReactNode, useId } from "react";
 import { schemaQuery } from "../api/schemas.ts";
+import { schemaObject } from "./BlockViewSchema.tsx";
 import "./BlockView.css";
 
-function object(value: unknown): Record<string, unknown> | undefined {
-  if (value !== null && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
-}
-
 function fieldValue(value: unknown, schema: unknown): ReactNode {
-  const definition = object(schema);
-  const data = object(value);
+  const definition = schemaObject(schema);
+  const data = schemaObject(value);
   if (data) return <BlockFields data={data} schema={definition} />;
   if (Array.isArray(value)) {
     const items = definition?.items;
@@ -22,9 +20,9 @@ function fieldValue(value: unknown, schema: unknown): ReactNode {
       </ul>
     );
   }
-  if (definition?.format === "uri" && typeof value === "string" && /^https?:\/\//i.test(value)) {
+  if (typeof value === "string" && /^https?:\/\//i.test(value)) {
     const url = URL.parse(value);
-    if (url && (url.protocol === "https:" || url.protocol === "http:"))
+    if (url && (url.protocol === "https:" || (url.protocol === "http:" && definition?.format === "uri")))
       return (
         <a href={url.href} target="_blank" rel="noopener noreferrer">
           {value}
@@ -41,7 +39,7 @@ export function BlockFields({
   data: Record<string, unknown>;
   schema?: Record<string, unknown> | undefined;
 }) {
-  const properties = object(schema?.properties) ?? {};
+  const properties = schemaObject(schema?.properties) ?? {};
   const names = [
     ...Object.keys(properties).filter((name) => Object.hasOwn(data, name)),
     ...Object.keys(data).filter((name) => !Object.hasOwn(properties, name)),
@@ -50,11 +48,16 @@ export function BlockFields({
     <dl>
       {names.map((name) => {
         const property = Object.hasOwn(properties, name) ? properties[name] : undefined;
-        const title = object(property)?.title;
+        const { title, description } = schemaObject(property) ?? {};
         return (
           <div key={name}>
             <dt>{typeof title === "string" && title ? title : name}</dt>
-            <dd>{fieldValue(data[name], property ?? schema?.additionalProperties)}</dd>
+            <dd>
+              {fieldValue(data[name], property ?? schema?.additionalProperties)}
+              {typeof description === "string" && description && (
+                <small className="block-field-description">{description}</small>
+              )}
+            </dd>
           </div>
         );
       })}
@@ -77,7 +80,11 @@ export function BlockView({
   const { data: schema } = useQuery(schemaQuery(board, id));
   return (
     <section className="message-block" aria-labelledby={title}>
-      <h3 id={title}>{id}</h3>
+      <h3 id={title}>
+        <Link to="/$org/$board/settings/schemas" params={board} search={{ schema: id }}>
+          {id}
+        </Link>
+      </h3>
       <BlockFields data={data} schema={schema} />
       <details>
         <summary>Raw JSON</summary>

@@ -6,7 +6,7 @@ function element(type: string, children: unknown, props = {}) {
 }
 
 function row(name: string, value: unknown) {
-  return element("div", [element("dt", name), element("dd", value)]);
+  return element("div", [element("dt", name), element("dd", [value, false])]);
 }
 
 test("renders nested fields, lists, safe URI links and unknown fields in order", () => {

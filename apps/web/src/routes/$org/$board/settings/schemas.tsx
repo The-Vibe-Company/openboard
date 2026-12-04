@@ -4,9 +4,12 @@ import { BoardError, type Client } from "@the-vibe-company/openboard";
 import { type FormEvent, useId, useState } from "react";
 import { browserClient } from "../../../../api/client.ts";
 import { sessionQuery } from "../../../../api/session.ts";
+import { SchemaDefinition } from "../../../../components/BlockViewSchema.tsx";
 import { Badge, Button, EmptyState, Input, Table, Textarea } from "../../../../ui/index.ts";
 
 export const Route = createFileRoute("/$org/$board/settings/schemas")({
+  validateSearch: ({ schema }: Record<string, unknown>): { schema?: string } =>
+    typeof schema === "string" ? { schema } : {},
   component: SchemasRoute,
 });
 
@@ -38,9 +41,12 @@ function SchemasPanel({ org, board }: { org: string; board: string }) {
   const queryKey = ["board", org, board, "schemas"];
   const query = useQuery({ queryKey, queryFn: ({ signal }) => client.listSchemas({}, { signal }) });
 
-  const [selected, setSelected] = useState<SchemaItem | null>(null);
+  const { schema: selectedId } = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const select = (schema?: string) => void navigate({ search: (previous) => ({ ...previous, schema }) });
   const [creating, setCreating] = useState(false);
   const schemas = query.data?.schemas ?? [];
+  const selected = schemas.find(({ id }) => id === selectedId);
 
   return (
     <section aria-labelledby="schemas-heading">
@@ -72,8 +78,8 @@ function SchemasPanel({ org, board }: { org: string; board: string }) {
       {schemas.length > 0 && (
         <SchemasTable
           schemas={schemas}
-          selectedId={selected?.id ?? null}
-          onSelect={(schema) => setSelected((cur) => (cur?.id === schema.id ? null : schema))}
+          selectedId={selectedId}
+          onSelect={(id) => select(id === selectedId ? undefined : id)}
         />
       )}
       {selected && (
@@ -82,12 +88,12 @@ function SchemasPanel({ org, board }: { org: string; board: string }) {
             <h2>
               <code>{selected.id}</code>
             </h2>
-            <Button variant="secondary" size="small" onClick={() => setSelected(null)}>
+            <Button variant="secondary" size="small" onClick={() => select()}>
               Close
             </Button>
           </div>
           {selected.description && <p className="settings-panel-sub">{selected.description}</p>}
-          <pre className="settings-json">{JSON.stringify(selected.schema, null, 2)}</pre>
+          <SchemaDefinition key={selected.id} id={selected.id} schema={selected.schema} />
         </section>
       )}
     </section>
@@ -100,9 +106,15 @@ function SchemasTable({
   onSelect,
 }: {
   schemas: readonly SchemaItem[];
-  selectedId: string | null;
-  onSelect: (schema: SchemaItem) => void;
+  selectedId?: string;
+  onSelect: (id: string) => void;
 }) {
+  const groups = new Map<string, SchemaItem[]>();
+  for (const schema of schemas.toSorted((a, b) => a.name.localeCompare(b.name) || b.version - a.version)) {
+    const versions = groups.get(schema.name) ?? [];
+    versions.push(schema);
+    groups.set(schema.name, versions);
+  }
   return (
     <div className="settings-table">
       <Table aria-label="Board schemas">
@@ -114,24 +126,31 @@ function SchemasTable({
             <th scope="col">Inspect</th>
           </tr>
         </thead>
-        <tbody>
-          {schemas.map((schema) => (
-            <tr key={schema.id}>
-              <th scope="row">
-                <code>{schema.id}</code>
+        {[...groups].map(([name, versions]) => (
+          <tbody key={name}>
+            <tr>
+              <th scope="rowgroup" colSpan={4}>
+                {name}
               </th>
-              <td>
-                <Badge>{schema.builtIn ? "Built-in" : "Custom"}</Badge>
-              </td>
-              <td>{schema.description ?? "—"}</td>
-              <td>
-                <Button variant="secondary" size="small" onClick={() => onSelect(schema)}>
-                  {selectedId === schema.id ? "Hide JSON" : "Inspect"}
-                </Button>
-              </td>
             </tr>
-          ))}
-        </tbody>
+            {versions.map((schema) => (
+              <tr key={schema.id}>
+                <th scope="row">
+                  <code>{schema.id}</code>
+                </th>
+                <td>
+                  <Badge>{schema.builtIn ? "Built-in" : "Custom"}</Badge>
+                </td>
+                <td>{schema.description ?? "—"}</td>
+                <td>
+                  <Button variant="secondary" size="small" onClick={() => onSelect(schema.id)}>
+                    {selectedId === schema.id ? "Hide details" : "Inspect"}
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        ))}
       </Table>
     </div>
   );
