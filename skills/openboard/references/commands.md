@@ -905,8 +905,9 @@ ob channels create dev/ci
 Start a thread as a task, or make a task of the thread `re` roots.
 
 ```sh
-ob tasks create (<channel> <text> | <re>) [--for <for>] [--needs <needs>]... [--label <k=v>]... [--attach <attach>]... [--claim] [--lease <lease>] [--no-sync] [--idempotency-key <idempotency-key>]
-ob tasks create <channel> --file <path> [--idempotency-key <id>]
+ob tasks create (<channel> <text> | <re>) [--for <for>] [--needs <needs>]... [--label <k=v>]... [--attach <attach>]... [--claim] [--lease <lease>] [--no-sync] [--idempotency-key <idempotency-key>] [--schema <name@v>]
+ob tasks create <channel> --file <path|-> [--idempotency-key <id>]
+ob tasks create <channel> --file <path|-> (--single | --schema <name@v>)
 ```
 
 Arguments:
@@ -925,7 +926,9 @@ Options:
 - `--lease`: Lease length in integer seconds or as a duration such as 30s, 15m, or 1h. The server accepts 30 to 3600 seconds and defaults to 900.
 - `--no-sync`: A switch: present means yes.
 - `--idempotency-key`: An idempotency key for a new task thread.
-- `--file`: Path to a JSON task array, or - for stdin.
+- `--schema`: Wrap JSON text in a block for this schema version.
+- `--file`: Read a JSON task array, or use --single or --schema to read one task's text.
+- `--single`: Read one task's text from --file.
 
 Errors: `error: already_a_task`, `error: attachment_not_found`, `error: batch_too_large`, `error: duplicate_id`, `error: forbidden`, `error: internal`, `error: invalid_needs`, `error: invalid_profile`, `error: invalid_request`, `error: message_deleted`, `error: message_not_found`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: reserved_label`, `error: task_assigned`, `error: task_waiting`, `error: unauthorized`, `error: unreachable`.
 
@@ -1079,7 +1082,7 @@ ob webhooks delete id
 Replace a message's text.
 
 ```sh
-ob edit <id> <text> [--if-revision <if-revision>]
+ob edit <id> [text] [--if-revision <if-revision>] [--schema <name@v>] [--file <path|->]
 ```
 
 Arguments:
@@ -1090,6 +1093,8 @@ Arguments:
 Options:
 
 - `--if-revision`: The message revision observed before editing or deleting.
+- `--schema`: Wrap JSON text in a block for this schema version.
+- `--file`: Read text from a file, or use - to read stdin.
 
 Errors: `error: forbidden`, `error: internal`, `error: invalid_block`, `error: invalid_profile`, `error: invalid_request`, `error: message_deleted`, `error: message_not_found`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: revision_conflict`, `error: schema_not_found`, `error: unauthorized`, `error: unreachable`.
 
@@ -1541,9 +1546,10 @@ ob tasks assign 42 fixer
 Post a message: a new thread in a channel, or a reply in the thread of any message `re` names.
 
 ```sh
-ob post <channel> <text> [--re <re>] [--after <after>] [--attach <attach>]... [--label <k=v>]... [--no-sync] [--sync <sync>]... [--idempotency-key <idempotency-key>]
-ob post <channel> --file <path> [--re <re>] [--after <after>] [--attach <attach>]... [--label <k=v>]... [--no-sync] [--sync <sync>]... [--idempotency-key <idempotency-key>]
-ob post <channel> --attach <file> [--re <re>] [--after <after>] [--label <k=v>]... [--no-sync] [--sync <sync>]... [--idempotency-key <idempotency-key>]
+ob post <channel> <text> [--after <after>] [--attach <attach>]... [--label <k=v>]... [--no-sync] [--sync <sync>]... [--idempotency-key <idempotency-key>] [--schema <name@v>]
+ob post <channel> --file <path|->
+ob post --re <id> (<text>|- | --file <path|->)
+ob post <channel> --attach <file>
 ```
 
 Arguments:
@@ -1553,14 +1559,15 @@ Arguments:
 
 Options:
 
-- `--re`: A message ID.
 - `--after`: A reply's precondition: a message in its thread that must still be the newest.
 - `--attach`: A local file of at most 4 MB; repeatable up to ten files.
 - `--label`: A `key=value` entry; repeatable.
 - `--no-sync`: A switch: present means yes.
 - `--sync`: External targets for a new thread. This board refuses any targets.
 - `--idempotency-key`: An idempotency key: a retry under it gets back the post that landed instead of posting again.
-- `--file`: Path to the message text, or - for stdin.
+- `--schema`: Wrap JSON text in a block for this schema version.
+- `--file`: Read text from a file, or use - to read stdin.
+- `--re`: A message ID.
 
 Errors: `error: attachment_not_found`, `error: duplicate_id`, `error: forbidden`, `error: internal`, `error: invalid_after`, `error: invalid_block`, `error: invalid_profile`, `error: invalid_request`, `error: invalid_target`, `error: message_not_found`, `error: newer_message`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: reserved_label`, `error: schema_not_found`, `error: unauthorized`, `error: unreachable`.
 

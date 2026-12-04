@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import process from "node:process";
 import { setTimeout } from "node:timers/promises";
 import { BoardError } from "@openboard/contract";
@@ -20,6 +21,7 @@ export interface CliOptions {
   readonly now?: () => number;
   readonly timeoutSignal?: (ms: number) => AbortSignal;
   readonly readStdin?: () => string;
+  readonly randomId?: () => string;
   /** Aborted on Ctrl-C; by default, the process's next SIGINT. */
   readonly interrupt?: AbortSignal;
 }
@@ -110,12 +112,7 @@ export async function runCli(
     if (!/^https?:$/.test(URL.parse(config.boardUrl)?.protocol ?? "")) {
       return usage(output, "BOARD_URL is not an http(s) URL");
     }
-    const connection: ClientOptions = {
-      url: config.boardUrl,
-      ...(config.token === undefined ? {} : { token: config.token }),
-      ...(profile === undefined ? {} : { profile }),
-      ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
-    };
+    const connection: ClientOptions = { url: config.boardUrl, token: config.token, profile, fetch: options.fetch };
     const code = await command.run({
       ...context,
       ...lazyBoard(connection),
@@ -123,9 +120,11 @@ export async function runCli(
       interrupt: (name = "SIGINT") => processInterrupt(name, options.interrupt),
       boardUrl: config.boardUrl,
       home: env.HOME,
+      readStdin: options.readStdin,
       now: options.now ?? Date.now,
       wait: options.wait ?? ((ms, signal) => setTimeout(ms, undefined, { signal })),
       timeoutSignal: options.timeoutSignal ?? AbortSignal.timeout,
+      randomId: options.randomId ?? randomUUID,
     });
     // A blocked stdout write can keep the process alive after the SIGINT handler finishes.
     if (json && code === 130 && !options.interrupt && !options.output && process.stdout.writableLength)

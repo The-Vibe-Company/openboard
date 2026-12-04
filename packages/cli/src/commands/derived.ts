@@ -1,8 +1,8 @@
-import { readFileSync } from "node:fs";
-import { BoardError, type CliSpec, claimNextTask, createTaskBatch, operations } from "@openboard/contract";
+import { type CliSpec, claimNextTask, operations } from "@openboard/contract";
 import { leaseSeconds } from "../duration.ts";
-import { printDerivedResult, reportMentions, taskMentions } from "../format-mentions.ts";
+import { printDerivedResult, taskMentions } from "../format-mentions.ts";
 import { type RegisteredCommand as Command, type CommandContext, Misuse } from "./index.ts";
+import { writeText } from "./input/write.ts";
 import { isQualified, profileActor, taskAssignCommand } from "./tasks/assign.ts";
 import { taskNeedsCommand } from "./tasks/needs.ts";
 
@@ -53,12 +53,6 @@ function requiredPositionals(args: readonly string[], fields: ReturnType<typeof 
   return args.findLastIndex((name) => fields.get(name)?.required) + 1;
 }
 
-/** A recognized switch cannot supply the value for another option. */
-function isSwitch(word: string, flags: ReadonlyMap<string, string>, fields: ReturnType<typeof fieldsOf>): boolean {
-  const name = word.startsWith("--") ? flags.get(word.slice(2)) : undefined;
-  return name !== undefined && fields.get(name)?.schema.type === "boolean";
-}
-
 /** A last argument naming a map field, such as `set` in `ob label <id> k=v...`, takes every remaining positional. */
 function takesEntries(args: readonly string[], fields: ReturnType<typeof fieldsOf>): boolean {
   return fields.get(args.at(-1) ?? "")?.schema.type === "object";
@@ -90,13 +84,21 @@ function inputOf(
       continue;
     }
     const value = ctx.args[at + 1];
-    if (value === undefined || at + 1 >= ctx.optionsEnd || isSwitch(value, flags, fields)) {
+    if (
+      value === undefined ||
+      at + 1 >= ctx.optionsEnd ||
+      (value.startsWith("--") &&
+        (fields.get(flags.get(value.slice(2)) ?? "")?.schema.type === "boolean" ||
+          name === "file" ||
+          name === "schema"))
+    ) {
       throw new Misuse(`${word} takes a value`);
     }
     if (nullEntries.has(flag)) putEntry(input, name, value, null);
     else if (field.type === "object") addEntry(input, name, word, value, [...nullEntries.values()].includes(name));
     else if (field.type === "array") input[name] = [...((input[name] as string[] | undefined) ?? []), value];
-    else input[name] = name === "lease" && field.type === "integer" ? leaseSeconds(value) : optionValue(field, value);
+    else if (name === "lease" && field.type === "integer") input[name] = leaseSeconds(value);
+    else input[name] = optionValue(field, value);
     at += 1;
   }
   if (alternative !== undefined) {
@@ -117,7 +119,7 @@ function inputOf(
   const needed = requiredPositionals(args, fields);
   const entries = takesEntries(args, fields);
   if (positional.length < needed || (!entries && positional.length > args.length)) {
-    throw new Misuse(needed === args.length ? `expected ${args.length} argument(s)` : "wrong number of arguments");
+    throw new Misuse("wrong number of arguments. Quote text containing spaces");
   }
   positional.forEach((value, at) => {
     const name = args[Math.min(at, args.length - 1)] ?? "";
@@ -143,17 +145,11 @@ function commandUsage(
   return `ob ${[...command, ...shown, ...options].join(" ")}`;
 }
 
-/** `ob <command…> <args…> [--option value]`, one per operation with a `cli` block. */
-function derive(operation: Contracted & { cli: CliSpec }): Command {
+function deriveFlags(operation: Contracted & { cli: CliSpec }, fields: ReturnType<typeof fieldsOf>) {
+  const { args, alternative, options: renamed = {}, nullEntryOptions = {} } = operation.cli;
   const policy = operation.name === "getConnectionPolicy";
-  const { command, args, alternative, options: renamed = {}, nullEntryOptions = {} } = operation.cli;
-  const nullEntries = new Map(Object.entries(nullEntryOptions));
-  const fields = fieldsOf(operation);
-  if (operation.name === "claimNextTask") fields.set("label", { schema: { type: "array" }, required: false });
-  if (operation.name === "createTask") fields.set("for", { schema: { type: "string" }, required: false });
-  // A field's flag is its own name unless the contract gives it upstream's: `--idempotency-key` for `id`.
   const complete = operation.name === "completeTask";
-  if (complete) fields.set("claim", { schema: { type: "boolean" }, required: false });
+  const nullEntries = new Map(Object.entries(nullEntryOptions));
   const flags = new Map<string, string>(complete ? [["claim", "claim"]] : []);
   const options: string[] = complete ? ["[--claim]"] : [];
   for (const [name, { schema }] of fields) {
@@ -179,6 +175,33 @@ function derive(operation: Contracted & { cli: CliSpec }): Command {
     flags.set(flag, name);
     options.push(`[--${flag} <key>]...`);
   }
+  return { flags, options, nullEntries };
+}
+
+/** `ob <command…> <args…> [--option value]`, one per operation with a `cli` block. */
+function derive(operation: Contracted & { cli: CliSpec }): Command {
+  const { command, args, alternative } = operation.cli;
+  const fields = fieldsOf(operation);
+  if (operation.name === "claimNextTask") fields.set("label", { schema: { type: "array" }, required: false });
+  if (operation.name === "createTask") fields.set("for", { schema: { type: "string" }, required: false });
+  // A field's flag is its own name unless the contract gives it upstream's: `--idempotency-key` for `id`.
+  const complete = operation.name === "completeTask";
+  if (complete) fields.set("claim", { schema: { type: "boolean" }, required: false });
+  const { flags, options, nullEntries } = deriveFlags(operation, fields);
+  const post = operation.name === "postMessage";
+  const createTask = operation.name === "createTask";
+  const write = post || createTask || operation.name === "editMessage";
+  const requiredText = fields.get("text")?.required;
+  if (write) {
+    for (const name of ["file", "schema"]) flags.set(name, name);
+    if (requiredText) fields.set("text", { schema: { type: "string" }, required: false });
+    options.push("[--schema <name@v>]");
+    if (!post && !createTask) options.push("[--file <path|->]");
+  }
+  if (createTask) {
+    fields.set("single", { schema: { type: "boolean" }, required: false });
+    flags.set("single", "single");
+  }
   let usage =
     operation.name === "claimNextTask"
       ? "ob tasks claim [--next] --channel <channel> [--lease <lease>] [--label <label>]... [--from <principal>]... [--wait <seconds>]"
@@ -188,24 +211,24 @@ function derive(operation: Contracted & { cli: CliSpec }): Command {
     fields.set("next", { schema: { type: "boolean" }, required: false });
     flags.set("next", "next");
   }
-  const post = operation.name === "postMessage";
-  const createTask = operation.name === "createTask";
-  const derived: Command = {
+  return {
     words: command,
     ...(operation.name === "listWebhookDeliveries" && { help: operation.summary }),
     ...(post && { help: "Use --attach with a local file of at most 4 MB. Repeat for up to ten files." }),
     usage: post
-      ? [
-          `ob post <channel> <text> ${options.join(" ")}`,
-          `ob post <channel> --file <path> ${options.join(" ")}`,
-          `ob post <channel> --attach <file> ${options.filter((option) => !option.startsWith("[--attach")).join(" ")}`,
-        ].join("\n")
-      : usage,
+      ? `ob post <channel> <text> ${options.filter((option) => !option.startsWith("[--re ")).join(" ")}\nob post <channel> --file <path|->\nob post --re <id> (<text>|- | --file <path|->)\nob post <channel> --attach <file>`
+      : createTask
+        ? `${usage}\nob tasks create <channel> --file <path|-> [--idempotency-key <id>]\nob tasks create <channel> --file <path|-> (--single | --schema <name@v>)`
+        : usage,
     async run(ctx) {
-      const input =
-        post && hasOption("--file", ctx, flags, fields)
-          ? postFileInput(ctx, fields, flags, nullEntries)
-          : inputOf(ctx, args, fields, flags, nullEntries, alternative);
+      const file = write && hasOption("--file", ctx, flags, fields);
+      const positionals = post && hasOption("--re", ctx, flags, fields) ? ["text"] : args;
+      const parsed = inputOf(ctx, positionals, fields, flags, nullEntries, file ? undefined : alternative);
+      if (createTask && file && parsed.single !== true && parsed.schema === undefined) {
+        const { runTaskBatch } = await import("./tasks/batch.ts");
+        return runTaskBatch(ctx, parsed);
+      }
+      const input = write ? resolveWrite(ctx, parsed, requiredText) : parsed;
       if (post) {
         if ((typeof input.channel === "string") === (typeof input.re === "string"))
           throw new Misuse("expected a channel or --re with one message ID");
@@ -220,22 +243,19 @@ function derive(operation: Contracted & { cli: CliSpec }): Command {
       return runDerived(ctx, operation.name, input);
     },
   };
-  if (operation.name !== "createTask") return derived;
-  return taskCreateWithBatch(derived, (ctx) => hasOption("--file", ctx, flags, fields));
 }
 
-function postFileInput(
-  ctx: CommandContext,
-  fields: ReturnType<typeof fieldsOf>,
-  flags: ReadonlyMap<string, string>,
-  nullEntries: ReadonlyMap<string, string>,
-): Record<string, unknown> {
-  const { file, ...input } = inputOf(ctx, ["channel"], fields, new Map([...flags, ["file", "file"]]), nullEntries);
-  try {
-    return { ...input, text: readFileSync(file === "-" ? 0 : String(file), "utf8") };
-  } catch {
-    throw new BoardError("invalid_request", "Could not read the message file as text.");
-  }
+function resolveWrite(ctx: CommandContext, input: Record<string, unknown>, required?: boolean) {
+  const { file, schema, single, text, ...rest } = input;
+  if (single && !file) throw new Misuse("--single requires --file");
+  const body = writeText(
+    text as string | undefined,
+    file as string | undefined,
+    schema as string | undefined,
+    ctx.readStdin,
+  );
+  if (required && body === undefined) throw new Misuse("supply text or --file");
+  return body === undefined ? rest : { ...rest, text: body };
 }
 
 const acceptsConnectionName = (name: Contracted["name"]) => name === "getConnection" || name === "revokeConnection";
@@ -299,7 +319,11 @@ async function runDerived(ctx: CommandContext, name: Contracted["name"], input: 
     const { resolveConnectionId } = await import("./connections.ts");
     input.id = await resolveConnectionId(ctx, String(input.id));
   }
-  printDerivedResult(ctx, name, await (ctx.client[name] as Invoke)(input), input);
+  const answer =
+    name === "getTaskBatch"
+      ? await (await import("./tasks/batch.ts")).readBatch(ctx, String(input.id))
+      : await (ctx.client[name] as Invoke)(input);
+  printDerivedResult(ctx, name, answer, input);
   return 0;
 }
 
@@ -317,56 +341,6 @@ function hasOption(
     if (name && fields.get(name)?.schema.type !== "boolean") index++;
   }
   return false;
-}
-
-function taskCreateWithBatch(single: Command, usesFile: (ctx: CommandContext) => boolean): Command {
-  const spec = createTaskBatch.cli;
-  if (!spec) throw new Error("task batch CLI metadata is missing");
-  const flags = new Map(Object.entries(spec.options ?? {}).map(([field, option]) => [option, field]));
-  const fields = fieldsOf(createTaskBatch);
-  fields.set("tasks", { schema: { type: "string" }, required: true });
-  return {
-    ...single,
-    usage: `${single.usage}\nob tasks create <channel> --file <path> [--idempotency-key <id>]`,
-    async run(ctx) {
-      if (!usesFile(ctx)) return single.run(ctx);
-      const { channel, id, tasks: file } = inputOf(ctx, spec.args, fields, flags, new Map());
-      let tasks: unknown;
-      try {
-        const source = readFileSync(file === "-" ? 0 : String(file), "utf8");
-        tasks = JSON.parse(source);
-      } catch {
-        throw new BoardError("invalid_request", "Could not read the task plan as JSON.");
-      }
-      if (!Array.isArray(tasks)) throw new BoardError("invalid_request", "The task plan must be a JSON array.");
-      const drafts = await batchAssignees(ctx, tasks);
-      const answer = await ctx.client.createTaskBatch({
-        channel: String(channel),
-        id: id as string | undefined,
-        tasks: drafts as Parameters<CommandContext["client"]["createTaskBatch"]>[0]["tasks"],
-      });
-      const rows = answer.tasks.map(({ id, text, task }) => {
-        const needs = task.needs.length ? ` (needs ${task.needs.map((need) => `#${need}`).join(", ")})` : "";
-        return `${id} ${task.state}${needs} ${text.split("\n")[0]}`;
-      });
-      ctx.output.out(ctx.json ? JSON.stringify(answer, null, 2) : rows.join("\n"));
-      reportMentions(ctx, answer);
-      return 0;
-    },
-  };
-}
-
-async function batchAssignees(ctx: CommandContext, tasks: unknown[]) {
-  const profile = (task: unknown) => {
-    if (task === null || typeof task !== "object" || !("for" in task) || typeof task.for !== "string") return;
-    if (!isQualified(task.for)) return task.for;
-  };
-  if (!tasks.some((task) => profile(task) !== undefined)) return tasks;
-  const { principal } = await ctx.client.getMe({});
-  return tasks.map((task) => {
-    const name = profile(task);
-    return name === undefined ? task : { ...(task as object), for: profileActor(principal, name) };
-  });
 }
 
 export const derivedCommands: readonly Command[] = operations.flatMap((operation) => {

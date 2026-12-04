@@ -1,9 +1,9 @@
 import { claimTask, type ErrorCode, operations, unblockTask } from "@openboard/contract";
 import { derivedCommands } from "./derived.ts";
 import type { CommandMetadata } from "./index.ts";
+import { writeOptions } from "./input/write.ts";
 import { handwrittenCommands } from "./reference/registry.ts";
 import type { Handwritten, Schema } from "./reference/types.ts";
-
 import { scheduleReference, schedulesReference } from "./schedule/index.ts";
 import { runReference } from "./tasks/index.ts";
 
@@ -350,9 +350,12 @@ function referenceOf(command: CommandMetadata): CommandReference {
     ...(derived?.name === "claimTask" && { next: "Claim the next ready task in --channel." }),
     ...(derived?.name === "assignTask" && { pool: "Return the task to the pool." }),
     ...(derived?.name === "setTaskNeeds" && { none: "Clear every prerequisite." }),
-    ...(derived?.name === "createTask" && { file: "Path to a JSON task array, or - for stdin." }),
+    ...(command.usage.includes("--schema <name@v>") && writeOptions),
+    ...(derived?.name === "createTask" && {
+      file: "Read a JSON task array, or use --single or --schema to read one task's text.",
+      single: "Read one task's text from --file.",
+    }),
     ...(derived?.name === "postMessage" && {
-      file: "Path to the message text, or - for stdin.",
       attach: "A local file of at most 4 MB; repeatable up to ten files.",
     }),
   };
