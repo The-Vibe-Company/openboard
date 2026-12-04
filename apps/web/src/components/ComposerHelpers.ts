@@ -70,10 +70,21 @@ export function onComposerKeyDown(
   }
 }
 
+export function dropComposerFiles(
+  event: DragEvent<HTMLFormElement>,
+  pending: boolean,
+  upload: (files: File[]) => Promise<void>,
+) {
+  if (!event.dataTransfer.files.length) return;
+  event.preventDefault();
+  if (!pending) void upload(Array.from(event.dataTransfer.files));
+}
+
 export function useComposerFiles(
   board: (Board & { csrf: string }) | undefined,
   clientId: RefObject<string | null>,
   setError: (e: Error | null) => void,
+  pending: boolean,
 ) {
   const [files, setFiles] = useState<Uploaded[]>([]);
   const [count, setCount] = useState(0);
@@ -101,6 +112,10 @@ export function useComposerFiles(
   const onDrag = (e: DragEvent<HTMLFormElement>) => {
     if (!board || (!Array.from(e.dataTransfer.types).includes("Files") && !e.dataTransfer.files.length)) return;
     e.preventDefault();
+    if (pending) {
+      e.dataTransfer.dropEffect = "none";
+      return;
+    }
     if (e.type === "dragenter") {
       depth.current += 1;
       setDragging(true);
@@ -109,7 +124,7 @@ export function useComposerFiles(
   return {
     files,
     setFiles,
-    dragging,
+    dragging: dragging && !pending,
     uploading: count > 0,
     removeFile: (id: string) => {
       setFiles((cur) => cur.filter((f) => f.id !== id));
@@ -135,21 +150,25 @@ export function useComposerFiles(
       onDrop: (e: DragEvent<HTMLFormElement>) => {
         depth.current = 0;
         setDragging(false);
-        if (!board || !e.dataTransfer.files.length) return;
-        e.preventDefault();
-        void upload(Array.from(e.dataTransfer.files));
+        if (board) dropComposerFiles(e, pending, upload);
       },
     },
   };
 }
 
+export function draftChannel(channels: readonly { path: string }[], requested: string | null, parsed?: string) {
+  return channels.find(({ path }) => path === requested || path === parsed)?.path ?? channels[0]?.path ?? "general";
+}
+
 export function useDraftText(board: Board | undefined, replyTo: string | undefined) {
-  const req = new URLSearchParams(useLocation({ select: (l) => l.searchStr })).get("channel");
+  const { searchStr, search } = useLocation();
+  const req = new URLSearchParams(searchStr).get("channel");
+  const parsed = typeof search.channel === "string" ? search.channel : undefined;
   const { data: chans = [] } = useQuery({
     ...channelsQuery(board ?? { org: "", board: "" }),
     enabled: Boolean(board && !replyTo),
   });
-  const channel = chans.find(({ path }) => path === req)?.path ?? req ?? chans[0]?.path ?? "general";
+  const channel = draftChannel(chans, req, parsed);
   const key = draftStorageKey(board, channel, replyTo);
   const [text, setText] = useState(() => draftStorage(key));
   const loaded = useRef(key);

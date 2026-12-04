@@ -94,7 +94,7 @@ function useComposerState({ board, replyTo, defaultMode, onPost, onCreateTask, a
   const { data: session, error: sessionError } = useQuery({ ...sessionQuery, enabled: Boolean(board) });
   // An explicit empty proof skips per-upload session lookups in tokenless sessions.
   const uploadBoard = board && session ? { ...board, csrf: session.csrf ?? "" } : undefined;
-  const att = useComposerFiles(uploadBoard, clientId, setError);
+  const att = useComposerFiles(uploadBoard, clientId, setError, pending);
   const canSubmit = Boolean(text.trim() || (mode === "message" && att.files.length > 0));
   const clear = () => {
     clearDraft();

@@ -6,15 +6,19 @@ import { Button, ClockIcon, Input } from "../ui/index.ts";
 import type { Board, Uploaded } from "./ComposerHelpers.ts";
 
 export type ScheduleTimingInput = { inDuration: string; atLocal: string; every: string; times: string };
+
+export function updateScheduleTiming(input: ScheduleTimingInput, field: keyof ScheduleTimingInput, value: string) {
+  return { ...input, [field]: value, ...(field === "every" && !value.trim() ? { times: "" } : {}) };
+}
+
 export function localDatetimeToIso(v: string): string | null {
   const d = v.trim() ? new Date(v.trim()) : null;
   return d && !Number.isNaN(d.getTime()) ? d.toISOString() : null;
 }
 export function buildScheduleTiming(input: ScheduleTimingInput) {
   const every = input.every.trim();
-  const times = input.times.trim() ? Number(input.times.trim()) : undefined;
+  const times = every && input.times.trim() ? Number(input.times.trim()) : undefined;
   if (times !== undefined && (!Number.isSafeInteger(times) || times < 1)) throw new Error("Max runs must be positive.");
-  if (times !== undefined && !every) throw new Error("Max runs requires a repeat interval.");
   const rep = { ...(every ? { every } : {}), ...(times ? { times } : {}) };
   if (input.atLocal.trim()) {
     const at = localDatetimeToIso(input.atLocal);
@@ -96,7 +100,7 @@ export function SendLaterPopover(p: {
               placeholder={ph}
               value={f[k]}
               disabled={busy || (k === "inDuration" && Boolean(f.atLocal.trim())) || (k === "times" && !f.every.trim())}
-              onChange={({ currentTarget: { value } }) => setF((c) => ({ ...c, [k]: value }))}
+              onChange={({ currentTarget: { value } }) => setF((c) => updateScheduleTiming(c, k, value))}
             />
           </div>
         ))}

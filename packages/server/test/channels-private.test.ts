@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import type { CanInput, createConnection, createTask, listGrants, listTasks, OutputOf } from "@openboard/contract";
-import { BOARD_URL, call, LOCAL_OWNER, makeApp } from "./support/app.ts";
+import { channels } from "@openboard/core";
+import { testScope } from "@openboard/ports/testkit";
+import { BOARD_URL, call, LOCAL_OWNER, makeApp, NOW } from "./support/app.ts";
+import { openCountedStore, type TestStore } from "./support/drivers.ts";
 
 async function direct(app: ReturnType<typeof makeApp>, name: string, can: CanInput) {
   const response = await call(app, "POST", "/x/connections", { name, can, direct: true, profiles: ["bot"] });
@@ -22,6 +25,20 @@ async function direct(app: ReturnType<typeof makeApp>, name: string, can: CanInp
 async function expectError(response: Response, status: number, code: string) {
   expect(response.status).toBe(status);
   expect(await response.json()).toMatchObject({ error: { code } });
+}
+
+async function seedChannels(store: TestStore, paths: string[]) {
+  const keys = await store.platform().findBoard("local", "main");
+  if (!keys) throw new Error("missing test board");
+  await store.board(testScope(keys)).write(async (writer) => {
+    const by = { actor: LOCAL_OWNER, principal: LOCAL_OWNER, profile: null };
+    await writer.append(
+      paths.flatMap(
+        (path, index) =>
+          channels.decideCreate({ head: writer.head + index, existing: null }, path, { by, now: NOW }).events,
+      ),
+    );
+  });
 }
 
 test("private creation writes two grants once and admits the connection behind the creator's profile", async () => {
@@ -119,7 +136,8 @@ test("a connection can create a private channel using its own exact manage grant
 });
 
 test("board discovery pages over hidden channels and tasks without returning their paths or IDs", async () => {
-  const app = makeApp();
+  const { store, counter } = openCountedStore(() => NOW);
+  const app = makeApp({ store });
   try {
     const member = await direct(app, "member", { "*": ["read"] });
     const denied = await direct(app, "writer", { "*": ["post"] });
@@ -152,18 +170,45 @@ test("board discovery pages over hidden channels and tasks without returning the
     expect(await (await member.send("GET", `/tasks?limit=1&after=${cursor}`)).json()).toMatchObject({
       tasks: [{ message: { channel: "work/c-public" } }],
     });
+    await seedChannels(
+      store,
+      Array.from({ length: 48 }, (_, index) => `work/public-${index}`),
+    );
+
+    const latestStart = counter.statements;
     expect(await (await member.send("GET", "/tasks?latest=true&limit=1")).json()).toMatchObject({
       tasks: [{ message: { channel: "work/b-public" }, last: { text: "reply" } }],
     });
+    expect(counter.statements - latestStart).toBeLessThan(20);
+    const countStart = counter.statements;
     expect(await (await member.send("GET", "/tasks/counts")).json()).toMatchObject({
       counts: { all: 2, ready: 2 },
     });
+    expect(counter.statements - countStart).toBeLessThan(20);
     for (const path of ["/channels", "/events", "/tasks", "/tasks/counts"]) {
       await expectError(await denied.send("GET", path), 403, "forbidden");
     }
     for (const path of ["/threads", "/tasks", "/tasks/counts", "/events"]) {
       await expectError(await member.send("GET", `${path}?channel=${hidden}`), 403, "forbidden");
     }
+  } finally {
+    await app.close();
+  }
+});
+
+test("a small channel page uses a fixed read budget across a restricted archive", async () => {
+  const { store, counter } = openCountedStore(() => NOW);
+  const app = makeApp({ store });
+  try {
+    const member = await direct(app, "reader", { "work/current": ["read"], "work/next": ["read"] });
+    const archived = Array.from({ length: 240 }, (_, index) => `work/archive/${index}`);
+    await seedChannels(store, [...archived, "work/current", "work/next"]);
+
+    const start = counter.statements;
+    const response = await member.send("GET", "/channels?prefix=work/&limit=1");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ channels: [{ path: "work/current" }], next: "work/current" });
+    expect(counter.statements - start).toBeLessThan(30);
   } finally {
     await app.close();
   }
