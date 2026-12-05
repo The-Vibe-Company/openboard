@@ -128,7 +128,7 @@ function alternatingProxy(hostname: string, first: Bun.Server<undefined>, second
       target.pathname = incoming.pathname;
       target.search = incoming.search;
       next = next === first ? second : first;
-      return fetch(new Request(target.href, request), { redirect: "manual" });
+      return fetch(new Request(target.href, request), { redirect: "manual", decompress: false });
     },
   });
 }
