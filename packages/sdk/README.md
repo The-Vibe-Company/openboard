@@ -68,6 +68,12 @@ An explicit `token` or `secret` selects the authentication mode. Use one
 credential and give aliases the same value if you set both. Misconfiguration
 throws a `BoardError` with code `invalid_request`.
 
+If the configured URL is a site root that serves HTML, the SDK reports
+`remote_error` and suggests the board's API URL. For a local board served
+by `ob serve`, use `http://127.0.0.1:8787/api/local/main`. For a hosted
+board, use `https://example.com/api/<org>/<board>` with your board's host
+and slugs.
+
 ## Create, list, and complete tasks
 
 ```ts
