@@ -23,7 +23,13 @@ export function postgresJobs(sql: Pick<SQL, "listen">, db: Db, now: () => number
         // Bun calls onListen after the initial subscription and after each re-subscription.
         if (closed) return;
         listening = true;
-        for (const watcher of watchers.keys()) watcher.refresh();
+        for (const watcher of watchers.keys()) {
+          try {
+            watcher.refresh();
+          } catch {
+            // Other watchers still need to refresh after reconnecting.
+          }
+        }
       },
     );
     void listener.catch(() => {
@@ -72,12 +78,12 @@ export function postgresJobs(sql: Pick<SQL, "listen">, db: Db, now: () => number
 }
 
 function notify(payload: string, kinds: readonly string[], watcher: Watcher) {
-  if (payload === "") {
-    // A previous release emits an empty wake for near-due jobs during a rolling deploy.
-    watcher.refresh();
-    return;
-  }
   try {
+    if (payload === "") {
+      // A previous release emits an empty wake for near-due jobs during a rolling deploy.
+      watcher.refresh();
+      return;
+    }
     const job: unknown = JSON.parse(payload);
     if (!Array.isArray(job)) return;
     const [kind, at, origin] = job;
@@ -86,6 +92,6 @@ function notify(payload: string, kinds: readonly string[], watcher: Watcher) {
       else watcher.notify(origin === "tombstone" ? at + ORG_PURGE_RETENTION_MS : at);
     }
   } catch {
-    // An invalid notification cannot identify a due job.
+    // Ignore malformed notifications and isolate throwing watchers.
   }
 }

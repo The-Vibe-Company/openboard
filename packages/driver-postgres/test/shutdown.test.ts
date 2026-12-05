@@ -81,6 +81,67 @@ test("four job watchers share a listener, and close waits for an in-progress unl
   expect(unlistens).toBe(1);
 });
 
+test.each(["reconnect", "legacy notification"])("%s refreshes other job watchers when one throws", async (event) => {
+  let notify: ((payload: string) => void) | undefined;
+  let onListen: (() => void) | undefined;
+  let reads = 0;
+  const armed = Promise.withResolvers<void>();
+  const jobs = postgresJobs(
+    {
+      async listen(channel, notification, listening) {
+        notify = notification;
+        onListen = listening;
+        const unlisten = async () => {};
+        return { channel, unlisten, [Symbol.asyncDispose]: unlisten };
+      },
+    },
+    {
+      async query(): Promise<Row[]> {
+        reads++;
+        return [{ due: 100 }];
+      },
+      async transaction() {
+        throw new Error("unexpected transaction");
+      },
+    },
+    () => 0,
+  );
+
+  let throwing = true;
+  jobs.watch(
+    ["board"],
+    () => {
+      return () => {
+        if (!throwing) return;
+        throwing = false;
+        throw new Error("watcher cancellation failed");
+      };
+    },
+    async () => null,
+  );
+  jobs.watch(
+    ["webhook"],
+    () => {
+      armed.resolve();
+      return () => {};
+    },
+    async () => null,
+  );
+
+  try {
+    onListen?.();
+    await armed.promise;
+    expect(reads).toBe(2);
+    if (event === "reconnect") onListen?.();
+    else notify?.("");
+    expect(throwing).toBe(false);
+    expect(reads).toBe(3);
+  } finally {
+    throwing = false;
+    await jobs.close();
+  }
+});
+
 async function sessions(admin: SQL): Promise<{ pid: number; query: string }[]> {
   return admin`
     SELECT pid, query FROM pg_stat_activity

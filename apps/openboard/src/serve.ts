@@ -87,22 +87,37 @@ async function stopHttp(server: { stop(closeActiveConnections?: boolean): Promis
   }
 }
 
-function registerShutdown(server: Parameters<typeof stopHttp>[0], app: App): void {
-  let stopping = false;
-  const stop = async (code: number) => {
-    if (stopping) return;
-    stopping = true;
-    const deadline = setTimeout(() => process.exit(1), DRAIN_TIMEOUT_MS + 5_000);
+export async function shutdown(
+  server: Parameters<typeof stopHttp>[0],
+  app: Pick<App, "drain" | "close">,
+  code: number,
+  exit: (code: number) => void,
+): Promise<void> {
+  const deadline = setTimeout(() => exit(1), DRAIN_TIMEOUT_MS + 5_000);
+  try {
+    const results = await Promise.allSettled([stopHttp(server), app.drain()]);
+    if (results.some((result) => result.status === "rejected")) code = 1;
+  } catch {
+    code = 1;
+  } finally {
     try {
-      await Promise.all([stopHttp(server), app.drain()]);
       await app.close();
     } catch {
       code = 1;
     } finally {
       clearTimeout(deadline);
-      process.exit(code);
+      exit(code);
     }
+  }
+}
+
+function registerShutdown(server: Parameters<typeof stopHttp>[0], app: App): void {
+  let stopping = false;
+  const stop = (code: number) => {
+    if (stopping) return;
+    stopping = true;
+    void shutdown(server, app, code, (exitCode) => process.exit(exitCode));
   };
-  process.on("SIGINT", () => void stop(130));
-  process.on("SIGTERM", () => void stop(0));
+  process.on("SIGINT", () => stop(130));
+  process.on("SIGTERM", () => stop(0));
 }
