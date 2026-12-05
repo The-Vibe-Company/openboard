@@ -39,18 +39,21 @@ fi
 
 Fetch `<base>` freshly in `<local_path>` (or inspect via `gh`), run these against `<LAST_SHA>..origin/<base>`, and save the output to `.captain/challenges/metrics-<slug>-<YYYYMMDD-HHMMSS>.md`:
 
-*(For pre-promotion `autoresearch` audits where candidate arms live on experiment branches before merging to `<base>`, run the same `git log`/`git diff` metrics against `origin/<base>..origin/<branch_prefix>exp-<exp-slug>-<arm>` for each candidate winner branch and include `.captain/experiments/<exp-slug>/{program.md,baseline.json,results.tsv,leaderboard.md}` in the dossier.)*
+_(For pre-promotion `autoresearch` audits where candidate arms live on experiment branches before merging to `<base>`, run the same `git log`/`git diff` metrics against `origin/<base>..origin/<branch_prefix>exp-<exp-slug>-<arm>` for each candidate winner branch and include `.captain/experiments/<exp-slug>/{program.md,baseline.json,results.tsv,leaderboard.md}` in the dossier.)_
 
 1. **Convergence, reverts, hot-churn & LOC:**
+
    ```bash
    git -C "<local_path>" log "$LAST_SHA"..origin/<base> --pretty=format:"%h %s"
    git -C "<local_path>" log "$LAST_SHA"..origin/<base> --numstat --pretty=format:"" | awk 'NF==3 {files[$3]++; add+=$1; del+=$2} END {printf "LOC: +%d -%d (net %+d)\nHot files (>=3 touches):\n", add, del, add-del; for (f in files) if (files[f]>=3) print " ", files[f], f}'
    ```
 2. **Slop & mock scan on added (`+`) lines:**
+
    ```bash
    git -C "<local_path>" diff "$LAST_SHA"..origin/<base> --unified=0 | grep -E '^\+[^+]' | grep -cE '\.(skip|only)\b|@ts-ignore|eslint-disable|#\s*type:\s*ignore|--no-verify' || true
    ```
 3. **OpenBoard progress & recent merged PRs:**
+
    ```bash
    ob tasks counts <channel> --json
    gh pr list --repo <repo> --state merged --limit 30 --json number,title,additions,deletions,changedFiles,mergedAt
@@ -58,7 +61,8 @@ Fetch `<base>` freshly in `<local_path>` (or inspect via `gh`), run these agains
 
 ### Mechanical verdict floor (anti-sycophancy)
 
-Compute the **`minimum_verdict` floor** before invoking the Challenger (the Challenger may escalate *upward*, never downgrade below this floor):
+Compute the **`minimum_verdict` floor** before invoking the Challenger (the Challenger may escalate _upward_, never downgrade below this floor):
+
 - **`OFF_THE_RAILS` floor:** base branch CI is red, revert rate `>= 25%` (`>= 2` reverts), OR **`consecutive_drifting >= 2`** (two consecutive previous Challengers returned `DRIFTING` without resolving the same hot-churn/rule).
 - **`DRIFTING` floor:** any added `.skip`/`.only`/`--no-verify`, revert rate `>= 10%`, any hot file touched `>= 3` times in one batch, `> 300` prod LOC with `0` test LOC, or fallback/escalation rate `> 25%`.
 - Otherwise **`ON_TRACK` floor**.
@@ -109,6 +113,7 @@ Return EXACTLY:
 
 1. Save the full report to `.captain/challenges/challenge-<slug>-<YYYYMMDD-HHMMSS>.md`.
 2. Reset the project's watermark in `.captain/state.json` atomically (`last_challenger_sha` → new `<base>` HEAD SHA, `merged_since_challenger` → `0`, and update `consecutive_drifting`):
+
    ```bash
    NEW_SHA="$(gh api "repos/<repo>/commits/<base>" --jq .sha)"
    VERDICT="<ON_TRACK|DRIFTING|OFF_THE_RAILS>"
@@ -124,8 +129,8 @@ Return EXACTLY:
    ```
 3. Act progressively by verdict:
 
-| Verdict | Coordinator action |
-| --- | --- |
-| **`ON_TRACK`** | Add any small P1/P2 hygiene tasks to OpenBoard, update `.captain/rules.md` if useful, and **continue autonomously**. |
-| **`DRIFTING`** | Write all `STOP_RULES` to `.captain/rules.md` (and inject them into every subsequent worker brief + pre-launch check), create priority corrective/lint-hardening OpenBoard tasks ahead of features, route problem areas to stronger workers (`routing.rules`), and **continue autonomously** with a concise note to the user. |
+| Verdict             | Coordinator action                                                                                                                                                                                                                                                                                                                                |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`ON_TRACK`**      | Add any small P1/P2 hygiene tasks to OpenBoard, update `.captain/rules.md` if useful, and **continue autonomously**.                                                                                                                                                                                                                              |
+| **`DRIFTING`**      | Write all `STOP_RULES` to `.captain/rules.md` (and inject them into every subsequent worker brief + pre-launch check), create priority corrective/lint-hardening OpenBoard tasks ahead of features, route problem areas to stronger workers (`routing.rules`), and **continue autonomously** with a concise note to the user.                     |
 | **`OFF_THE_RAILS`** | **Pause all new sandbox launches on this project immediately** (record `PAUSED: OFF_THE_RAILS (<slug>)` at the top of `.captain/rules.md`), stop broken loops via `armada-modal.sh stop`, draft the corrective OpenBoard plan, and **alert the user** with the evidence-backed diagnosis. Do not resume new launches until the user gives the go. |

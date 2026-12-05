@@ -21,9 +21,7 @@
       {
         "version": "0.2.1",
         "date": "2026-09-23",
-        "changes": [
-          "Replace model activation reporting with automatic Skillpack runtime collection."
-        ]
+        "changes": ["Replace model activation reporting with automatic Skillpack runtime collection."]
       },
       {
         "version": "0.2.0",
@@ -35,16 +33,12 @@
       {
         "version": "0.1.1",
         "date": "2026-07-03",
-        "changes": [
-          "Publish version 0.1.1."
-        ]
+        "changes": ["Publish version 0.1.1."]
       },
       {
         "version": "0.1.0",
         "date": "2026-06-29",
-        "changes": [
-          "Initial portable skill package with references, helper scripts, and eval prompts."
-        ]
+        "changes": ["Initial portable skill package with references, helper scripts, and eval prompts."]
       }
     ]
   },

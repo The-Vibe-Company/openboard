@@ -4,12 +4,12 @@ Use host-native workers for bounded work. The coordinator keeps product judgment
 
 ## Host Matrix
 
-| Host | Worker model | Effort | Context rule |
-| --- | --- | --- | --- |
-| Codex | `gpt-5.6-luna` | `max` | use a fresh self-contained work order; if `fork_turns` exists, set it to `none` rather than inheriting full history |
-| Claude Code | `claude-sonnet-5` | request `high` when supported; reserve `max` for deep risk or an unresolved P0/P1 | send the work order and paths, not the whole conversation |
-| OpenCode | no override | no override | inherit the user's default model |
-| Unknown host | no override | no override | use the first safe native adapter or work inline |
+| Host         | Worker model      | Effort                                                                            | Context rule                                                                                                        |
+| ------------ | ----------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Codex        | `gpt-5.6-luna`    | `max`                                                                             | use a fresh self-contained work order; if `fork_turns` exists, set it to `none` rather than inheriting full history |
+| Claude Code  | `claude-sonnet-5` | request `high` when supported; reserve `max` for deep risk or an unresolved P0/P1 | send the work order and paths, not the whole conversation                                                           |
+| OpenCode     | no override       | no override                                                                       | inherit the user's default model                                                                                    |
+| Unknown host | no override       | no override                                                                       | use the first safe native adapter or work inline                                                                    |
 
 An override is a request, not proof. If the adapter rejects it, retry once with the host default and record `effective_model: unknown`. Never claim a credit saving from requested routing alone.
 
@@ -68,11 +68,11 @@ Stay in the coordinator for one-tool-call edits, deterministic discovery, checks
 
 Time limits cover local orchestration and model work, not healthy external CI waiting:
 
-| Tier | Local target | Reassessment checkpoint | Write worker checkpoint | Primary review checkpoint | CI checkpoint | Learning checkpoint |
-| --- | --- | --- | --- | --- | --- | --- |
-| trivial | 10 min | 15 min | none | 5 min | none | 3 min |
-| standard | 25 min | 40 min | 15 min | 12 min | 8 min | 5 min |
-| deep | 50 min | 90 min | 25 min | 20 min | 12 min | 5 min |
+| Tier     | Local target | Reassessment checkpoint | Write worker checkpoint | Primary review checkpoint | CI checkpoint | Learning checkpoint |
+| -------- | ------------ | ----------------------- | ----------------------- | ------------------------- | ------------- | ------------------- |
+| trivial  | 10 min       | 15 min                  | none                    | 5 min                     | none          | 3 min               |
+| standard | 25 min       | 40 min                  | 15 min                  | 12 min                    | 8 min         | 5 min               |
+| deep     | 50 min       | 90 min                  | 25 min                  | 20 min                    | 12 min        | 5 min               |
 
 When a worker reaches its checkpoint, inspect progress instead of cancelling by default. Resume with a narrower request, extend the same worker, or let the coordinator take over according to the evidence. Time alone never creates a blocker, forbids a new worker, or permits partial readiness; continue when additional work is genuinely necessary.
 
@@ -85,7 +85,7 @@ Write `phase-timing.json`:
   "tier": "trivial",
   "local_target_seconds": 600,
   "reassessment_checkpoint_seconds": 900,
-  "phases": [{"name": "verification", "started_at": null, "ended_at": null, "duration_seconds": null}],
+  "phases": [{ "name": "verification", "started_at": null, "ended_at": null, "duration_seconds": null }],
   "external_ci_wait_seconds": 0,
   "checkpoint_crossed": false,
   "continuation_reason": null
@@ -113,9 +113,20 @@ Write `agent-budget.json` before dispatch and update it after each worker:
 ```json
 {
   "tier": "standard",
-  "limits": {"write_workers": 1, "primary_reviewers": 1, "focused_reviewers": 0, "max_concurrent_read_only": 3},
+  "limits": { "write_workers": 1, "primary_reviewers": 1, "focused_reviewers": 0, "max_concurrent_read_only": 3 },
   "workers": [
-    {"role": "write-worker", "adapter": "subagent", "requested_model": "gpt-5.6-luna", "requested_effort": "max", "effective_model": null, "effective_effort": null, "resumed": false, "duration_seconds": null, "tokens": null, "outcome": "pending"}
+    {
+      "role": "write-worker",
+      "adapter": "subagent",
+      "requested_model": "gpt-5.6-luna",
+      "requested_effort": "max",
+      "effective_model": null,
+      "effective_effort": null,
+      "resumed": false,
+      "duration_seconds": null,
+      "tokens": null,
+      "outcome": "pending"
+    }
   ]
 }
 ```

@@ -52,29 +52,36 @@ Long coordinator threads accumulate stale tool memories (e.g., reverting to old 
 Generated: `<UTC timestamp>` — zero secrets.
 
 ## Resume Prompt
+
 Use the captain skill in resume mode on this workspace using `.captain/HANDOFF.md`, `.captain/config.json`, and `.captain/state.json`.
 
 ## Multi-Project Snapshot
-| Project | Repo (`base`) | OpenBoard (`r/w/c/b/done`) | Base CI | Open Captain PRs | Challenger Watermark (`merged/every_n`, `last_sha`, `drifting`) |
-| --- | --- | --- | --- | --- | --- |
-| `<slug>` | `<owner/repo>` (`<base>`) | `<r>/<w>/<c>/<b>/<done>` | `<green \| RED>` | `<N>` | `<merged>/<every_n>` · `<short-sha>` · `<drifting>` |
+
+| Project  | Repo (`base`)             | OpenBoard (`r/w/c/b/done`) | Base CI          | Open Captain PRs | Challenger Watermark (`merged/every_n`, `last_sha`, `drifting`) |
+| -------- | ------------------------- | -------------------------- | ---------------- | ---------------- | --------------------------------------------------------------- |
+| `<slug>` | `<owner/repo>` (`<base>`) | `<r>/<w>/<c>/<b>/<done>`   | `<green \| RED>` | `<N>`            | `<merged>/<every_n>` · `<short-sha>` · `<drifting>`             |
 
 ## Active Captain Sandboxes
-| Project | Task / Exp | Sandbox ID | Worker | ExternalRef | Branch | PR / Arm Status | Status |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `<slug>` | `#<id>` | `<sid>` | `<worker-key>` | `captain:<slug>:t<id>` or `captain:<slug>:exp-<exp_id>` | `<branch>` | `#<pr>` or `exp-arm` | `<status>` |
 
-## Active Autoresearch Campaigns *(if any)*
+| Project  | Task / Exp | Sandbox ID | Worker         | ExternalRef                                             | Branch     | PR / Arm Status      | Status     |
+| -------- | ---------- | ---------- | -------------- | ------------------------------------------------------- | ---------- | -------------------- | ---------- |
+| `<slug>` | `#<id>`    | `<sid>`    | `<worker-key>` | `captain:<slug>:t<id>` or `captain:<slug>:exp-<exp_id>` | `<branch>` | `#<pr>` or `exp-arm` | `<status>` |
+
+## Active Autoresearch Campaigns _(if any)_
+
 - `<experiment-slug>`: wave `<k>/<max_waves>` · deliverable `<report-only|winning-pr|incremental-prs>` · best `<primary>` vs baseline `<baseline>` · ledger `.captain/experiments/<experiment-slug>/{program.md,results.tsv,leaderboard.md}`
 
 ## Active Automations & Routing Notes
+
 - Enabled `after_pr`: `<names + workers>` · `periodic`: `<challenger threshold + worker>` · Disabled workers: `<none | keys>`
 - Session totals: `<total_merged_session>` merged PRs (rotate to a fresh thread around ~25 merged PRs / ~40 runs)
 
 ## Active STOP Rules
+
 <Copy verbatim from `.captain/rules.md`, including `PAUSED:` if set, or "None.">
 
 ## Coordinator Notes
+
 - <3–5 concise bullets: recent decisions, pending human approvals, known CI flakes, next wave priorities>
 ```
 

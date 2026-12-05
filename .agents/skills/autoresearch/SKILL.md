@@ -1,9 +1,10 @@
 ---
+
 name: autoresearch
 description: "Karpathy-style iterative autoresearch: upfront contract
-  (objective, guardrails, budget, deliverable, exploration), Linkup/SOTA feeder
-  scout, immutable baseline & held-out evaluator, parallel competing arms via
-  Armada or local runs, strict keep/discard ledger, and cold live verification."
+(objective, guardrails, budget, deliverable, exploration), Linkup/SOTA feeder
+scout, immutable baseline & held-out evaluator, parallel competing arms via
+Armada or local runs, strict keep/discard ledger, and cold live verification."
 metadata: {}
 ---
 
@@ -34,11 +35,11 @@ Before launching a single sandbox or experiment, call `ask_question` (or ask 1 c
    - Max waves/trials (e.g. `3 waves × 5 arms` or `15 iterations`), max parallel sandboxes, GPU/API budget, target early-stop threshold, and plateau stop (`K = 2` non-improving waves).
 3. **Desired Deliverable:**
    - **`report-only`** — ranked `leaderboard.md`, Pareto frontier, and Decision Memo (0 PRs).
-   - **`winning-pr`** *(recommended for competing arms)* — promote only Pareto-dominating winner(s) to PRs; log all losers as `DISCARDED`.
-   - **`incremental-prs`** *(recommended for disjoint waves)* — each verified winner opens/merges a PR, followed by a mandatory macro combo gate.
-   *(Releases & prod deploys ALWAYS stay human-gated.)*
+   - **`winning-pr`** _(recommended for competing arms)_ — promote only Pareto-dominating winner(s) to PRs; log all losers as `DISCARDED`.
+   - **`incremental-prs`** _(recommended for disjoint waves)_ — each verified winner opens/merges a PR, followed by a mandatory macro combo gate.
+     _(Releases & prod deploys ALWAYS stay human-gated.)_
 4. **Exploration Style, Creativity & Datasets:**
-   - **Pattern:** `competing-arms` (N rival approaches on the same bottleneck → promote only winner), `disjoint-dag` (orthogonal bottlenecks in parallel), or `hybrid` *(recommended)*.
+   - **Pattern:** `competing-arms` (N rival approaches on the same bottleneck → promote only winner), `disjoint-dag` (orthogonal bottlenecks in parallel), or `hybrid` _(recommended)_.
    - **Creative breadth:** mandate **≥ 3 distinct hypothesis families** (never 5 tweaks of one knob) + **continuous Linkup/SOTA feeder scout** (enabled by default!).
    - **Datasets & held-out split:** separate **tuning/dev** from an **immutable held-out / macro eval** (and note license tiers). Confirm compute placement (Modal vs Docker/GPU host vs CI) before launching.
 
@@ -58,6 +59,7 @@ Before ANY experiment edits code:
    - **Never measure improvement against your own broken regression:** record the true historical/pre-change baseline in `.captain/experiments/<slug>/baseline.json`.
 4. **Initialize the append-only ledger** (zero Python — pure TSV + Markdown under gitignored `.captain/experiments/<slug>/`):
    - `results.tsv` header (single-line, tab-free cells):
+
      ```tsv
      iter	wave	exp_id	arm_group	family	worker	branch_or_pr	primary	guardrails	delta_vs_base	held_out	status	notes
      ```
@@ -73,7 +75,8 @@ Before and during waves, keep creative ideas flowing instead of optimizing in a 
    - **Profiling & Failure-Bucket Scout:** profile real bottlenecks and inspect worst failure buckets/queries.
    - **Linkup / SOTA Methods Scout (DEFAULT ON):** use Linkup / web / literature research (`deep-dive`) to find external SOTA techniques, architectures, rerankers, indexing/caching tricks, and alternative datasets — **and feed concrete, ranked hypotheses directly as OpenBoard tasks** (`labels: {"mode": "autoresearch", "experiment": "<slug>", "source": "sota-scout", "family": "<family>"}`).
    - **Data & Eval Audit Scout:** audit dataset coverage, adversarial/empty/off-topic cases (e.g. abstention checks), license tiers, and held-out isolation.
-2. **Wave Plan:** publish atomic OpenBoard tasks covering **≥ 3 orthogonal hypothesis families** (e.g. *algorithm/architecture*, *representation/data*, *cascade/caching*, *systems/concurrency*) with JSON object `labels`:
+2. **Wave Plan:** publish atomic OpenBoard tasks covering **≥ 3 orthogonal hypothesis families** (e.g. _algorithm/architecture_, _representation/data_, _cascade/caching_, _systems/concurrency_) with JSON object `labels`:
+
    ```json
    {"mode": "autoresearch", "experiment": "<slug>", "arm_group": "<group>", "family": "<family>", "tier": "core", "verify": "live"}
    ```
@@ -85,6 +88,7 @@ Before and during waves, keep creative ideas flowing instead of optimizing in a 
 When `.captain/config.json` / Armada is configured, **ALWAYS run experiments via `captain` (`armada-modal.sh launch-template`) — NEVER edit repo code or run heavy experiment loops locally on the user's laptop** (local machines miss sandbox secrets/env and violate fleet isolation). Keep `4–5` sandboxes active (up to `max_inflight`) whenever ready hypotheses exist, and keep a Linkup SOTA scout feeding the backlog between waves.
 
 ### Pattern A: Competing Arms (`arm_group`)
+
 1. Launch `N` rival sandboxes on the **same bottleneck** using `captain`'s `armada-modal.sh launch-template <template> --org <org> --request-key "captain-exp-<slug>-<arm>-$(date +%s)" --external-ref "captain:<project>:exp-<exp_id>" --ttl 4h --prompt-file <file>`.
    - Each arm pushes to `<branch_prefix>exp-<slug>-<arm>` (**no PR yet** — post exact numbers on OpenBoard; exempt from `captain`'s PR-less auto-nudge).
 2. **Inline everything into the worker prompt** (`.captain/` is gitignored and does NOT exist inside remote Modal sandboxes!):
@@ -97,10 +101,12 @@ When `.captain/config.json` / Armada is configured, **ALWAYS run experiments via
    - Promote ONLY Pareto-dominating winner(s) to PRs (under `winning-pr`), stop every arm sandbox (`armada-modal.sh stop`), and confirm OpenBoard tasks are closed.
 
 ### Pattern B: Disjoint Optimization DAG
+
 - Run orthogonal bottlenecks in parallel via `captain` (1 sandbox = 1 PR) with Step-0 `base.txt` + numeric Keep/Discard Gate in PR `## Verification`.
 - **Mandatory Wave Combo / Macro Gate:** after merging a wave onto `<base>`, re-run the **full macro + held-out + cold/warm** suite on merged `<base>` before starting the next wave. Fix any guardrail regression before exploring further.
 
 ### Between Waves: Anti-Tunnel-Vision Pivot & Context Hygiene
+
 - **Stop check:** stop when target metric is reached, budget is exhausted, or `K` consecutive waves yield zero `KEPT`/`PROMOTED` gains.
 - **Anti-tunnel-vision:** never spend >2 consecutive waves on one narrow parameter family — pivot to an unexplored family, compose + ablate two orthogonal winners (`A + B > max(A, B)`), or add a harder dataset slice.
 - **Keep `.captain/HANDOFF.md` fresh** after every wave (and rotate to a fresh thread around ~25 PRs / 40 runs so long campaigns never suffer context rot).

@@ -19,6 +19,7 @@ Use this guide when OpenBoard has ready tasks and the user wants Captain to laun
    - `gh run list --repo <repo> --branch <base> --limit 3`
 4. **Initialize `.captain/state.json` (gitignored) per project if missing:**
    Record each project's current `<base>` HEAD SHA as `last_challenger_sha` with `merged_since_challenger: 0` so historical PRs never false-trigger on tick #1 while newly merged PRs **are** counted accurately:
+
    ```bash
    mkdir -p .captain
    [ -f .captain/state.json ] || printf '{"projects":{}}\n' > .captain/state.json
@@ -52,7 +53,7 @@ Propose smart defaults from `.captain/config.json` (schema v3, [references/confi
    - **`periodic[]`** (e.g., Challenger every `10` or `20` newly merged PRs via `opus-design`, or disabled): progressive `ON_TRACK` / `DRIFTING` / `OFF_THE_RAILS`.
    - **`post_merge[]`**: off (`[]`) by default; when enabled, always delegated to a worker/subagent.
 4. **Per-project `merge_mode`, ceilings & concurrency:**
-   - Per-project `merge_mode`: `auto-merge` *(requires CI; release PRs NEVER auto-merge; `tier=core` requires `ship-pr-dev`, a CI review bot, or an isolated read-only reviewer sandbox — never author self-review alone)*, `review-gate`, or `draft-only`.
+   - Per-project `merge_mode`: `auto-merge` _(requires CI; release PRs NEVER auto-merge; `tier=core` requires `ship-pr-dev`, a CI review bot, or an isolated read-only reviewer sandbox — never author self-review alone)_, `review-gate`, or `draft-only`.
    - Global `defaults.armada.max_inflight`, per-project `max_open_prs`, and `default_ttl` (`4h`).
 5. **Wakeup cadence & hard circuit breakers:**
    - Wakeup cadence: `2m` (`120s`) active sprints or `5m` (`300s`) calmer runs.
@@ -65,6 +66,7 @@ Save confirmed updates to `.captain/config.json` and write an initial `.captain/
 ## Step 3: Launch workers cleanly (1 sandbox = 1 ticket = 1 PR)
 
 Before launching a ready OpenBoard task on project `<slug>`:
+
 - Check `.captain/rules.md` for active Challenger `STOP` rules or `PAUSED:` state.
 - Check live `gh run list --repo <repo> --branch <base> --limit 3` — if base CI is RED, freeze launches, rebases, and merges on that project until fixed.
 - Check open Captain PR count (`< max_open_prs`), global active sandboxes (`< defaults.armada.max_inflight`), per-worker `max_inflight`, and live `modelLimits`.
@@ -74,6 +76,7 @@ Before launching a ready OpenBoard task on project `<slug>`:
 ### Launch commands (Armada `>= 14.x` + Modal Launch Templates)
 
 - **Modal with OpenBoard auth (required default — enforces `--ttl 4h`, Vault `BOARD_URL` + `OPENBOARD_SECRET`, pinned `connections: []`, and `externalRef` tagging):**
+
   ```bash
   bash "$SKILL_DIR/scripts/armada-modal.sh" launch-template "<template-id-or-name>" \
     --org "<org>" \
@@ -82,10 +85,12 @@ Before launching a ready OpenBoard task on project `<slug>`:
     --ttl 4h \
     --prompt-file "<prompt-file>"
   ```
+
   - Always default to `--ttl 4h` (never short `45m` TTLs that force emergency extensions).
   - Keep the same `--request-key` if retrying an uncertain/timed-out launch request.
   - **Strict fallback chain (zero secret leaks):** if a template or model fails/refuses (quota, `invalid_request`, provider outage), **NEVER** fall back to bare `armada new` + passing `OPENBOARD_SECRET` via `armada exec` argv. Instead, walk `workers.<key>.fallback[]` to the next configured Launch Template in `projects.<slug>.armada.templates`. Fail closed and alert the user if no fallback template succeeds.
 - **Modal bare snapshot (ONLY for read-only/secret-free sandboxes that never touch OpenBoard):**
+
   ```bash
   bash "$SKILL_DIR/scripts/armada-modal.sh" launch-raw "<snapshot>" \
     --org "<org>" --agent "<agent>" --model "<model>" --ttl 4h --prompt-file "<prompt-file>"
@@ -96,6 +101,7 @@ Before launching a ready OpenBoard task on project `<slug>`:
 ### Canonical Worker Brief (field-hardened)
 
 Include in every worker prompt:
+
 - **OpenBoard auth & lifecycle:** connect with the allowed profile prefix if not yet authenticated (`ob whoami >/dev/null 2>&1 || ob connect "$BOARD_URL" --as "<worker_profile_prefix>-<id>"` — `ob connect` natively reads `OPENBOARD_SECRET` from harness env; never echo or print secrets), then `ob tasks claim <id>`, `ob read <id>`, `ob tasks renew <id>`, `ob reply <id> "<update + PR URL>"`, and `ob tasks complete <id> "<result>"` only after verification passes.
 - **Headless synchronous-turn rule (CRITICAL for Antigravity ACP / headless harnesses):** run **ALL** tests, builds, linters, and `<review_tool>` **synchronously in the foreground**. **NEVER** end a turn while waiting on a background command or subagent — headless sandboxes do not auto-resume on background callbacks.
 - **Early draft push (Modal secret durability):** Modal sandboxes with application secrets **cannot resume after stop** (`application-secret exposure forbids archives and disk reuse`). Pull freshly from `<base>`, branch `<branch_prefix><id>-<slug>`, push commits to your branch early and often, and put `OpenBoard #<id>` in the PR body (never `Closes #<id>`).
@@ -114,10 +120,12 @@ Include in every worker prompt:
   3. Check `.captain/state.json` per project for `merged_since_challenger >= every_n_merged_prs` and trigger [references/challenger.md](challenger.md) when due.
   4. **Stay silent on no-op ticks:** only notify the user on real state transitions, PR opens/merges, blockers/questions, or automation/Challenger outputs — never spam repeated no-op `Tick #N` status messages.
 - **Fallback `watchdog.sh` (hosts without native scheduler, e.g. Claude Code + `Monitor`):** reads v3 multi-project (and v2 single-repo) `.captain/config.json` directly. Check `watchdog.sh status --state-dir .captain` first, and pass `--max-idle-ticks 15` so it stops cleanly instead of spinning indefinitely at `c=0,r=0`:
+
   ```bash
   bash "$SKILL_DIR/scripts/watchdog.sh" start \
     --config .captain/config.json --state-dir .captain --interval 120 --max-idle-ticks 15
   ```
+
   Attach `Monitor` to `.captain/orch.log` (all timestamps UTC).
 
 ---
@@ -127,15 +135,20 @@ Include in every worker prompt:
 On each tick, reconcile live state across all active projects and act cleanly:
 
 ### 1. Base-branch CI health (per project)
+
 - **Base branch RED (`gh run list --repo <repo> --branch <base>` failed):** freeze all new launches, rebases, and merges on that project immediately. Launch one P0 Builder task (`fix: restore red <base>` or revert the offending PR).
 
 ### 2. Active sandboxes (`ls-active` + `inspect`)
+
 Inspect active sandboxes using `bash "$SKILL_DIR/scripts/armada-modal.sh" ls-active --org <org>` (always `ls-active` / `ls`, never a `list` subcommand) and `bash "$SKILL_DIR/scripts/armada-modal.sh" inspect <sid> --org <org>`:
+
 - **TTL `< 15m`** (PR not merged, `< max_ttl_extensions`): extend cleanly via:
+
   ```bash
   bash "$SKILL_DIR/scripts/armada-modal.sh" extend <sid> --org <org> --ttl-seconds 3600
   ```
 - **Expired git credentials (`401` / `Bad credentials`) on a running sandbox:** rescue commits **before** stopping (`armada exec` returns a JSON envelope `{exitCode, stdout, stderr}`, so unwrap `.stdout` and verify `.exitCode == 0`):
+
   ```bash
   mkdir -p .captain/rescues
   RESCUE_JSON="$(<armada-cli> exec <sid> --org <org> --json -- "git format-patch origin/<base>..HEAD --stdout")"
@@ -145,6 +158,7 @@ Inspect active sandboxes using `bash "$SKILL_DIR/scripts/armada-modal.sh" ls-act
 - **Modal secret non-resumability:** if a secret-bearing Modal sandbox is already `stopped`, **do NOT attempt to resume its disk** (`application-secret exposure forbids archives and disk reuse`). Launch a fresh sandbox on its already-pushed remote branch (or from scratch if nothing was pushed).
 - **Auto-nudge headless premature stops:** if `inspect` shows `settled == true && promptState == "finished"` and `pullRequests == []` (and the OpenBoard task is neither `blocked` nor `completed`), check `externalRef`:
   - For normal delivery sandboxes (`captain:<project>:t<id>`), nudge up to `max_nudges`:
+
     ```bash
     <armada-cli> prompt --org <org> --json <sid> -- "Your turn ended before opening a PR. Run all checks and review synchronously in the foreground (never wait on background tasks), commit, push your branch, open the PR referencing OpenBoard #<id>, and reply on OpenBoard."
     ```
@@ -155,7 +169,9 @@ Inspect active sandboxes using `bash "$SKILL_DIR/scripts/armada-modal.sh" ls-act
 - **Orphan & local-takeover cleanup:** stop any active `captain:*` sandbox whose PR already merged. **If you ever take over a ticket locally, immediately call `armada-modal.sh stop <sid> --org <org>` on the superseded sandbox.**
 
 ### 3. Open PRs (per project, filtered by `branch_prefix`)
+
 Query `gh pr list --repo <repo> --state open --limit 100 --json number,title,headRefName,headRefOid,mergeable,mergeStateStatus,reviewDecision,isDraft,body,labels,statusCheckRollup`:
+
 - **Release PRs** (`chore(release)`, `release-please`, `Version Packages`, `release` label): **ALWAYS HOLD** for explicit human approval. Ignore `release-please` cancelled first-runs.
 - **Non-Captain PRs** (teammates / Dependabot): ignore completely.
 - **Trigger `automations.after_pr[]`** (e.g., `morph-flash` security audit): run **once per PR head SHA and automation** for matching enabled automations. Check `.captain/state.json` `projects.<slug>.audited_pr_heads["<pr>:<automation_name>"] == "<headRefOid>"` before launching, and record the SHA immediately upon launch so it never re-fires on subsequent ticks for the same commit (and re-runs automatically if a new commit is pushed). If `blocking: true`, wait for a clean pass before merging; if `blocking: false`, surface any findings to the user / PR thread on wakeup.
@@ -167,11 +183,14 @@ Query `gh pr list --repo <repo> --state open --limit 100 --json number,title,hea
   - Under `auto-merge`: confirm `tier=core` PRs passed `ship-pr-dev`, a review bot, or an isolated read-only reviewer sandbox; squash-merge or enqueue in GitHub Merge Queue (one direct merge at a time).
 
 ### 4. Post-merge hygiene & periodic Challenger
+
 Immediately after every confirmed merge on project `<slug>`:
+
 1. Call `unwatch_pull_request` (if watching the PR via host PR tools).
 2. Stop the worker sandbox immediately: `bash "$SKILL_DIR/scripts/armada-modal.sh" stop <sid> --org <org>`.
 3. Confirm the OpenBoard task is `completed` (never leave merged tasks open in OpenBoard).
 4. Increment `.captain/state.json` (`projects.<slug>.merged_since_challenger += 1`, `total_merged_session += 1`):
+
    ```bash
    tmp="$(mktemp .captain/state.XXXXXX)"
    jq --arg p "<slug>" '
@@ -185,5 +204,6 @@ Immediately after every confirmed merge on project `<slug>`:
 8. Launch newly unblocked OpenBoard tasks to keep the fleet saturated (`4–5` active sandboxes up to `max_inflight` whenever ready disjoint tasks exist).
 
 ### 5. Post-deploy live check & wave complete
+
 - **Post-deploy live verification (whenever a release or deploy is triggered):** wait for CI/GHCR `publish` to complete before redeploying; verify the live deployment with **cold** real requests / E2E Tester Army and confirm newly shipped flags/profiles are active end-to-end (never declare victory on warm cache, mocks, or qualitative-only tables when metrics were requested).
 - **Wave complete:** confirm **0 merged OpenBoard tasks remain open**, prune any temporary local test Docker images (`docker rmi`), cancel the native scheduler / stop `watchdog.sh`, confirm zero stray Captain sandboxes via `armada-modal.sh ls-active --org <org>`, refresh `.captain/HANDOFF.md`, fold repeated `STOP` rules into repo lints/`AGENTS.md`, and send a concise summary with clickable PR links and measured before/after numbers where applicable.

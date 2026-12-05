@@ -21,23 +21,17 @@
       {
         "version": "2.2.1",
         "date": "2026-12-02",
-        "changes": [
-          "Replace model activation reporting with automatic Skillpack runtime collection."
-        ]
+        "changes": ["Replace model activation reporting with automatic Skillpack runtime collection."]
       },
       {
         "version": "2.2.0",
         "date": "2026-11-18",
-        "changes": [
-          "Update the bundled delegation workflow and checksum-pinned CLI to open-code-review v1.13.12."
-        ]
+        "changes": ["Update the bundled delegation workflow and checksum-pinned CLI to open-code-review v1.13.12."]
       },
       {
         "version": "2.1.1",
         "date": "2026-09-23",
-        "changes": [
-          "Replace model activation reporting with automatic Skillpack runtime collection."
-        ]
+        "changes": ["Replace model activation reporting with automatic Skillpack runtime collection."]
       },
       {
         "version": "2.1.0",
@@ -74,9 +68,7 @@
       {
         "version": "1.3.1",
         "date": "2026-08-20",
-        "changes": [
-          "Prevent the bundled PR-watch unit test from leaving Python bytecode caches in reviewed worktrees."
-        ]
+        "changes": ["Prevent the bundled PR-watch unit test from leaving Python bytecode caches in reviewed worktrees."]
       },
       {
         "version": "1.3.0",
@@ -92,23 +84,17 @@
       {
         "version": "1.2.1",
         "date": "2026-08-05",
-        "changes": [
-          "Add an atomic recurring PR-watch ledger with baseline, claim, release, and reviewed states."
-        ]
+        "changes": ["Add an atomic recurring PR-watch ledger with baseline, claim, release, and reviewed states."]
       },
       {
         "version": "1.2.0",
         "date": "2026-06-26",
-        "changes": [
-          "Add evidence-gated specialist review intelligence and expanded reviewer lenses."
-        ]
+        "changes": ["Add evidence-gated specialist review intelligence and expanded reviewer lenses."]
       },
       {
         "version": "1.0.0",
         "date": "2026-06-24",
-        "changes": [
-          "Initial isolated read-only review workflow."
-        ]
+        "changes": ["Initial isolated read-only review workflow."]
       }
     ]
   },

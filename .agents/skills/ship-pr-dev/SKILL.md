@@ -1,14 +1,15 @@
 ---
+
 name: ship-pr-dev
 description: "Ship PR: credit-aware autonomous pull request readiness workflow.
-  Use when the user asks to ship work, prepare a branch for review, create or
-  update a PR, make CI green, clean up a branch before PR, or produce a PR a
-  human can confidently merge. This skill may edit code, run checks, commit,
-  push, create/update a PR, and iterate on CI, but it keeps Git ownership in the
-  coordinator, delegates bounded work to cheaper host-native workers, uses
-  review-code-dev v2 (Alibaba OCR delegation) as the only independent read-only
-  review gate, waits for all visible latest-SHA CI to be green, runs
-  capture-learning-tools report-only, and never merges."
+Use when the user asks to ship work, prepare a branch for review, create or
+update a PR, make CI green, clean up a branch before PR, or produce a PR a
+human can confidently merge. This skill may edit code, run checks, commit,
+push, create/update a PR, and iterate on CI, but it keeps Git ownership in the
+coordinator, delegates bounded work to cheaper host-native workers, uses
+review-code-dev v2 (Alibaba OCR delegation) as the only independent read-only
+review gate, waits for all visible latest-SHA CI to be green, runs
+capture-learning-tools report-only, and never merges."
 metadata: {}
 allowed-tools: Bash Read Edit Write Glob Grep Agent
 ---
@@ -52,12 +53,12 @@ Load the installed `review-code-dev` skill and verify the v2 Alibaba contract be
 
 ### 0. Classify The Invocation
 
-| Cue | Mode | Exit target |
-| --- | --- | --- |
-| ship, create PR, merge-ready | `ship` | PR updated, all visible latest-SHA CI green |
-| prepare, cleanup before PR | `prepare` | coherent and verified local branch |
-| update PR, fix CI | `update-pr` | existing PR updated and latest-SHA CI green |
-| local only, do not push | `local-handoff` | verified local handoff, no remote mutation |
+| Cue                          | Mode            | Exit target                                 |
+| ---------------------------- | --------------- | ------------------------------------------- |
+| ship, create PR, merge-ready | `ship`          | PR updated, all visible latest-SHA CI green |
+| prepare, cleanup before PR   | `prepare`       | coherent and verified local branch          |
+| update PR, fix CI            | `update-pr`     | existing PR updated and latest-SHA CI green |
+| local only, do not push      | `local-handoff` | verified local handoff, no remote mutation  |
 
 Infer the base from the PR target, `origin/HEAD`, `origin/main`, then local `main`. Compare with `<base>...HEAD`. Stop outside a Git repository.
 
@@ -85,11 +86,11 @@ Classify the change before dispatch:
 
 Use `impact.agent_workflow` for paths under agent skill roots. Do not infer application backend or security risk solely from executable or security-named files inside `.agents/skills`, `.claude/skills`, or `.codex/skills`. Treat agent-only documentation/metadata as trivial and agent-only executable workflow changes as standard unless their actual authority or remote effects justify deep review.
 
-| Tier | Typical change | Delegation budget | Local target / reassessment checkpoint (CI excluded) |
-| --- | --- | --- | --- |
-| trivial | docs, metadata, obvious one-file edit | no implementation worker; one small isolated reviewer, no specialist board | 10 / 15 min |
-| standard | bounded feature/fix across a few files | at most 1 write worker and 1 isolated primary reviewer; no review subagents | 25 / 40 min |
-| deep | auth, billing, permissions, migration, public API, broad frontend flow, cross-module architecture | at most 1 write worker and 1 isolated primary reviewer with deeper cross-file analysis; no review subagents | 50 / 90 min |
+| Tier     | Typical change                                                                                    | Delegation budget                                                                                           | Local target / reassessment checkpoint (CI excluded) |
+| -------- | ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| trivial  | docs, metadata, obvious one-file edit                                                             | no implementation worker; one small isolated reviewer, no specialist board                                  | 10 / 15 min                                          |
+| standard | bounded feature/fix across a few files                                                            | at most 1 write worker and 1 isolated primary reviewer; no review subagents                                 | 25 / 40 min                                          |
+| deep     | auth, billing, permissions, migration, public API, broad frontend flow, cross-module architecture | at most 1 write worker and 1 isolated primary reviewer with deeper cross-file analysis; no review subagents | 50 / 90 min                                          |
 
 Do not spend a worker on repository discovery, deterministic checks, Git operations, CI polling, PR text, or a task the coordinator can complete in roughly one tool call. Use at most three concurrent read-only workers. Never launch two workers with the same review angle. At a checkpoint, explain what is consuming time, narrow or resume work when useful, and continue for as long as correctness requires. A time checkpoint is never a blocker and never justifies an incomplete handoff.
 

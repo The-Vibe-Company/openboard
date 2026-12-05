@@ -22,16 +22,12 @@
       {
         "version": "0.1.2",
         "date": "2026-12-02",
-        "changes": [
-          "Replace model activation reporting with automatic Skillpack runtime collection."
-        ]
+        "changes": ["Replace model activation reporting with automatic Skillpack runtime collection."]
       },
       {
         "version": "0.1.1",
         "date": "2026-11-30",
-        "changes": [
-          "Publish version 0.1.1."
-        ]
+        "changes": ["Publish version 0.1.1."]
       },
       {
         "version": "0.1.0",

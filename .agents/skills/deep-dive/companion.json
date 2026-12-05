@@ -22,9 +22,7 @@
       {
         "version": "0.1.2",
         "date": "2026-12-02",
-        "changes": [
-          "Replace model activation reporting with automatic Skillpack runtime collection."
-        ]
+        "changes": ["Replace model activation reporting with automatic Skillpack runtime collection."]
       },
       {
         "version": "0.1.1",
@@ -36,9 +34,7 @@
       {
         "version": "0.1.0",
         "date": "2026-11-26",
-        "changes": [
-          "Initial standalone release extracted from Captain's explore mode."
-        ]
+        "changes": ["Initial standalone release extracted from Captain's explore mode."]
       }
     ]
   },

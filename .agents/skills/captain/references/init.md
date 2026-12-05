@@ -15,6 +15,7 @@ Inspect everything yourself first, propose **one concrete plan**, confirm once, 
 2. **Armada `>= 14.x`, live model/Morph discovery & MCP preflight:**
    - `armada --version` — **must be `>= 14.x`** (older `3.x`/`10.x` lack `templates`, `--no-connections`, and current Modal receipts; if `< 14` or missing, set `defaults.armada.cli` to `npx -y @the-vibe-company/armada@latest`).
    - Query live org state, harnesses, models (including Morph custom models such as `morph-dsv41flash`, `morph-kimik31`), and per-model `modelLimits` / `maxAgents`:
+
      ```bash
      <armada-cli> org list
      <armada-cli> info --setup --org <org>
@@ -29,9 +30,11 @@ Inspect everything yourself first, propose **one concrete plan**, confirm once, 
      - `template list --json` → wraps **`.items[]`**
      - `account ls --json` → wraps **`.orgs[].credentials[]`**
    - **MCP connection preflight (prevents `409 conflict` on launch):**
+
      ```bash
      bash "$SKILL_DIR/scripts/armada-modal.sh" preflight-mcp --org <org>
      ```
+
      If any connection has `defaultForLaunch: true` and `status != "connected"` (e.g. `needs_reconnect`), flag it upfront: worker Launch Templates pin `"connections": []` by default, and any bare `armada new` must pass `--no-connections` (or explicit connected IDs only).
 
 3. **Git, GitHub App & per-project repo inspection (for every repo in `projects`):**
@@ -54,6 +57,7 @@ Inspect everything yourself first, propose **one concrete plan**, confirm once, 
 ## Step 2: Confirm once
 
 Summarize your findings concisely and confirm:
+
 - **Onboarding scope:** single-repo, multi-project workspace, adding a project to existing v3, or migrating v2 → v3 (preserving all existing settings).
 - **Per-project settings:** `repo`, `local_path`, detected `base_branch`, `topology`, `is_monorepo`, OpenBoard `channel` (create if missing), `area_labels`, `review_tool`, and `merge_mode`.
 - **OpenBoard worker auth:** `board_url`, scoped worker connection, `worker_profile_prefix` matching the connection's allowed profile glob (e.g. `worker*`, `codex*`, `claude*`), and `## OpenBoard` block for `AGENTS.md`/`CLAUDE.md` (standard vs compact).
@@ -66,11 +70,13 @@ Summarize your findings concisely and confirm:
 ## Step 3: Apply after confirmation
 
 ### 1. OpenBoard setup & `AGENTS.md`
+
 - Create missing channel(s) and verify/create a scoped worker connection. Keep connection secrets outside every repo (e.g. `~/.config/openboard/<conn>.secret`, mode `600`).
 - **Profile glob check:** confirm `defaults.openboard.worker_profile_prefix` matches the connection's allowed profile glob (e.g. `worker*`, `codex*`, `claude*`). Repo-prefixed names like `captain-<repo>-t<id>` **fail** if the connection restricts profiles to `worker*`.
 - Add `## OpenBoard` to each project's `AGENTS.md` / `CLAUDE.md`:
 
 **Standard (~680 B):**
+
 ```markdown
 ## OpenBoard
 
@@ -83,8 +89,10 @@ Summarize your findings concisely and confirm:
 ```
 
 **Compact (~440 B, for byte-budgeted `AGENTS.md`):**
+
 ```markdown
 ## OpenBoard
+
 Board: <BOARD_URL> · Tasks: `<channel>`
 Run `ob whoami`, `ob tasks claim <id>`, `ob read <id>`. Renew with `ob tasks renew <id>`.
 Post progress + PR URL with `ob reply <id> "<update>"`. Use `OpenBoard #<id>` in PR bodies (never `Closes #<id>`).
@@ -93,10 +101,13 @@ When verified, run `ob tasks complete <id> "<result>"` under the same profile. Z
 ```
 
 ### 2. Review workflow
+
 - Install `ship-pr-dev` if accepted (only after verifying `skillpack doctor` / no `.agents/skills/` symlink collision); otherwise keep the adopted workflow.
 
 ### 3. Hardened golden snapshot & `secret_scan` handling (per project)
+
 - **Upgrade-safe root + non-root `ob` install in `--init`:** Armada runs `--init` as `root` during snapshot build and may re-run it at sandbox boot as non-root `user`. Do **not** skip upgrades when an outdated `ob` is already present in the base image; install/upgrade with `chmod 0755` as root (attaching `OPENBOARD_INSTALL_DIR` to `sh`, NOT `curl`), and no-op cleanly when non-root finds `ob` on `PATH`:
+
   ```sh
   if [ "$(id -u)" -eq 0 ]; then
     curl -fsSL https://openboard.thevibecompany.co/install.sh | OPENBOARD_INSTALL_DIR=/usr/local/bin sh
@@ -114,29 +125,37 @@ When verified, run `ob tasks complete <id> "<result>"` under the same profile. Z
   2. **Legacy git history trip:** if an old git commit triggers `secret_scan`, configure the snapshot with `"history": "shallow"` (workers can run `git fetch --unshallow` later only if deep history is needed).
 - **macOS asset transfers:** whenever tarring local macOS files/assets into a sandbox, prefix `COPYFILE_DISABLE=1 tar ...` so `._*` AppleDouble files never pollute workspaces.
 - **Wait & pin `providerSnapshotId`:** `armada snapshot new ... --wait --json` can return while `state == "running"` (`phase: "secret_scan"`), and `armada snapshot show --build <jobId>` **rejects `--org`** (`invalid_config`). Always poll to terminal `succeeded`/`failed`, then verify the new `providerSnapshotId` (`expected_snapshot_id`) is active in `snapshot ls` before smoke-testing so rebuilds never race a stale golden:
+
   ```bash
   BUILD_OUT="$(bash "$SKILL_DIR/scripts/armada-modal.sh" wait-build <jobId> --timeout 600)"
   EXPECTED_SNAP_ID="$(printf '%s\n' "$BUILD_OUT" | jq -r '.providerSnapshotId // .snapshot.providerSnapshotId // empty')"
   <armada-cli> snapshot ls --provider modal --org <org> --json \
     | jq --arg id "$EXPECTED_SNAP_ID" '.[] | select(.providerSnapshotId == $id) | {id, name, providerSnapshotId}'
   ```
+
   Never resubmit a snapshot build while a job is still running.
 
 ### 4. Modal Vault + Semantic Worker Launch Templates (aligned with [config.md](config.md))
+
 `--secret` and `--variable` on `armada new` are Docker-only (`invalid_config` on Modal). Use Armada Vault + Launch Templates:
+
 1. **Inspect & reuse existing Vault items:** run `<armada-cli> api secrets/list '{"org":"<org>"}'` and `<armada-cli> api variables/list '{"org":"<org>"}'`. Reuse existing `OPENBOARD_SECRET` / `BOARD_URL` IDs & versions if already present and current.
 2. **Store `OPENBOARD_SECRET` via stdin (`-`)** (never in argv, logs, or git):
+
    ```bash
    jq -n --arg org "<org-uuid>" --arg name "OPENBOARD_SECRET" --arg val "$(cat ~/.config/openboard/<conn>.secret)" \
      '{org:$org, scope:"personal", name:$name, value:$val}' \
      | <armada-cli> api secrets/set -
    ```
-   *(Use `scope: "org"` only if you are an org admin sharing templates with teammates.)*
+
+   _(Use `scope: "org"` only if you are an org admin sharing templates with teammates.)_
 3. **Store `BOARD_URL`:**
+
    ```bash
    <armada-cli> api variables/set '{"org":"<org-uuid>","scope":"personal","name":"BOARD_URL","value":"https://<board-host>/api/<org>/<board>"}'
    ```
 4. **Create one Launch Template per worker profile in `workers` for each project** (e.g. `codex-backend`, `neon-fullstack`, `opus-design`, `morph-flash`), binding `goldenId`, `variables`, `secrets`, and `"connections": []`:
+
    ```bash
    jq -n \
      --arg org "<org-uuid>" --arg name "<slug>-<worker-key>" \
@@ -155,13 +174,16 @@ When verified, run `ob tasks complete <id> "<result>"` under the same profile. Z
        }
      }' | <armada-cli> api templates/create -
    ```
-   *(Include `modelAccount: {id, version}` when multiple accounts exist or when pinning a Morph account. On secret/variable rotation, publish a new template revision via `templates/publish`.)*
+
+   _(Include `modelAccount: {id, version}` when multiple accounts exist or when pinning a Morph account. On secret/variable rotation, publish a new template revision via `templates/publish`.)_
 5. **Verify template alignment** (zero split-brain with `workers` in `config.json`):
+
    ```bash
    <armada-cli> template get "<template-id-or-name>" --org "<org-uuid>" --json \
      | jq '{name: .item.name, harness: .revision.definition.harness, model: .revision.definition.model, variables: .revision.definition.variables, secrets: .revision.definition.secrets, connections: .revision.definition.connections}'
    ```
 6. **1-turn harness smoke test (NEVER `armada exec`):** Armada injects template secrets into the **agent harness process environment** (and auto-redacts them from logs), whereas `armada exec` runs in `execEnv` without harness secrets. Launch, inspect until `.settled == true`, verify `ob whoami && ob grants explain <channel>` in `events`, and stop immediately:
+
    ```bash
    LAUNCH_OUT="$(bash "$SKILL_DIR/scripts/armada-modal.sh" launch-template "<template-id-or-name>" \
      --org "<org-uuid>" --request-key "captain-smoke-$(date +%s)" --ttl 15m \
@@ -173,19 +195,22 @@ When verified, run `ob tasks complete <id> "<result>"` under the same profile. Z
    # Confirm `.settled == true` in inspect and `ob whoami` + `ob grants explain` in events, then stop:
    bash "$SKILL_DIR/scripts/armada-modal.sh" stop "$SID" --org "<org-uuid>"
    ```
-   *(Docker hosts can use the exact same Launch Template workflow, or direct `armada new --provider docker --variable BOARD_URL:<uuid>:<v> --secret OPENBOARD_SECRET:<uuid>:<v> --no-connections ...`.)*
+
+   _(Docker hosts can use the exact same Launch Template workflow, or direct `armada new --provider docker --variable BOARD_URL:<uuid>:<v> --secret OPENBOARD_SECRET:<uuid>:<v> --no-connections ...`.)_
 
 ### 5. Write v3 `.captain/config.json` & `.captain/.gitignore`
+
 - Write `.captain/config.json` following the full `schema_version: 3` contract in [config.md](config.md) (zero secrets):
   - `defaults`: `base_branch`, `branch_prefix`, `openboard` (`board_url`, `worker_profile_prefix`), `armada` (`cli`, `org`, `provider`, `connections: []`, `max_inflight`, `default_ttl`), `delivery`, `cadence`, `circuit_breakers`.
   - `projects.<slug>`: one entry per repo (`repo`, `local_path`, `base_branch`, `topology`, `is_monorepo`, `openboard.channel`, `openboard.area_labels`, `armada.snapshot`, `armada.templates` keyed identically to `workers`, and optional `delivery` overrides).
   - `workers`: semantic worker profiles (`harness`, `model`, `reasoning_effort`, `account_kind`, `cost_tier`, `max_inflight`, `when`, `fallback`).
   - `routing`: weighted `default`, ordered semantic `rules[]`, and `escalate_on_failure_to`.
   - `automations`: `after_pr[]`, `periodic[]`, `post_merge[]`.
-  - `autoresearch` *(optional)*: defaults (`default_exploration`, `default_deliverable`, `max_waves`, `plateau_waves`, `require_held_out`).
+  - `autoresearch` _(optional)_: defaults (`default_exploration`, `default_deliverable`, `max_waves`, `plateau_waves`, `require_held_out`).
 - Configure git ignores so runtime files never dirty commits:
   - **Local mode:** add `.captain/` to `.git/info/exclude`.
   - **Shared mode:** commit `.captain/config.json` and `.captain/.gitignore` containing:
+
     ```gitignore
     orch.log
     orch.log.*

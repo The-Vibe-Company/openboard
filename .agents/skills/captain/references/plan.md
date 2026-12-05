@@ -16,11 +16,12 @@ Keep `plan` in one clean context window until the OpenBoard tasks are created so
 ## Step 2: Grill consequential decisions
 
 Invoke **`grilling`** (or run frontier-round questions directly if `grilling` is not installed):
+
 1. State the decision branch and completion condition.
 2. Ask the unsettled frontier in numbered rounds with a recommended answer on every question (`❓ **Q1** ...` / `➡️ ...`).
 3. Stop once consequential choices are settled; record non-blocking assumptions explicitly.
 
-*(If the problem itself is still foggy or needs multi-angle SOTA research before grilling, invoke **`deep-dive`** first.)*
+_(If the problem itself is still foggy or needs multi-angle SOTA research before grilling, invoke **`deep-dive`** first.)_
 
 ---
 
@@ -49,13 +50,16 @@ Invoke **`grilling`** (or run frontier-round questions directly if `grilling` is
 
 ```markdown
 ## Goal
+
 <One concrete, observable outcome>
 
 ## Context & Decisions
+
 - <Settled decision from grilling>
 - <Cross-repo handoff dependency, if any: e.g. requires `api` PR for `contract-auth` merged first>
 
 ## Owned Scope
+
 - Project: `<project-slug>` (`<owner/repo>`)
 - Owned globs: `<glob1>`, `<glob2>`
 - Exclusive lane: `<none | migrations>`
@@ -63,6 +67,7 @@ Invoke **`grilling`** (or run frontier-round questions directly if `grilling` is
 - Repo guardrails: follow `AGENTS.md` (including any file-size / LOC budgets — do not invent stricter ad-hoc limits)
 
 ## Seams & Verification Plan
+
 - Public seam: `<CLI / HTTP route / UI route / API>`
 - Observable check (verify by using it): `<exact command or user flow + empty/error case>`
 - UI parity (required when `verify=ui`): verify section-by-section visual parity (run `aeom check` / compare against reference mockup if present) and attach final-SHA screenshots — green CI/Lighthouse alone is not proof no sections were deleted
@@ -72,6 +77,7 @@ Invoke **`grilling`** (or run frontier-round questions directly if `grilling` is
 - [ ] Tests and repo CI checks pass locally
 
 ## Worker Rules
+
 - Follow `## OpenBoard` (`ob whoami`, `ob tasks claim <id>`, `ob read <id>`, `ob tasks renew <id>`, `ob reply <id>`, `ob tasks complete <id>`).
 - Reference `OpenBoard #<id>` in the PR body (never `Closes #<id>`).
 - If blocked on a human decision or missing prerequisite, place the hold yourself (`ob tasks block <id> "<reason>" --kind awaiting_approval`) before ending with `BLOCKED:`.

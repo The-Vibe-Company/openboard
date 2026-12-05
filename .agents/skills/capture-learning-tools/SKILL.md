@@ -1,13 +1,14 @@
 ---
+
 name: capture-learning-tools
 description: "Turn technical conversations, bugs, CI failures, review comments,
-  and repeated agent mistakes into durable project improvements. Use when the
-  user asks what should be automated, documented, tested, added to
-  AGENTS.md/CLAUDE.md, wired into CI, or changed so the same issue does not
-  happen again. This skill is for both non-technical and technical users: it
-  explains the learning in plain English, inspects the repository, chooses the
-  right prevention layer, proposes changes first, and only edits project files
-  when explicitly asked."
+and repeated agent mistakes into durable project improvements. Use when the
+user asks what should be automated, documented, tested, added to
+AGENTS.md/CLAUDE.md, wired into CI, or changed so the same issue does not
+happen again. This skill is for both non-technical and technical users: it
+explains the learning in plain English, inspects the repository, chooses the
+right prevention layer, proposes changes first, and only edits project files
+when explicitly asked."
 metadata: {}
 allowed-tools: Bash Read Write Edit Grep Glob Agent
 ---
@@ -113,31 +114,39 @@ Use this output contract by default:
 # Engineering Learning Loop Review
 
 ## Plain-English Verdict
+
 <what should change and why, in non-technical language>
 
 ## Technical Diagnosis
+
 - Conversation signal:
 - Project gap:
 - Earlier detection point:
 - Best prevention layer:
 
 ## Recommended Changes
+
 | Priority | Destination | Change | Why | Cost |
-| --- | --- | --- | --- | --- |
+| -------- | ----------- | ------ | --- | ---- |
 
 ## Proposed Instruction Text
+
 <exact AGENTS.md/CLAUDE.md/rule text, or "None">
 
 ## Proposed Test Or CI
+
 <specific test/check/command and where it should run, or "None">
 
 ## Documentation Or Decision Record
+
 <doc/runbook/ADR/template update, or "None">
 
 ## Not Worth Automating
+
 <items deliberately left manual and why>
 
 ## Apply Plan
+
 1. <smallest safe patch step>
 2. <verification step>
 ```

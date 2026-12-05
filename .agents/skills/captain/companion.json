@@ -33,9 +33,7 @@
       {
         "version": "0.2.6",
         "date": "2026-12-05",
-        "changes": [
-          "Publish version 0.2.6."
-        ]
+        "changes": ["Publish version 0.2.6."]
       },
       {
         "version": "0.2.3",
@@ -61,9 +59,7 @@
       {
         "version": "0.2.0",
         "date": "2026-11-26",
-        "changes": [
-          "Slimmed architecture to zero-Python, extracted `deep-dive`, and declared Skillpack dependencies."
-        ]
+        "changes": ["Slimmed architecture to zero-Python, extracted `deep-dive`, and declared Skillpack dependencies."]
       }
     ]
   },
