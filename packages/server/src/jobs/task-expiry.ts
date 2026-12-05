@@ -6,5 +6,7 @@ export const taskExpiryJob: JobHandler = async (writer, { id }, now) => {
   if (position === null) throw new Error("invalid task expiry job");
   const root = await writer.taskRoot(position);
   const expiry = root && expireTask(writer.head, root, now);
-  if (expiry) await writer.append([expiry]);
+  if (!expiry) return false;
+  await writer.append([expiry]);
+  return true;
 };

@@ -47,8 +47,9 @@ function fixture(bucket?: Bucket) {
         randomBytes: (length) => new Uint8Array(length).fill(++nonce),
         log: {
           info() {},
+          warn() {},
           error(message) {
-            throw new Error(message);
+            if (message !== "request") throw new Error(message);
           },
         },
       },

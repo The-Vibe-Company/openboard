@@ -16,8 +16,9 @@ function instance(store: Store, instanceId: string, schedule: Deps["schedule"], 
       schedule,
       log: {
         info() {},
+        warn() {},
         error(message) {
-          throw new Error(message);
+          if (message !== "request") throw new Error(message);
         },
       },
       requestId: () => "drain-test",

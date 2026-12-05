@@ -37,12 +37,13 @@ export interface OAuthClient {
   readonly clientSecret: string;
 }
 
+export type LogFields = Readonly<Record<string, unknown>>;
+
 /** JSON lines on standard output (docs/codebase.md 5.4); `fields` never hold a body, text, token or secret. */
 export interface Logger {
-  /** One line per request and per job run. */
-  info(message: string, fields: Readonly<Record<string, unknown>>): void;
-  /** A bug reached an edge: logged with its stack, never with a body, text or secret. */
-  error(message: string, fields: Readonly<Record<string, unknown>>): void;
+  info(message: string, fields: LogFields): void;
+  warn(message: string, fields?: LogFields): void;
+  error(message: string, fields: LogFields): void;
 }
 
 /** Time, logging and anything else that varies per process comes from here, never from a global. */

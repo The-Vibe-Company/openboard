@@ -5,6 +5,7 @@ import {
   parseTail,
   webhookDeadDeliveryCutoff,
   webhookDeadDeliveryLimit,
+  webhookMaxAttempts,
   webhookOutcome,
   webhookRetryAt,
 } from "@openboard/core";
@@ -25,7 +26,7 @@ import { type SignedWebhookRequest, webhookRequest } from "../webhooks/request.t
 import { openWebhookSecret } from "../webhooks/secret-box.ts";
 import { sendWebhook } from "../webhooks/send.ts";
 import type { TargetConfig } from "../webhooks/target.ts";
-import type { ExternalBoardJobHandler } from "./registry.ts";
+import type { ExternalBoardJobHandler, JobResult } from "./registry.ts";
 
 const unreadableSecret = "signing_secret_undecryptable";
 
@@ -90,7 +91,7 @@ async function disableWebhook(
 
 async function checkDeadDeliveries(writer: BoardWriter, id: string, now: number) {
   const count = await writer.countRecentDeadWebhookDeliveries(id, webhookDeadDeliveryCutoff(now));
-  if (count > webhookDeadDeliveryLimit) await disableWebhook(writer, id, now, "dead_deliveries");
+  return count > webhookDeadDeliveryLimit && (await disableWebhook(writer, id, now, "dead_deliveries"));
 }
 
 async function creatorCan(writer: BoardWriter, { owner, workload }: WebhookRecord, config: ServerConfig): Promise<Can> {
@@ -113,7 +114,7 @@ async function authorizeDelivery(
   id: string,
   now: number,
   config: ServerConfig,
-): Promise<WebhookAttempt | null> {
+): Promise<WebhookAttempt | JobResult | null> {
   if (input.event === null) return input;
   const stored = input.record;
   const record = await writer.webhook(stored.webhook.id);
@@ -134,7 +135,16 @@ async function authorizeDelivery(
     await writer.finishWebhookAttempt(id, input.attempt, { state: "skipped", status: null, error: null, now });
     if (!manages) {
       const reason = unverifiable ? "creator_unverifiable" : "creator_access";
-      await disableWebhook(writer, record.webhook.id, now, reason);
+      if (await disableWebhook(writer, record.webhook.id, now, reason)) {
+        return {
+          worked: true,
+          level: "error",
+          outcome: "disabled",
+          status: null,
+          attempt: input.attempt,
+          error: reason,
+        };
+      }
     }
     return null;
   }
@@ -142,7 +152,17 @@ async function authorizeDelivery(
   return { ...input, secret, webhook: record.webhook, record: { ...record, directory } };
 }
 
-async function beginDelivery(writer: BoardWriter, job: Job, lease: JobLease, now: number) {
+interface PreparedDelivery {
+  readonly input: WebhookAttempt;
+  readonly id: string;
+}
+
+async function beginDelivery(
+  writer: BoardWriter,
+  job: Job,
+  lease: JobLease,
+  now: number,
+): Promise<PreparedDelivery | JobResult | null> {
   const payload = await writer.readJob(job.id, lease, now);
   if (typeof payload?.id !== "string") return null;
   const input = await writer.beginWebhookAttempt(payload.id, lease.instanceId, now, lease.claimedAt + JOB_LEASE_MS);
@@ -152,8 +172,16 @@ async function beginDelivery(writer: BoardWriter, job: Job, lease: JobLease, now
   }
   if (!input || "expiredWebhookId" in input) {
     await writer.takeJob(job.id, lease, now);
-    if (input) await checkDeadDeliveries(writer, input.expiredWebhookId, now);
-    return null;
+    if (!input) return null;
+    const disabled = await checkDeadDeliveries(writer, input.expiredWebhookId, now);
+    return {
+      worked: true,
+      level: "error",
+      outcome: disabled ? "disabled" : "dead",
+      status: null,
+      attempt: webhookMaxAttempts,
+      error: "unreachable",
+    };
   }
   return { input, id: payload.id };
 }
@@ -165,8 +193,10 @@ export function webhookJob(config: ServerConfig, deps: Deps): ExternalBoardJobHa
       const identity = await board.identity();
       const prepared = await board.write((writer) => beginDelivery(writer, job, lease, deps.now()));
       if (!prepared) return false;
+      if ("worked" in prepared) return prepared;
       const { input, id } = prepared;
       let authorizedTransport: WebhookRecord | undefined;
+      let authorization: ReturnType<typeof authorizeDelivery> | undefined;
       const {
         status,
         error: transportError,
@@ -177,14 +207,15 @@ export function webhookJob(config: ServerConfig, deps: Deps): ExternalBoardJobHa
         deps,
         async (signal) => {
           // DNS and a refused address can yield to a revoke or pause. Check before each transport start.
-          const authorized = await board.write(async (writer) => {
+          authorization = board.write(async (writer) => {
             if (signal.aborted || !(await writer.readJob(job.id, lease, deps.now()))) return null;
             const now = deps.now();
             const authorized = await authorizeDelivery(writer, input, id, now, config);
-            if (!authorized) await writer.takeJob(job.id, lease, now);
+            if (!authorized || "worked" in authorized) await writer.takeJob(job.id, lease, now);
             return authorized;
           });
-          if (!authorized) return { error: "delivery_skipped" };
+          const authorized = await authorization;
+          if (!authorized || "worked" in authorized) return { error: "delivery_skipped" };
           authorizedTransport = authorized.record;
           if (authorized.webhook.url !== input.webhook.url) return { error: "request_failed" };
           return prepareWebhook(config, authorized.record, authorized.secret, (credentials) =>
@@ -193,47 +224,83 @@ export function webhookJob(config: ServerConfig, deps: Deps): ExternalBoardJobHa
         },
         leaseUntil - deps.now(),
       );
+      // A transport timeout can race a database write that has already begun. Report a committed disable.
+      const lastAuthorization = await authorization?.catch(() => null);
+      if (lastAuthorization && "worked" in lastAuthorization) return lastAuthorization;
       if (transportError === "delivery_skipped") return false;
-      return board.write(async (writer) => {
-        const now = deps.now();
-        const taken = await writer.takeJob(job.id, lease, now);
-        let error = transportError;
-        if (taken && !authorizedTransport) {
-          // DNS can time out before preparation. Still check access and the current credentials under the lease.
-          const authorized = await authorizeDelivery(writer, input, id, now, config);
-          if (!authorized) return false;
-          if (config.secretKey && !readCredentials(config.secretKey, authorized.record, authorized.secret)) {
-            error = unreadableSecret;
-            authorizedTransport = authorized.record;
-          }
-        }
-        const nextAt =
-          input.event === null ? null : webhookRetryAt({ status, error, retryAfter, attempt: input.attempt, now });
-        const { state, gone } = webhookOutcome(status);
-        const result = { status, error, now };
-        if (nextAt === null) {
-          // A pause can remove this job during the send. Keep a terminal result for the same attempt,
-          // while requiring a live lease to change the subscription or to schedule a retry.
-          const terminal = error === "timeout" ? "dead" : state;
-          const settled = await writer.finishWebhookAttempt(id, input.attempt, {
-            ...result,
-            state: terminal,
-            ...(!taken && { revokedLease: { jobId: job.id, instanceId: lease.instanceId } }),
-          });
-          if (settled && taken && terminal === "dead" && input.event !== null) {
-            const webhookId = input.record.webhook.id;
-            const reason = error === unreadableSecret ? "secret_unreadable" : gone ? "gone" : null;
-            const paused =
-              reason && (await disableWebhook(writer, webhookId, now, reason, authorizedTransport ?? input.record));
-            if (!paused) await checkDeadDeliveries(writer, webhookId, now);
-          }
-          return settled;
-        }
-        if (!taken) return false;
-        await writer.finishWebhookAttempt(id, input.attempt, { ...result, state: "pending", nextAt });
-        await writer.enqueue(WEBHOOK_DELIVERY_JOB, nextAt, { id });
-        return true;
-      });
+      return board.write((writer) =>
+        settleDelivery(
+          writer,
+          prepared,
+          job,
+          lease,
+          config,
+          deps.now(),
+          { status, transportError, retryAfter },
+          authorizedTransport,
+        ),
+      );
     },
   };
+}
+
+async function settleDelivery(
+  writer: BoardWriter,
+  { input, id }: PreparedDelivery,
+  job: Job,
+  lease: JobLease,
+  config: ServerConfig,
+  now: number,
+  {
+    status,
+    transportError,
+    retryAfter,
+  }: { status: number | null; transportError: string | null; retryAfter: string | null },
+  authorizedTransport?: WebhookRecord,
+): Promise<JobResult | false> {
+  const taken = await writer.takeJob(job.id, lease, now);
+  const { attempt } = input;
+  let error = transportError;
+  if (taken && !authorizedTransport) {
+    // DNS can time out before preparation. Still check access and the current credentials under the lease.
+    const authorized = await authorizeDelivery(writer, input, id, now, config);
+    if (!authorized) return false;
+    if ("worked" in authorized) return authorized;
+    if (config.secretKey && !readCredentials(config.secretKey, authorized.record, authorized.secret)) {
+      error = unreadableSecret;
+      authorizedTransport = authorized.record;
+    }
+  }
+  const nextAt = input.event === null ? null : webhookRetryAt({ status, error, retryAfter, attempt, now });
+  const result = { status, error, now };
+  const fields = { worked: true, status, attempt, error } as const;
+  if (nextAt !== null) {
+    if (!taken) return false;
+    await writer.finishWebhookAttempt(id, attempt, { ...result, state: "pending", nextAt });
+    await writer.enqueue(WEBHOOK_DELIVERY_JOB, nextAt, { id });
+    return { ...fields, level: "warn", outcome: "retry", retry: true };
+  }
+
+  // A pause can remove this job during the send. Keep a terminal result for the same attempt,
+  // while requiring a live lease to change the subscription or to schedule a retry.
+  const { state, gone } = webhookOutcome(status);
+  const terminal = error === "timeout" ? "dead" : state;
+  const settled = await writer.finishWebhookAttempt(id, attempt, {
+    ...result,
+    state: terminal,
+    ...(!taken && { revokedLease: { jobId: job.id, instanceId: lease.instanceId } }),
+  });
+  if (!settled) return false;
+  if (terminal === "done") return { ...fields, outcome: "done" };
+
+  let disabled = false;
+  if (taken && input.event !== null) {
+    const webhookId = input.record.webhook.id;
+    const reason = error === unreadableSecret ? "secret_unreadable" : gone ? "gone" : null;
+    disabled =
+      (reason !== null &&
+        (await disableWebhook(writer, webhookId, now, reason, authorizedTransport ?? input.record))) ||
+      (await checkDeadDeliveries(writer, webhookId, now));
+  }
+  return { ...fields, level: "error", outcome: disabled ? "disabled" : "dead", retry: false };
 }

@@ -53,7 +53,7 @@ function setup(now: () => number, webhookFetch: (request: Request) => Promise<Re
       now,
       requestId: () => `req-${++requests}`,
       randomBytes: (length) => new Uint8Array(length).fill(++drawn),
-      log: { info: () => {}, error: () => {} },
+      log: { info: () => {}, warn: () => {}, error: () => {} },
       schedule: () => () => {},
       webhookFetch,
     },

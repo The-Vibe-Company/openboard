@@ -44,7 +44,7 @@ function start(options: { signup?: "open" | "closed"; clock?: { now: number }; g
     now: () => clock.now,
     requestId: () => "req-1",
     randomBytes,
-    log: { info() {}, error() {} },
+    log: { info() {}, warn() {}, error() {} },
   };
   app = createCluster(config, { store: openStore(() => clock.now) }, { ...deps, fetch: github.fetch });
   return { app, github };

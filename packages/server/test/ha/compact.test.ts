@@ -120,6 +120,7 @@ function runner(
       randomBytes: (length) => new Uint8Array(length),
       log: {
         info() {},
+        warn() {},
         error(message) {
           throw new Error(message);
         },

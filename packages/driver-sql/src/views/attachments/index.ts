@@ -135,16 +135,15 @@ export function attachmentWrites(
         const queue = jobWriter(tx, dialect, keys, () => {});
         const payload = await queue.takeJob(jobId, lease, now);
         if (!payload) return false;
-        if (payload.backfill === true) {
-          await backfillAttachments(tx, dialect, keys, queue, now);
-        } else if (dialect.name === "sqlite" && typeof payload.sha256 === "string") {
+        if (payload.backfill === true) return backfillAttachments(tx, dialect, keys, queue, now);
+        if (dialect.name === "sqlite" && typeof payload.sha256 === "string") {
           const key = { orgId: keys.orgId, sha256: payload.sha256 };
-          if (!(await blobReferenced(tx, dialect, key))) await blobs(tx).delete(key);
-        } else {
-          if (typeof payload.id !== "string") throw new Error("invalid blob GC job");
-          await expireAttachment(tx, dialect, keys, blobs, queue, payload.id, now);
+          if (await blobReferenced(tx, dialect, key)) return false;
+          await blobs(tx).delete(key);
+          return true;
         }
-        return true;
+        if (typeof payload.id !== "string") throw new Error("invalid blob GC job");
+        return expireAttachment(tx, dialect, keys, blobs, queue, payload.id, now);
       });
     },
   };
@@ -165,6 +164,7 @@ async function backfillAttachments(
     await queue.enqueue(BLOB_GC_JOB, Number(upload.at) + attachmentLifetime, { id: String(upload.id) });
   }
   if (uploads.length === backfillBatchSize) await queue.enqueue(BLOB_GC_JOB, now, { backfill: true });
+  return uploads.length > 0;
 }
 
 async function expireAttachment(
@@ -181,13 +181,14 @@ async function expireAttachment(
     id,
     cutoff: now - attachmentLifetime,
   });
-  if (!deleted) return;
+  if (!deleted) return false;
   const key = { orgId: keys.orgId, sha256: String(deleted.sha256) };
-  if (await blobReferenced(tx, dialect, key)) return;
+  if (await blobReferenced(tx, dialect, key)) return true;
   await query(tx, dialect, attachmentStatements.adjustStoredAttachmentBytes, { ...keys, size: -Number(deleted.size) });
   // Commit the row deletion before unlinking a SQLite file. On crash, this job can retry safely.
   if (dialect.name === "sqlite") await queue.enqueue(BLOB_GC_JOB, now, { sha256: key.sha256 });
   else await blobs(tx).delete(key);
+  return true;
 }
 
 export async function foldAttachments(

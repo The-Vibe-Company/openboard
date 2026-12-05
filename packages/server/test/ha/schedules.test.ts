@@ -98,6 +98,7 @@ function fixture(race = false) {
         randomBytes: (size) => new Uint8Array(size).fill(++random),
         log: {
           info() {},
+          warn() {},
           error(message) {
             errors.push(message);
           },

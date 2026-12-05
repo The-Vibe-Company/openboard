@@ -67,7 +67,9 @@ async function canSend(writer: BoardWriter, post: ScheduledPost) {
 async function cancel(writer: BoardWriter, post: ScheduledPost, now: number, reason: ScheduleCancellation["reason"]) {
   const { schedule } = post;
   const { event } = decideCancelSchedule(schedule, { head: writer.head, now, by: schedule.by });
-  if (event) await writer.append([{ ...event, payload: { ...event.payload, canceled: { by: schedule.by, reason } } }]);
+  if (!event) return false;
+  await writer.append([{ ...event, payload: { ...event.payload, canceled: { by: schedule.by, reason } } }]);
+  return true;
 }
 
 export const scheduleSendJob: JobHandler = async (writer, { id, n }, now) => {
@@ -76,12 +78,12 @@ export const scheduleSendJob: JobHandler = async (writer, { id, n }, now) => {
 
   // Lease consumption, slot re-check, posting and scheduling the next wakeup share the board write.
   const post = await writer.scheduledPost(position);
-  if (!post || post.schedule.sent !== n || post.nextAt > now) return;
+  if (!post || post.schedule.sent !== n || post.nextAt > now) return false;
 
   const expired = decideScheduleExpiry(post, writer.head, now);
   if (expired) {
     await writer.append([expired]);
-    return;
+    return true;
   }
 
   const rootId = post.schedule.re === null ? null : parseId(post.schedule.re);
@@ -92,4 +94,5 @@ export const scheduleSendJob: JobHandler = async (writer, { id, n }, now) => {
   const target = root && rootId !== null ? { id: rootId, thread: rootId, channel: root.channel } : null;
   const { events } = decideScheduledPost(post, { head: writer.head, target }, now);
   await writer.append(events);
+  return events.length > 0;
 };

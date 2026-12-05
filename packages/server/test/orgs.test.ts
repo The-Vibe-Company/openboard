@@ -35,7 +35,7 @@ async function start(people: string[], mode: "local" | "hosted" = "local") {
     now: () => NOW,
     requestId: () => "req-1",
     randomBytes,
-    log: { info() {}, error() {} },
+    log: { info() {}, warn() {}, error() {} },
   };
   app = createCluster(config, { store }, deps);
   const at = (index: number): Person => {

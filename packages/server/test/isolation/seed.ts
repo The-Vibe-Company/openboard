@@ -294,7 +294,7 @@ export async function seed(
       now: () => NOW,
       requestId: () => "req-1",
       randomBytes,
-      log: { info() {}, error() {} },
+      log: { info() {}, warn() {}, error() {} },
     },
   );
   const send: Send = (method, path, headers, body) => {

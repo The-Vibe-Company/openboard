@@ -12,7 +12,7 @@ function fixture(read: (issuer: string) => Promise<null>) {
   const verifier = oidcVerifier(
     {
       now: () => now,
-      log: { info() {}, error() {} },
+      log: { info() {}, warn() {}, error() {} },
       residentBytes: () => 0,
       requestId: () => "test-request",
       schedule: () => () => {},

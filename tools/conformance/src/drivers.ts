@@ -36,6 +36,7 @@ async function bootApp(publicUrl: string, backend: Backend) {
   const log = {
     /** Request lines stay quiet here: the bench measures requests and conformance prints its own report. */
     info: () => {},
+    warn: () => {},
     error: (message: string, fields: object) => process.stderr.write(`${JSON.stringify({ message, ...fields })}\n`),
   };
   const hosted = "databaseUrl" in backend;

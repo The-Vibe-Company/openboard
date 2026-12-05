@@ -43,7 +43,9 @@ async function codeOf(response: Response): Promise<[number, string]> {
 
 test("POST /x/connections/claim trades a connection's secret for an agent token pinned to the profile", async () => {
   const logged: unknown[] = [];
-  app = makeApp({ log: { info: (_, fields) => logged.push(fields), error: (_, fields) => logged.push(fields) } });
+  app = makeApp({
+    log: { info: (_, fields) => logged.push(fields), warn: () => {}, error: (_, fields) => logged.push(fields) },
+  });
   const secret = await connect(app);
   const response = await as(app, secret, "POST", "/x/connections/claim", '{"profile":"fixer-2"}');
   expect(response.status).toBe(200);

@@ -56,7 +56,7 @@ test.each(["/api", "/api/messages/10", "/api/tasks/main", "/api/x/main"])(
         requestId: () => "req-1",
         schedule: unexpectedTimer,
         randomBytes: (length) => new Uint8Array(length),
-        log: { info: () => {}, error: () => {} },
+        log: { info: () => {}, warn: () => {}, error: () => {} },
       },
     );
     const response = await app.fetch(new Request(`${PUBLIC_URL}${path}`));

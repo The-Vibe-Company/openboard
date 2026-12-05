@@ -36,7 +36,7 @@ async function start() {
     now: () => clock.now,
     requestId: () => "req-1",
     randomBytes,
-    log: { info() {}, error() {} },
+    log: { info() {}, warn() {}, error() {} },
   };
   app = createCluster(config, { store }, deps);
   const cookie = `__Host-ob_session=${value}`;

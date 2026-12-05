@@ -68,6 +68,7 @@ function runner(
       requestId: () => instanceId,
       randomBytes: (size) => new Uint8Array(size),
       log: {
+        warn() {},
         info(message, fields) {
           if (message === "job completed" && fields.kind === PURGE_ORG_JOB) completed.push(instanceId);
         },

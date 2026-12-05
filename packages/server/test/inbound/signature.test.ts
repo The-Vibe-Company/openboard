@@ -66,7 +66,7 @@ function withApp(
     const lines: string[] = [];
     const log = (message: string, fields?: object) => lines.push(JSON.stringify({ message, fields }));
     const store = openStore(() => NOW);
-    const app = makeApp({ store, secretKey: key, log: { info: log, error: log } });
+    const app = makeApp({ store, secretKey: key, log: { info: log, warn: log, error: log } });
     try {
       await run(app, store, lines);
     } finally {

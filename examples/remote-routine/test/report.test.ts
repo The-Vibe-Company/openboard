@@ -28,7 +28,7 @@ function setup() {
       now,
       requestId: () => `req-${++requests}`,
       randomBytes: (length) => new Uint8Array(length).fill(++drawn),
-      log: { info: () => {}, error: () => {} },
+      log: { info: () => {}, warn: () => {}, error: () => {} },
       schedule: () => () => {},
     },
   );

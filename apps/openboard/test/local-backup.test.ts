@@ -85,6 +85,7 @@ async function startBoard(dir: string, enabled: boolean, loseUploadResponse = fa
     deps: {
       ...clock,
       log: {
+        warn() {},
         info: (message) => {
           messages.push(message);
         },

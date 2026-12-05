@@ -70,6 +70,7 @@ export async function startBoard(dir: string) {
       ...clock,
       log: {
         info() {},
+        warn() {},
         error: (message) => {
           errors.push(message);
         },

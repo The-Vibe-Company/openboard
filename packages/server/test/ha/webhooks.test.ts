@@ -51,7 +51,7 @@ function instance(
       randomBytes,
       requestId: () => `${instanceId}-${++request}`,
       schedule: () => () => {},
-      log: { info() {}, error },
+      log: { info() {}, warn() {}, error },
       resolveHost: async () => ["8.8.8.8"],
       webhookFetch,
     },

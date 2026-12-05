@@ -44,6 +44,7 @@ function app(store: Store, instanceId: string, clock: ReturnType<typeof fakeCloc
       schedule: clock.schedule,
       log: {
         info() {},
+        warn() {},
         error(message) {
           throw new Error(message);
         },
