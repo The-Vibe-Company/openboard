@@ -15,6 +15,7 @@ import { readCache } from "./cache.ts";
 import { BoardError, ResponseError } from "./errors.ts";
 import { addFacades } from "./facades.ts";
 import { canReplay, isTransient, type RetryDeps, retryDelayMs, sleep } from "./retry.ts";
+import { boardRoot, checkWebPagePrefix, mediaTypeOf, startsWithHtml, WebPageError } from "./web-page.ts";
 
 type Contracted = (typeof operations)[number];
 
@@ -144,13 +145,16 @@ function errorFields(value: unknown): Record<string, unknown> {
 /** The board's answer, or its error envelope thrown as a `BoardError`. */
 export async function answerOf(
   response: Response,
+  root: URL | undefined,
   responseType?: Operation["responseType"],
   now = Date.now,
   received?: (json: string) => void,
 ): Promise<unknown> {
+  const mediaType = root || responseType !== undefined ? mediaTypeOf(response) : undefined;
+  if (root && mediaType === "text/html") throw new WebPageError(response, now, root);
   if (response.ok && responseType !== undefined) {
+    if (root) await checkWebPagePrefix(response, now, root);
     if (responseType === "application/octet-stream") return response;
-    const mediaType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
     if (mediaType !== responseType)
       throw new ResponseError(response, now, "remote_error", `the board did not answer with ${responseType}`);
     if (responseType === "application/gzip") {
@@ -173,6 +177,7 @@ export async function answerOf(
     parsed = JSON.parse(text);
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
+    if (root && startsWithHtml(text)) throw new WebPageError(response, now, root);
     throw new ResponseError(
       response,
       now,
@@ -207,7 +212,7 @@ export async function reach(send: (request: Request) => Promise<Response>, reque
   }
 }
 
-function operationCaller(options: ClientOptions, send: NonNullable<ClientOptions["fetch"]>) {
+function operationCaller(options: ClientOptions, send: NonNullable<ClientOptions["fetch"]>, root: URL | undefined) {
   const cache = readCache();
   const { now = Date.now, random = Math.random, sleep: pause = sleep } = options.retry ?? {};
   return async (
@@ -231,6 +236,7 @@ function operationCaller(options: ClientOptions, send: NonNullable<ClientOptions
         }
         return await answerOf(
           response,
+          root,
           operation.responseType,
           now,
           cacheable && !response.redirected ? (json) => cache.save(request.url, response, json) : undefined,
@@ -255,10 +261,10 @@ function operationCaller(options: ClientOptions, send: NonNullable<ClientOptions
 
 /** Construct a typed client with an isolated conditional read cache. */
 export function createClient({ url, token, csrf, profile, fetch: fetcher, retry }: ClientOptions): BoardClient {
-  if (!URL.canParse(url)) throw new TypeError(`not a board URL: ${url}`);
+  const root = boardRoot(url);
   const send = fetcher ?? ((request: Request) => fetch(request));
   const options = { url, token, csrf, profile, fetch: send, retry };
-  const call = operationCaller(options, send);
+  const call = operationCaller(options, send, root);
   const methods = operations.map((operation) => {
     if ("binary" in operation.input)
       return [
@@ -268,7 +274,8 @@ export function createClient({ url, token, csrf, profile, fetch: fetcher, retry 
             send,
             requestOf(operation, {}, options, request.signal, undefined, { bytes, ...request }),
           );
-          return ((await answerOf(response, undefined, options.retry?.now)) as { attachment: Attachment }).attachment;
+          return ((await answerOf(response, root, undefined, options.retry?.now)) as { attachment: Attachment })
+            .attachment;
         },
       ];
     if (operation.responseType === "application/octet-stream")

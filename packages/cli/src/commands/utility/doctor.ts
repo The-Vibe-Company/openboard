@@ -82,6 +82,18 @@ async function readiness(url: URL, send: (request: Request) => Promise<Response>
   }
 }
 
+async function rootWebPage(url: URL, send: (request: Request) => Promise<Response>): Promise<Check | undefined> {
+  if (url.pathname !== "/") return;
+  const { createClient, WebPageError } = await import("@the-vibe-company/openboard");
+  try {
+    await createClient({ url: url.href, fetch: send }).discoverBoard({}, { retry: false });
+  } catch (error) {
+    if (error instanceof WebPageError) {
+      return { name: "Board URL", state: "failed", detail: error.message, next: error.hint };
+    }
+  }
+}
+
 async function authentication(
   url: URL,
   token: string | undefined,
@@ -90,13 +102,14 @@ async function authentication(
 ): Promise<Check> {
   const name = "Authentication";
   if (!token) return { name, state: "skipped", detail: "no credentials", next: credentialHint };
-  const { createClient, BoardError } = await import("@the-vibe-company/openboard");
+  const { createClient, BoardError, WebPageError } = await import("@the-vibe-company/openboard");
   try {
     const me = await createClient({ url: url.href, token, profile, fetch: send }).getMe({});
     const principal = me.handle || me.name || me.actor;
     if (!principal) return { name, state: "failed", detail: "whoami returned no principal" };
     return { name, state: "ok", detail: `signed in as ${principal}` };
   } catch (error) {
+    if (error instanceof WebPageError) return { name, state: "failed", detail: error.message, next: error.hint };
     if (error instanceof BoardError && (error.status === 401 || error.status === 403)) {
       const command = token.startsWith("obt_") ? "ob connect <board-url> --as <name>" : "ob login <origin>";
       return {
@@ -130,12 +143,13 @@ export async function doctor(ctx: StandaloneContext): Promise<number> {
   if (valid) {
     const send = (request: Request) =>
       (options.fetch ?? fetch)(new Request(request, { signal: (options.timeoutSignal ?? AbortSignal.timeout)(5000) }));
-    const ready = await readiness(url, send, options.now ?? Date.now);
+    const [ready, webPage] = await Promise.all([readiness(url, send, options.now ?? Date.now), rootWebPage(url, send)]);
+    checks.push(ready);
     checks.push(
-      ready,
-      ready.status !== undefined
-        ? await authentication(url, config.token, profile, send)
-        : { name: "Authentication", state: "skipped", detail: "server unreachable" },
+      webPage ??
+        (ready.status !== undefined
+          ? await authentication(url, config.token, profile, send)
+          : { name: "Authentication", state: "skipped", detail: "server unreachable" }),
     );
   } else {
     checks.push({

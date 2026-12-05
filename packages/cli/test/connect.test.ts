@@ -164,3 +164,27 @@ test.each([
     expect(readFileSync(path, "utf8")).toBe(saved);
   }),
 );
+
+test("connect preserves the root web page hint without echoing a reflected credential", () =>
+  setup(async (home) => {
+    const origin = "http://127.0.0.1:8787";
+    const { output, err } = capture();
+    const code = await runCli(
+      ["connect", origin, "--as", profile, "--json"],
+      { HOME: home },
+      {
+        output,
+        readStdin: () => secret,
+        fetch: async () => new Response(`<html>${secret}</html>`),
+      },
+    );
+    expect(code).toBe(1);
+    expect(err.map((line) => JSON.parse(line))).toEqual([
+      {
+        status: 200,
+        reason: "remote_error",
+        message: `${origin} answered with a web page, not a board's API.`,
+        hint: `Use ${origin}/api/local/main (or ${origin}/api), where ob serve answers.`,
+      },
+    ]);
+  }));

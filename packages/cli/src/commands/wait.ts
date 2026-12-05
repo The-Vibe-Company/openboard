@@ -60,10 +60,11 @@ async function waitForEvent(
     try {
       result = await request;
     } catch (error) {
-      const { BoardError } = await import("@the-vibe-company/openboard");
+      const { BoardError, WebPageError } = await import("@the-vibe-company/openboard");
       if (signal.aborted && deadlineAbort(error, signal, BoardError)) {
         break;
       }
+      if (error instanceof WebPageError) throw error;
       const failure = transientFailure(error, BoardError);
       if (!failure) throw error;
       outage = failure;

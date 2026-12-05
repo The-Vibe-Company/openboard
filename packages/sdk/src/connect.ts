@@ -1,6 +1,7 @@
 import type { claimConnection, InputOf, OutputOf } from "@openboard/contract";
 import { type BoardClient, type Client, type ClientOptions, createClient } from "./client.ts";
 import { BoardError, ResponseError } from "./errors.ts";
+import { boardRoot, checkWebPagePrefix, WebPageError } from "./web-page.ts";
 
 type ClaimOptions = Omit<InputOf<typeof claimConnection>, "profile"> & {
   readonly secret: string;
@@ -65,17 +66,13 @@ function unauthorized() {
 }
 
 /** A gateway may reject a rotation without the board's JSON error envelope. */
-async function sendRotation(send: Send, request: Request): Promise<Response> {
+async function sendRotation(send: Send, request: Request, root: URL | undefined, now: () => number): Promise<Response> {
   const response = await send(request);
-  if (response.status === 401) {
-    await response.body?.cancel();
-    throw unauthorized();
-  }
-  if ([502, 503, 504].includes(response.status)) {
-    await response.body?.cancel();
-    throw new BoardError("unavailable", "the board could not refresh the agent credential");
-  }
-  return response;
+  if (![401, 502, 503, 504].includes(response.status)) return response;
+  if (root) await checkWebPagePrefix(response, now, root);
+  await response.body?.cancel();
+  if (response.status === 401) throw unauthorized();
+  throw new BoardError("unavailable", "the board could not refresh the agent credential");
 }
 
 /** The caller may stop waiting without aborting a credential rotation shared by other calls. */
@@ -110,6 +107,7 @@ function rotatingCredential(
   now: () => number,
   schedule: NonNullable<ClaimOptions["schedule"]>,
 ) {
+  const root = boardRoot(url);
   let current = initial;
   let pending: Promise<ClaimResult> | undefined;
   let lastAttempt: Promise<ClaimResult> | undefined;
@@ -141,7 +139,7 @@ function rotatingCredential(
 
   function rotate(): Promise<ClaimResult> {
     if (pending) return pending;
-    pending = createClient({ url, token: current.token, fetch: (request) => sendRotation(send, request) })
+    pending = createClient({ url, token: current.token, fetch: (request) => sendRotation(send, request, root, now) })
       .refreshAgentToken({})
       .then((result) => {
         current = credentialOf(result);
@@ -176,11 +174,6 @@ function rotatingCredential(
   return { rotate, snapshot };
 }
 
-function sendWith(send: Send, request: Request, token: string) {
-  request.headers.set("authorization", `Bearer ${token}`);
-  return send(request);
-}
-
 function managedClient(
   url: string,
   send: Send,
@@ -190,6 +183,13 @@ function managedClient(
   retry?: ClientOptions["retry"],
 ): BoardClient {
   const tokens = rotatingCredential(url, send, credential, now, schedule);
+  const root = boardRoot(url);
+  async function sendWithToken(request: Request, token: string) {
+    request.headers.set("authorization", `Bearer ${token}`);
+    const response = await send(request);
+    if (root && response.status === 401) await checkWebPagePrefix(response, now, root);
+    return response;
+  }
   const client = createClient({
     url,
     // The generated client marks the requests that accept board authentication.
@@ -198,11 +198,11 @@ function managedClient(
     fetch: async (request) => {
       if (!request.headers.has("authorization")) return send(request);
       const attempt = tokens.snapshot();
-      const response = await sendWith(send, request.clone(), attempt.token);
+      const response = await sendWithToken(request.clone(), attempt.token);
       if (response.status !== 401) return response;
       await response.body?.cancel();
       const token = await attempt.recover(request.signal);
-      const retried = await sendWith(send, request, token);
+      const retried = await sendWithToken(request, token);
       if (retried.status !== 401) return retried;
       await retried.body?.cancel();
       throw unauthorized();
@@ -232,6 +232,7 @@ export async function openboard(options: OpenBoardOptions): Promise<BoardClient>
   const claim = await createClient({ url, token: secret, fetch: send, retry: options.retry })
     .claimConnection({ profile, can, ttl, idempotencyKey })
     .catch((error: unknown) => {
+      if (error instanceof WebPageError) throw error;
       // The server or transport may echo the secret in any part of its error.
       const redacted = new BoardError(
         error instanceof BoardError ? error.code : "remote_error",

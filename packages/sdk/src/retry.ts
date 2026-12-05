@@ -1,5 +1,6 @@
 import type { Operation } from "@openboard/contract";
 import { BoardError, ResponseError } from "./errors.ts";
+import { WebPageError } from "./web-page.ts";
 
 export interface RetryDeps {
   readonly now?: () => number;
@@ -8,6 +9,7 @@ export interface RetryDeps {
 }
 
 export function isTransient(error: unknown): boolean {
+  if (error instanceof WebPageError) return false;
   if (error instanceof ResponseError) return [429, 502, 503, 504].includes(error.status);
   return error instanceof BoardError && (error.code === "unreachable" || error.code === "unavailable");
 }

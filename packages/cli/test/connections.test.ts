@@ -203,6 +203,24 @@ describe("ob connections rotate", () => {
   });
 });
 
+test("keeps the root HTML recovery hint in a JSON rotation failure", async () => {
+  const url = "http://127.0.0.1:8787";
+  const file = join(dir, "new.secret");
+  const fetch = async () => new Response("<html>website</html>");
+  const { lines, output } = capture();
+  const argv = ["connections", "rotate", connection.id, "--secret-file", file, "--json"];
+  expect(await runCli(argv, { ...env, BOARD_URL: url }, { fetch, output })).toBe(1);
+  expect(existsSync(file)).toBe(false);
+  expect(lines.err.map((line) => JSON.parse(line))).toEqual([
+    {
+      status: 200,
+      reason: "remote_error",
+      message: `${url} answered with a web page, not a board's API.`,
+      hint: `Use ${url}/api/local/main (or ${url}/api), where ob serve answers.`,
+    },
+  ]);
+});
+
 describe("ob connections", () => {
   const agent = {
     id: `ag_${"c".repeat(16)}`,
