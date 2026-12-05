@@ -53,6 +53,13 @@ test("root downloads still return the original readable binary response", async 
   expect(new Uint8Array(await result.arrayBuffer())).toEqual(new Uint8Array([0, 255]));
 });
 
+test("a streamed download prefix is not treated as the end of the body", async () => {
+  const body = `${" ".repeat(507)}<htmlish>`;
+  const response = new Response(body);
+  const result = await createClient({ url, fetch: async () => response }).download("1");
+  expect(await result.text()).toBe(body);
+});
+
 test("tail reports an HTML response to an SSE request after establishing a cursor", async () => {
   const fetch = mock(async (request: Request) => {
     if (!request.headers.get("accept")?.includes("text/event-stream")) {
@@ -110,7 +117,7 @@ test("tail detects an HTML prefix split across chunks even if labeled as SSE", a
   const encoder = new TextEncoder();
   const body = new ReadableStream({
     start(controller) {
-      for (const chunk of [" \n<!Doc", "Type HtMl", "><title>Site</title>"]) {
+      for (const chunk of [" \n".repeat(300), "<!Doc", "Type HtMl", "><title>Site</title>"]) {
         controller.enqueue(encoder.encode(chunk));
       }
       controller.close();

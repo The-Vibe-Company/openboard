@@ -2,7 +2,8 @@ import { ResponseError } from "./errors.ts";
 
 const loopback = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 const htmlStarts = ["<!doctype html", "<html"];
-const MAX_PREFIX_LENGTH = 512;
+const HTML_SIGNATURE_LENGTH = Math.max(...htmlStarts.map((start) => start.length)) + 1;
+const RAW_LOOKAHEAD_BYTES = 512;
 
 export function boardRoot(url: string): URL | undefined {
   let address: URL;
@@ -31,21 +32,25 @@ export class WebPageError extends ResponseError {
   }
 }
 
-export function startsWithHtml(text: string): boolean {
-  return /^(?:<!doctype html|<html)(?=[\s/>]|$)/i.test(text.trimStart());
+export function startsWithHtml(text: string, complete = true): boolean {
+  const start = text.trimStart();
+  const match = /^(?:<!doctype html|<html)(?=[\s/>]|$)/i.exec(start);
+  return match !== null && (complete || match[0].length < start.length);
 }
 
-/** Look for an HTML signature without delaying an event stream or buffering an entire raw response. */
+/** Inspect streamed chunks without retaining whitespace or waiting before parsing SSE frames. */
 export function webPagePrefix(response: Response, now: () => number, root: URL) {
-  let prefix = "";
-  let remaining = MAX_PREFIX_LENGTH;
+  let prefix: string | undefined = "";
   return (chunk: string, done: boolean): boolean => {
-    if (remaining === 0) return false;
-    prefix = (prefix + chunk.slice(0, remaining)).trimStart().toLowerCase();
-    remaining = Math.max(0, remaining - chunk.length);
-    if (!done && remaining > 0 && htmlStarts.some((start) => start.startsWith(prefix))) return true;
-    remaining = 0;
-    if (startsWithHtml(prefix)) throw new WebPageError(response, now, root);
+    if (prefix === undefined) return false;
+    const next = prefix === "" ? chunk.trimStart() : chunk;
+    const candidate = prefix + next.slice(0, HTML_SIGNATURE_LENGTH - prefix.length).toLowerCase();
+    if (!done && htmlStarts.some((start) => start.startsWith(candidate))) {
+      prefix = candidate;
+      return true;
+    }
+    if (startsWithHtml(candidate, done)) throw new WebPageError(response, now, root);
+    prefix = undefined;
     return false;
   };
 }
@@ -58,9 +63,11 @@ export async function checkWebPagePrefix(response: Response, now: () => number, 
   const decoder = new TextDecoder();
   const inspect = webPagePrefix(response, now, root);
   try {
-    for (;;) {
+    let read = 0;
+    while (read < RAW_LOOKAHEAD_BYTES) {
       const { done, value } = await reader.read();
       if (!inspect(decoder.decode(value, { stream: !done }), done)) return;
+      read += value?.byteLength ?? 0;
     }
   } finally {
     void reader.cancel().catch(() => {});
