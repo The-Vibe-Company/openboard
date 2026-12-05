@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.11.0](https://github.com/The-Vibe-Company/openboard/compare/v0.10.0...v0.11.0) (2026-12-05)
+
+
+### Features
+
+* **protocol:** adopt board protocol 0.64.0 and remove manual sync attach ([#1029](https://github.com/The-Vibe-Company/openboard/issues/1029)) ([0f651f1](https://github.com/The-Vibe-Company/openboard/commit/0f651f1ca65110f0590bb92a1ac91213e7366bfb))
+
+
+### Bug Fixes
+
+* **sdk,cli:** report a clear error when board URL answers with an HTML web page ([#1031](https://github.com/The-Vibe-Company/openboard/issues/1031)) ([51c877f](https://github.com/The-Vibe-Company/openboard/commit/51c877f68eba6597b9a7796a8e2a8cf8cfe7f1a0))
+
 ## [0.10.0](https://github.com/The-Vibe-Company/openboard/compare/v0.9.1...v0.10.0) (2026-12-04)
 
 
