@@ -1,4 +1,4 @@
-import { createViews, postgresText, withWebhookMetrics } from "@openboard/driver-sql";
+import { createViews, type Db, migrations, postgresText, statements, withWebhookMetrics } from "@openboard/driver-sql";
 import type { Store, StoreMetrics } from "@openboard/ports";
 import { SQL } from "bun";
 import { postgresBlobs } from "./blobs.ts";
@@ -17,11 +17,24 @@ export async function migratePostgres(
   now: () => number = Date.now,
   onApplied?: (name: string) => void,
 ): Promise<string[]> {
-  const sql = new SQL(options.url);
+  const sql = new SQL(options.url, { max: 1 });
   try {
     return await migrateLocked(sql, now(), onApplied);
   } finally {
-    await sql.close();
+    await sql.close({ timeout: 3 });
+  }
+}
+
+async function currentSchema(db: Db): Promise<boolean> {
+  const statement = statements.schemaVersion;
+  if (!statement) throw new Error("Missing schema version query");
+  try {
+    const [row] = await db.query(statement, []);
+    return typeof row?.version === "number" && row.version >= (migrations.at(-1)?.version ?? 0);
+  } catch (error) {
+    // On a fresh database the migration table does not exist yet.
+    if ((error as { errno?: unknown }).errno === "42P01") return false;
+    throw error;
   }
 }
 
@@ -35,34 +48,55 @@ export async function postgresDriver(
   now: () => number = Date.now,
   counter?: StatementCounter,
 ): Promise<Store> {
-  await migratePostgres(options, now);
   const sql = openPool(options.url, options.pool);
   try {
+    if (!(await currentSchema(connection(sql)))) await migratePostgres(options, now);
     let metrics: StoreMetrics | undefined;
     const db = withWebhookMetrics(
       connection(sql, counter, () => metrics?.boardLock),
       () => metrics,
     );
     const broadcaster = await postgresBroadcaster(sql, db);
+    const jobs = postgresJobs(sql, db, now);
+    let closing: Promise<void> | undefined;
     return {
       observeMetrics(observer) {
         metrics = observer;
       },
       blobs: postgresBlobs(db),
-      jobs: postgresJobs(sql, db, now),
+      jobs,
       dumpIfMissing: postgresDump(options.url),
       ...createViews(db, postgresText, broadcaster, { now, committed() {} }, postgresBlobs),
-      async close() {
-        try {
-          await broadcaster.close();
-        } finally {
-          await sql.close();
-        }
+      close() {
+        closing ??= closePool(sql, jobs, broadcaster);
+        return closing;
       },
     };
   } catch (error) {
-    await sql.close();
+    await sql.close({ timeout: 3 });
     throw error;
+  }
+}
+
+async function closePool(sql: SQL, jobs: { close(): Promise<void> }, broadcaster: { close(): Promise<void> }) {
+  const timeout = Promise.withResolvers<void>();
+  // Leave time for the pool even when the LISTEN socket cannot acknowledge UNLISTEN.
+  const timer = setTimeout(timeout.resolve, 1_500);
+  try {
+    await Promise.race([closeListeners(jobs, broadcaster), timeout.promise]);
+  } finally {
+    clearTimeout(timer);
+    await sql.close({ timeout: 3 });
+  }
+}
+
+async function closeListeners(jobs: { close(): Promise<void> }, broadcaster: { close(): Promise<void> }) {
+  // Bun shares the LISTEN socket and closes it when the last subscription is removed.
+  // Let the jobs UNLISTEN complete before removing that final subscription.
+  try {
+    await jobs.close();
+  } finally {
+    await broadcaster.close();
   }
 }
 

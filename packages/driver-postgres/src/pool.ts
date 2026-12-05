@@ -49,6 +49,7 @@ export interface PoolOptions {
 export function openPool(url: string, options: PoolOptions = {}): SQL {
   return new SQL(url, {
     max: options.max ?? 10,
+    // Bun 1.4.3 can interrupt an active Postgres query when either client timeout expires.
     idleTimeout: (options.idleTimeoutMs ?? 0) / 1_000,
     maxLifetime: (options.maxLifetimeMs ?? 0) / 1_000,
     connectionTimeout: CONNECT_TIMEOUT,

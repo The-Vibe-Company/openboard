@@ -75,14 +75,26 @@ export async function serve(config: Config): Promise<void> {
   }
 }
 
-function registerShutdown(server: { stop(): Promise<void> }, app: App): void {
+async function stopHttp(server: { stop(closeActiveConnections?: boolean): Promise<void> }) {
+  const forced = Promise.withResolvers<void>();
+  const timer = setTimeout(() => {
+    void server.stop(true).then(forced.resolve, forced.reject);
+  }, DRAIN_TIMEOUT_MS);
+  try {
+    await Promise.race([server.stop(), forced.promise]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function registerShutdown(server: Parameters<typeof stopHttp>[0], app: App): void {
   let stopping = false;
   const stop = async (code: number) => {
     if (stopping) return;
     stopping = true;
-    const deadline = setTimeout(() => process.exit(1), DRAIN_TIMEOUT_MS);
+    const deadline = setTimeout(() => process.exit(1), DRAIN_TIMEOUT_MS + 5_000);
     try {
-      await Promise.all([server.stop(), app.drain()]);
+      await Promise.all([stopHttp(server), app.drain()]);
       await app.close();
     } catch {
       code = 1;
