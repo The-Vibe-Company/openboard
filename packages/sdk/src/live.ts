@@ -2,7 +2,7 @@ import { BoardError, type InputOf, type OutputOf, readEvents } from "@openboard/
 import { answerOf, type ClientOptions, reach, requestOf } from "./client.ts";
 import { ResponseError } from "./errors.ts";
 import { isTransient, retryDelayMs, sleep } from "./retry.ts";
-import { checkWebPagePrefix } from "./web-page.ts";
+import { boardRoot, webPagePrefix } from "./web-page.ts";
 
 export { isTransient, retryDelayMs };
 
@@ -95,7 +95,11 @@ function readField(frame: { id?: string; event?: string; data?: string[] }, line
 }
 
 /** Splits an SSE body into frames; an incomplete frame at EOF is discarded. */
-async function* framesOf(body: ReadableStream<Uint8Array>, opened: () => void): AsyncGenerator<Frame> {
+async function* framesOf(
+  body: ReadableStream<Uint8Array>,
+  opened: () => void,
+  inspect?: ReturnType<typeof webPagePrefix>,
+): AsyncGenerator<Frame> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   const pending = { parts: [] as string[], length: 0, skipLf: false };
@@ -105,7 +109,9 @@ async function* framesOf(body: ReadableStream<Uint8Array>, opened: () => void): 
     opened();
     while (true) {
       const { value, done } = await reader.read().catch(broken);
-      for (const line of linesIn(decoder.decode(value, { stream: !done }), pending)) {
+      const chunk = decoder.decode(value, { stream: !done });
+      inspect?.(chunk, done);
+      for (const line of linesIn(chunk, pending)) {
         if (line === "") {
           if (frame.id !== undefined || frame.event !== undefined || frame.data !== undefined) {
             yield { id: frame.id, event: frame.event, data: frame.data?.join("\n") };
@@ -171,9 +177,7 @@ function tailConnection({ signal, onState, retry, retryDelay, fetch: fetcher }: 
  * Reconnects by cursor after a disconnect. Aborting `signal` ends the iteration.
  */
 export async function* tail(options: TailOptions): AsyncGenerator<BoardEvent, void, undefined> {
-  const address = URL.parse(options.url);
-  if (!address) throw new TypeError(`not a board URL: ${options.url}`);
-  const root = address.pathname === "/" ? address : undefined;
+  const root = boardRoot(options.url);
   const { signal } = options;
   const { changeState, pause, now, send } = tailConnection(options);
   const { after, last, ...filters } = feedInput(options);
@@ -197,11 +201,11 @@ export async function* tail(options: TailOptions): AsyncGenerator<BoardEvent, vo
     try {
       const response = await reach(send, request);
       if (response.ok && response.headers.get("content-type")?.startsWith(EVENT_STREAM)) {
-        if (root) await checkWebPagePrefix(response, now, root).catch(broken);
         connected = true;
         openedAt = performance.now();
         if (response.body) {
-          for await (const frame of framesOf(response.body, () => changeState("live"))) {
+          const inspect = root ? webPagePrefix(response, now, root) : undefined;
+          for await (const frame of framesOf(response.body, () => changeState("live"), inspect)) {
             if (signal?.aborted) return;
             const event = frame.event === "board" && frame.data !== undefined ? eventOf(frame.data) : undefined;
             const checkpoint = frame.id || (event === undefined ? undefined : event.cursor);

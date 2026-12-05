@@ -2,6 +2,17 @@ import { ResponseError } from "./errors.ts";
 
 const loopback = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 const htmlStarts = ["<!doctype html", "<html"];
+const MAX_PREFIX_LENGTH = 512;
+
+export function boardRoot(url: string): URL | undefined {
+  let address: URL;
+  try {
+    address = new URL(url);
+  } catch {
+    throw new TypeError(`not a board URL: ${url}`);
+  }
+  return address.pathname === "/" ? address : undefined;
+}
 
 export function mediaTypeOf(response: Response): string | undefined {
   return response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
@@ -24,20 +35,32 @@ export function startsWithHtml(text: string): boolean {
   return /^(?:<!doctype html|<html)(?=[\s/>]|$)/i.test(text.trimStart());
 }
 
-/** Inspect the prefix of a raw response while preserving its body for the caller. */
+/** Look for an HTML signature without delaying an event stream or buffering an entire raw response. */
+export function webPagePrefix(response: Response, now: () => number, root: URL) {
+  let prefix = "";
+  let remaining = MAX_PREFIX_LENGTH;
+  return (chunk: string, done: boolean): boolean => {
+    if (remaining === 0) return false;
+    prefix = (prefix + chunk.slice(0, remaining)).trimStart().toLowerCase();
+    remaining = Math.max(0, remaining - chunk.length);
+    if (!done && remaining > 0 && htmlStarts.some((start) => start.startsWith(prefix))) return true;
+    remaining = 0;
+    if (startsWithHtml(prefix)) throw new WebPageError(response, now, root);
+    return false;
+  };
+}
+
+/** Check a raw response where the caller needs to preserve the original body. */
 export async function checkWebPagePrefix(response: Response, now: () => number, root: URL): Promise<void> {
+  if (mediaTypeOf(response) === "text/html") throw new WebPageError(response, now, root);
   const reader = response.clone().body?.getReader();
   if (!reader) return;
   const decoder = new TextDecoder();
-  let prefix = "";
+  const inspect = webPagePrefix(response, now, root);
   try {
     for (;;) {
       const { done, value } = await reader.read();
-      prefix = (prefix + decoder.decode(value, { stream: !done })).trimStart().toLowerCase();
-      if (done || !htmlStarts.some((start) => start.startsWith(prefix))) {
-        if (startsWithHtml(prefix)) throw new WebPageError(response, now, root);
-        return;
-      }
+      if (!inspect(decoder.decode(value, { stream: !done }), done)) return;
     }
   } finally {
     void reader.cancel().catch(() => {});

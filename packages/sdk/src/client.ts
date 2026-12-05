@@ -15,7 +15,7 @@ import { readCache } from "./cache.ts";
 import { BoardError, ResponseError } from "./errors.ts";
 import { addFacades } from "./facades.ts";
 import { canReplay, isTransient, type RetryDeps, retryDelayMs, sleep } from "./retry.ts";
-import { checkWebPagePrefix, mediaTypeOf, startsWithHtml, WebPageError } from "./web-page.ts";
+import { boardRoot, checkWebPagePrefix, mediaTypeOf, startsWithHtml, WebPageError } from "./web-page.ts";
 
 type Contracted = (typeof operations)[number];
 
@@ -150,7 +150,7 @@ export async function answerOf(
   now = Date.now,
   received?: (json: string) => void,
 ): Promise<unknown> {
-  const mediaType = mediaTypeOf(response);
+  const mediaType = root || responseType !== undefined ? mediaTypeOf(response) : undefined;
   if (root && mediaType === "text/html") throw new WebPageError(response, now, root);
   if (response.ok && responseType !== undefined) {
     if (root) await checkWebPagePrefix(response, now, root);
@@ -261,9 +261,7 @@ function operationCaller(options: ClientOptions, send: NonNullable<ClientOptions
 
 /** Construct a typed client with an isolated conditional read cache. */
 export function createClient({ url, token, csrf, profile, fetch: fetcher, retry }: ClientOptions): BoardClient {
-  const address = URL.parse(url);
-  if (!address) throw new TypeError(`not a board URL: ${url}`);
-  const root = address.pathname === "/" ? address : undefined;
+  const root = boardRoot(url);
   const send = fetcher ?? ((request: Request) => fetch(request));
   const options = { url, token, csrf, profile, fetch: send, retry };
   const call = operationCaller(options, send, root);

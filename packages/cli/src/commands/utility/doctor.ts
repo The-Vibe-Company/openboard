@@ -143,9 +143,8 @@ export async function doctor(ctx: StandaloneContext): Promise<number> {
   if (valid) {
     const send = (request: Request) =>
       (options.fetch ?? fetch)(new Request(request, { signal: (options.timeoutSignal ?? AbortSignal.timeout)(5000) }));
-    const ready = await readiness(url, send, options.now ?? Date.now);
+    const [ready, webPage] = await Promise.all([readiness(url, send, options.now ?? Date.now), rootWebPage(url, send)]);
     checks.push(ready);
-    const webPage = await rootWebPage(url, send);
     checks.push(
       webPage ??
         (ready.status !== undefined

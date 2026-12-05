@@ -5,6 +5,12 @@ import { type BoardEvent, createClient, openboard, tail } from "../src/index.ts"
 const url = "http://127.0.0.1:8787";
 const message = `${url} answered with a web page, not a board's API.`;
 const hint = `Use ${url}/api/local/main (or ${url}/api), where ob serve answers.`;
+const event: BoardEvent = {
+  cursor: "1",
+  type: "watch.failed",
+  createdAt: "2026-01-01T00:00:00.000Z",
+  payload: { matched: "1", thread: "1", error: "fixture" },
+};
 
 test("root JSON operations diagnose HTML by media type without retrying a gateway status", async () => {
   const fetch = mock(
@@ -72,12 +78,6 @@ test("tail reports HTML after switching to long polling", async () => {
 });
 
 test("root SSE remains readable after checking the body prefix", async () => {
-  const event: BoardEvent = {
-    cursor: "1",
-    type: "watch.failed",
-    createdAt: "2026-01-01T00:00:00.000Z",
-    payload: { matched: "1", thread: "1", error: "fixture" },
-  };
   const fetch = async () =>
     new Response(`event: board\ndata: ${JSON.stringify(event)}\n\n`, {
       headers: { "content-type": "text/event-stream" },
@@ -130,3 +130,47 @@ test("the SDK connection claim preserves the locally generated diagnostic", asyn
     }),
   ).rejects.toMatchObject({ message, hint });
 });
+
+test("tail reconnects when a root SSE connection breaks before receiving a chunk", async () => {
+  const failed = new ReadableStream({
+    pull(controller) {
+      controller.error(new TypeError("stream disconnected"));
+    },
+  });
+  const bodies = [failed, `event: board\ndata: ${JSON.stringify(event)}\n\n`];
+  const fetch = mock(async () => {
+    const body = bodies.shift();
+    if (!body) throw new Error("unexpected SSE request");
+    return new Response(body, { headers: { "content-type": "text/event-stream" } });
+  });
+  const retryDelay = mock(async () => {});
+  const stream = tail({ url, after: "0", fetch, retryDelay });
+  try {
+    expect(await stream.next()).toEqual({ done: false, value: event });
+    expect(retryDelay).toHaveBeenCalledTimes(1);
+  } finally {
+    await stream.return();
+  }
+});
+
+test.each([
+  { name: "getMe", path: "/me", status: 401 },
+  { name: "refreshAgentToken", path: "/x/connections/refresh", status: 503 },
+] as const)(
+  "managed SDK $name preserves a root HTML error before credential recovery",
+  async ({ name, path, status }) => {
+    const fetch = mock(async (request: Request) => {
+      if (new URL(request.url).pathname === "/x/connections/claim") {
+        return Response.json({
+          token: "obt_fixture",
+          agent: { expiresAt: "2026-01-02T00:00:00Z", hardExpiresAt: "2026-01-02T00:00:00Z" },
+        });
+      }
+      expect(request.url).toBe(`${url}${path}`);
+      return new Response("<html>website", { status });
+    });
+    const board = await openboard({ url, as: "reader", secret: "obc_fixture", fetch, now: () => 0 });
+    await expect(board[name]({})).rejects.toMatchObject({ code: "remote_error", status, message, hint });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  },
+);
