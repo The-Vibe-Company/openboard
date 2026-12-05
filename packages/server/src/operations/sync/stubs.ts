@@ -1,6 +1,5 @@
 import {
   type ackInbox,
-  type attachSync,
   BoardError,
   type findLinkedThread,
   type findSync,
@@ -51,11 +50,6 @@ function keepsNoSync(): BoardError {
     hint: "Sync is deferred on this board: read and write its messages through the board's own routes.",
   });
 }
-
-export const attachSyncHandler: Handler<typeof attachSync> = async (ctx, { id }) => {
-  await requireMessage(ctx, id);
-  throw notSyncedHere();
-};
 
 export const listSyncTargetsHandler: Handler<typeof listSyncTargets> = async (ctx, { id }) => {
   await requireMessage(ctx, id);

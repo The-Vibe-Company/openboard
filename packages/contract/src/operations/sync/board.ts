@@ -3,7 +3,6 @@ import {
   InboxEntries,
   SourceJoined,
   SourceRead,
-  SyncAttached,
   SyncKey,
   SyncTargets,
   TypingResult,
@@ -28,21 +27,6 @@ const MessageParams = Type.Object({ id: Ref("message") }, { additionalProperties
 export const KeyParams = Type.Object({ key: SyncKey }, { additionalProperties: false });
 export const Limit = (maximum: number) => Type.Optional(Type.Integer({ minimum: 1, maximum }));
 const Target = Type.Object({ target: Type.String({ minLength: 1, maxLength: 2048 }) });
-
-export const attachSync = defineOperation({
-  name: "attachSync",
-  operationId: "sync",
-  summary: "Attach a message's thread to an external target; this board syncs nowhere, so it answers 404.",
-  route: { method: "POST", path: "/messages/:id/sync" },
-  scope: "board",
-  input: { params: MessageParams, body: Target },
-  output: SyncAttached,
-  errors: ["invalid_request", "message_not_found", "not_synced_here"],
-  access: { permission: "read", channel: "fromMessage" },
-  effects: writes,
-  ...deferred,
-  upstream: true,
-});
 
 export const listSyncTargets = defineOperation({
   name: "listSyncTargets",

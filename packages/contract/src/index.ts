@@ -61,7 +61,6 @@ export {
   ackWatcherMatch,
   approveDeviceSignIn,
   assignTask,
-  attachSync,
   blockTask,
   cancelTask,
   changeMemberRole,

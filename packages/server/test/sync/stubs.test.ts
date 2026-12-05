@@ -1,10 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { type Headers, seed } from "../isolation/seed.ts";
 
-/**
- * Sync is deferred (D19): every sync route answers as a board with no sync does (docs/protocol.md "Sync (deferred)"),
- * never a 404 that looks like a wrong URL.
- */
+// The remaining sync routes answer as a board with no sync does (D19).
 const seeded = await seed();
 const { a, b } = seeded;
 afterAll(async () => {
@@ -53,9 +50,9 @@ test("POST /syncs validates the managed sync request before refusing it", async 
 });
 
 describe("a board that syncs nowhere", () => {
-  test("POST /messages/:id/sync answers 404 not_synced_here", async () => {
+  test("POST /messages/:id/sync answers 404 not_found", async () => {
     const got = await answer("POST", `/messages/${message}/sync`, a.session, { target: "elsewhere" });
-    expect(got).toMatchObject({ status: 404, body: error("not_synced_here") });
+    expect(got).toMatchObject({ status: 404, body: error("not_found") });
   });
 
   test("GET /messages/:id/sync answers no targets", async () => {
@@ -127,7 +124,6 @@ describe("a board that syncs nowhere", () => {
 
 describe("message routes read the message first", () => {
   const routes: [string, string, unknown?][] = [
-    ["POST", "sync", { target: "elsewhere" }],
     ["GET", "sync"],
     ["POST", "typing", {}],
   ];

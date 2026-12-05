@@ -24,8 +24,6 @@ export const SyncTarget = Type.Object({
 
 export const SyncTargets = Type.Object({ targets: Type.Array(SyncTarget) });
 
-export const SyncAttached = Type.Object({ target: Type.String(), attached: Type.Boolean() });
-
 /** The synced platform threads a typing indicator reached; none on a board that syncs nowhere. */
 export const TypingResult = Type.Object({ targets: Type.Array(Type.String()) });
 

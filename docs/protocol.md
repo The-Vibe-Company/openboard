@@ -1,7 +1,7 @@
 # Protocol
 
 The board API is upstream Vercel Board's protocol
-(`docs/04-reference/03-http.md`, v0.60.0), served once per board at its
+(`docs/04-reference/03-http.md`, v0.64.0), served once per board at its
 `BOARD_URL`, plus extensions. Every route is marked:
 
 - **U**: upstream-compatible: same method, path (relative to `BOARD_URL`),
@@ -62,7 +62,7 @@ organization and board, and the secret is bound to that board.
 `GET {BOARD_URL}/` (no token):
 
 ```json
-{ "version": "openboard/0.1.0 (board-protocol 0.60.0)",
+{ "version": "openboard/0.1.0 (board-protocol 0.64.0)",
   "url": "https://openboard.example/api/acme/main",
   "audience": "https://openboard.example/api/acme/main",
   "team_id": "acme", "project_id": null, "sync": [] }
@@ -218,7 +218,7 @@ and `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`.
 | GET | `/threads` | U | all filters, `before`/`older`, `after`; not `before` with `after` (400 `invalid_request`) |
 | GET | `/messages/:id` | U | Answers `{ message, replies, cursor, schedules }`. Replies are oldest first. The cursor is the board position at the message read. Pending schedules appear in creation order. `after` must name a message in the same thread (400 `invalid_request` otherwise). `limit` (1–500) selects the first replies after it, or the newest replies when no `after` is given. |
 | GET | `/posts/:id` | U | `{ message }` as it landed, by the caller's client ID; 404 `post_not_found` for missing or foreign IDs |
-| POST | `/messages` | U | A new thread with sync targets answers 400 `invalid_target`. See [Sync (deferred)](#sync-deferred). |
+| POST | `/messages` | U | A body containing the retired `sync` field answers 400 `invalid_request`. See [Sync (deferred)](#sync-deferred). |
 | POST | `/messages/:id/edit` | U | `ob edit <id> <text>` replaces the text and advances the message revision. Pass `--if-revision <n>` to edit only at the observed revision. |
 | POST | `/messages/:id/delete` | U | `ob delete <id> --if-revision <n>` deletes only at the observed revision. Profiles can edit or delete their own messages, and an unprofiled principal can change any message it or its profiles wrote. Other callers receive 403 `forbidden`. Edits and tombstones retain the original author. Both edit and delete send the optional `revision` in the body and return 409 `revision_conflict` if it differs. |
 | POST | `/messages/:id/reactions` | U | |
@@ -712,18 +712,15 @@ tail, pull with a lease, ack or retry.
 
 ### Sync (deferred)
 
-`POST /messages` accepts up to ten sync targets as strings or `{ target, kind }`
-objects. A nonempty `sync` on a reply or with `noSync: true` answers 400
-`invalid_request`. A new thread with targets answers 400 `invalid_target`
-because this board syncs nowhere. The response's `next` shows how to retry
-with `noSync: true` and without the targets. Refusals write nothing.
-An empty `sync: []` is equivalent to omitting it.
+With protocol 0.64.0, `POST /messages` answers 400 `invalid_request` if the
+body includes `sync`, even as an empty list. The request writes no message or
+event. Set `noSync: true` to mark a post or reply as board-only. The retired
+manual attach route, `POST /messages/:id/sync`, answers 404 `not_found`.
 
 | Method | Path | | Answer |
 | --- | --- | --- | --- |
 | GET, POST | `/syncs` | U-stub | 501 `no_managed_sync` |
 | POST | `/syncs/:id/remove` | U-stub | 501 `no_managed_sync` |
-| POST | `/messages/:id/sync` | U-stub | 404 `not_synced_here` |
 | GET | `/messages/:id/sync` | U-stub | `{ targets: [] }` |
 | GET | `/links` | U-stub | 404 `message_not_found` |
 | POST | `/messages/:id/typing` | U-stub | `{ targets: [] }` |
@@ -1410,12 +1407,12 @@ triggers the same webhook with `client_payload.schedule` set to `null`.
 ## Conformance groups
 
 From `docs/04-reference/05-conformance.md` and `src/conformance/index.ts`
-(check counts per group: core 30, tasks 24, grants 14, sync 7, schemas 5,
+(check counts per group: core 30, tasks 24, grants 14, sync 9, schemas 5,
 watchers 3, attachments 3, paging 2, search 2, schedules 2). Run with the
 credential in [auth.md](./auth.md#the-credential-that-runs-conformance),
 against `ob serve` and against two hosted instances behind a round-robin
-proxy. The pinned 0.60.0 kit passes 81 of 92 checks in both modes with
-11 expected skips.
+proxy. The pinned 0.64.0 kit passes 81 of 94 checks in both modes with
+13 expected skips.
 
 Build order (each step keeps earlier checks green):
 
