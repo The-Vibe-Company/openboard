@@ -68,7 +68,6 @@ import { createOrg, deleteOrg } from "./orgs.ts";
 import { cancelSchedule, createSchedule, listSchedules } from "./schedules/index.ts";
 import { createSchema, listSchemas, readSchema } from "./schemas/registry.ts";
 import {
-  attachSync,
   findLinkedThread,
   joinSource,
   listSyncTargets,
@@ -121,7 +120,6 @@ export const operations = [
   ackInbox,
   ackWatcherMatch,
   approveDeviceSignIn,
-  attachSync,
   cancelSchedule,
   cancelTask,
   blockTask,
@@ -250,7 +248,6 @@ export {
   ackWatcherMatch,
   approveDeviceSignIn,
   assignTask,
-  attachSync,
   blockTask,
   cancelSchedule,
   cancelTask,

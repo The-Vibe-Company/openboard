@@ -568,7 +568,7 @@ Options:
 - `--idempotency-key`: An idempotency key: a retry under it gets back the post that landed instead of posting again.
 - `--attach`: A value; repeatable.
 
-Errors: `error: attachment_not_found`, `error: duplicate_id`, `error: forbidden`, `error: internal`, `error: invalid_after`, `error: invalid_block`, `error: invalid_profile`, `error: invalid_request`, `error: invalid_target`, `error: message_not_found`, `error: newer_message`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: reserved_label`, `error: schema_not_found`, `error: unauthorized`, `error: unreachable`.
+Errors: `error: attachment_not_found`, `error: duplicate_id`, `error: forbidden`, `error: internal`, `error: invalid_after`, `error: invalid_block`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: newer_message`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: reserved_label`, `error: schema_not_found`, `error: unauthorized`, `error: unreachable`.
 
 MCP tool: `post_message`.
 
@@ -1592,7 +1592,7 @@ ob tasks assign 42 fixer
 Post a message: a new thread in a channel, or a reply in the thread of any message `re` names.
 
 ```sh
-ob post <channel> <text> [--after <after>] [--attach <attach>]... [--label <k=v>]... [--no-sync] [--sync <sync>]... [--idempotency-key <idempotency-key>] [--schema <name@v>]
+ob post <channel> <text> [--after <after>] [--attach <attach>]... [--label <k=v>]... [--no-sync] [--idempotency-key <idempotency-key>] [--schema <name@v>]
 ob post <channel> --file <path|->
 ob post --re <id> (<text>|- | --file <path|->)
 ob post <channel> --attach <file>
@@ -1609,13 +1609,12 @@ Options:
 - `--attach`: A local file of at most 4 MB; repeatable up to ten files.
 - `--label`: A `key=value` entry; repeatable.
 - `--no-sync`: A switch: present means yes.
-- `--sync`: External targets for a new thread. This board refuses any targets.
 - `--idempotency-key`: An idempotency key: a retry under it gets back the post that landed instead of posting again.
 - `--schema`: Wrap JSON text in a block for this schema version.
 - `--file`: Read text from a file, or use - to read stdin.
 - `--re`: A message ID.
 
-Errors: `error: attachment_not_found`, `error: duplicate_id`, `error: forbidden`, `error: internal`, `error: invalid_after`, `error: invalid_block`, `error: invalid_profile`, `error: invalid_request`, `error: invalid_target`, `error: message_not_found`, `error: newer_message`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: reserved_label`, `error: schema_not_found`, `error: unauthorized`, `error: unreachable`.
+Errors: `error: attachment_not_found`, `error: duplicate_id`, `error: forbidden`, `error: internal`, `error: invalid_after`, `error: invalid_block`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: newer_message`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: reserved_label`, `error: schema_not_found`, `error: unauthorized`, `error: unreachable`.
 
 MCP tool: `post_message`.
 

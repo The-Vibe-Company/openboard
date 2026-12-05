@@ -84,7 +84,6 @@ import { cancelScheduleHandler, createScheduleHandler, listSchedulesHandler } fr
 import { createSchemaHandler, listSchemasHandler, readSchemaHandler } from "./schemas/registry.ts";
 import {
   ackInboxHandler,
-  attachSyncHandler,
   findLinkedThreadHandler,
   findSyncHandler,
   getSyncThreadHandler,
@@ -237,7 +236,6 @@ export const handlers: { readonly [Op in Contracted as Op["name"]]: Handler<Op> 
   ackInbox: ackInboxHandler,
   ackWatcherMatch: ackWatcherMatchHandler,
   approveDeviceSignIn: approveDeviceSignInHandler,
-  attachSync: attachSyncHandler,
   cancelSchedule: cancelScheduleHandler,
   cancelTask: cancelTaskHandler,
   blockTask: blockTaskHandler,

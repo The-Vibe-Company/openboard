@@ -77,7 +77,6 @@ const SAMPLES: Readonly<Record<string, (tenant: Tenant) => { params?: Fields; qu
   approveDeviceSignIn: (tenant) => ({ body: { userCode: tenant.userCode, org: tenant.org } }),
   previewDeviceSignIn: (tenant) => ({ params: { userCode: tenant.userCode } }),
   acceptInvitation: (tenant) => ({ body: { token: tenant.invitationToken } }),
-  attachSync: () => ({ body: { target: "elsewhere" } }),
   createSync: () => ({ body: { channel: "dev", source: "example" } }),
   removeSync: () => ({ params: { id: "elsewhere" } }),
   findLinkedThread: () => ({ query: { url: "https://example.com/thread/1" } }),
