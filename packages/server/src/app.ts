@@ -89,36 +89,57 @@ export function createApp(config: ServerConfig, ports: Ports, deps: Deps, handle
   };
   const compact = compactOnActivity(platform, deps, ports.bucket !== undefined, shutdown.signal);
   const stopBackground = startBackground(ports, pipeline, handlers, compact.run, sweep);
+  return {
+    fetch: requestHandler(pipeline, sweepAfterRequest, compact.run),
+    ...appShutdown(shutdown, active, deps.schedule, stopBackground, () => ports.store.close()),
+  };
+}
+
+function appShutdown(
+  shutdown: AbortController,
+  active: ReadonlySet<Promise<unknown>>,
+  schedule: Deps["schedule"],
+  stopBackground: (deadline: AbortSignal) => Promise<void>,
+  closeStore: () => Promise<void>,
+) {
+  let draining: Promise<void> | undefined;
   let closing: Promise<void> | undefined;
-  async function finishShutdown() {
+  async function finishDrain() {
     const deadline = new AbortController();
     const timeout = Promise.withResolvers<void>();
-    const cancel = deps.schedule(DRAIN_TIMEOUT_MS, () => {
+    const cancel = schedule(DRAIN_TIMEOUT_MS, () => {
       deadline.abort();
       timeout.resolve();
     });
     try {
       const background = stopBackground(deadline.signal);
       await Promise.race([Promise.allSettled([...active, background]), timeout.promise]);
+      // Finishing a tracked operation can register follow-up work before it settles.
+      while (active.size > 0 && !deadline.signal.aborted) {
+        await Promise.race([Promise.allSettled(active), timeout.promise]);
+      }
     } finally {
       cancel();
-      await ports.store.close();
     }
+  }
+  function drain() {
+    if (!draining) {
+      const done = Promise.withResolvers<void>();
+      draining = done.promise;
+      shutdown.abort();
+      void finishDrain().then(done.resolve, done.reject);
+    }
+    return draining;
   }
   function close() {
     if (!closing) {
       const done = Promise.withResolvers<void>();
       closing = done.promise;
-      shutdown.abort();
-      void finishShutdown().then(done.resolve, done.reject);
+      void drain().finally(closeStore).then(done.resolve, done.reject);
     }
     return closing;
   }
-  return {
-    fetch: requestHandler(pipeline, sweepAfterRequest, compact.run),
-    drain: close,
-    close,
-  };
+  return { drain, close };
 }
 
 function requestHandler(pipeline: Pipeline, sweep: () => void, compact: () => Promise<void>) {

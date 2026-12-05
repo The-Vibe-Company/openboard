@@ -111,8 +111,7 @@ test.each(["drain", "close"])("%s ends a live tail and lets an in-flight write c
     const writing = post(first, "in flight");
     await writeEntered.promise;
     const drained = first[method]();
-    expect(first.drain()).toBe(drained);
-    expect(first.close()).toBe(drained);
+    expect(first[method]()).toBe(drained);
     let finished = false;
     void drained.then(() => {
       finished = true;
@@ -126,6 +125,8 @@ test.each(["drain", "close"])("%s ends a live tail and lets an in-flight write c
     expect(closes).toBe(0);
     writeProceed.resolve();
     await drained;
+    expect(closes).toBe(method === "close" ? 1 : 0);
+    await first.close();
     expect(closes).toBe(1);
     const secondId = await postId(await writing);
     const thirdId = await postId(await post(second, "after drain"));
@@ -218,12 +219,14 @@ test.each(["job completes", "shutdown cap fires"])("drain releases idle leases w
       deadline();
       await drained;
       expect(completed).toBe(false);
-      expect(closed).toBe(true);
+      expect(closed).toBe(false);
     }
     jobProceed.resolve();
     await running;
     await drained;
     if (outcome === "job completes") await finalRelease.promise;
+    expect(closed).toBe(false);
+    await app.close();
     expect(closed).toBe(true);
     if (!sibling) expect((await peer.jobs.claim(["drain"], lease)).job).toEqual(abandoned);
     expect((await peer.jobs.claim(["drain"], lease)).job).toBeNull();
