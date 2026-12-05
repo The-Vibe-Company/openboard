@@ -27,7 +27,7 @@ function loggedApp(failLookup = false, webDir?: string) {
 const requestLines = (lines: readonly Record<string, unknown>[]) => lines.filter((line) => line.msg === "request");
 
 describe("one JSON log line per request", () => {
-  test("prints the operation, organization, actor, status and duration of a post", async () => {
+  test("prints the operation, organization, actor, status, duration and response size of a post", async () => {
     const lines = loggedApp();
     await call(app, "POST", "/messages", { channel: "dev", text: "hello" });
     expect(lines).toHaveLength(1);
@@ -42,9 +42,11 @@ describe("one JSON log line per request", () => {
       actor: LOCAL_OWNER,
       status: 201,
       ms: expect.any(Number),
+      tx_bytes: expect.any(Number),
     });
     expect(lines[0]?.ms).toBeGreaterThan(0);
     expect(lines[0]?.ms).toBeLessThan(1_000);
+    expect(lines[0]?.tx_bytes).toBeGreaterThan(0);
   });
 
   test("prints known fields for routing failures", async () => {

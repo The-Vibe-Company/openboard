@@ -40,7 +40,7 @@ test.each(["drain", "close"] as const)("%s waits for an active write before stor
     },
     {
       now: () => NOW,
-      log: { info() {}, error() {} },
+      log: { info() {}, warn() {}, error() {} },
       schedule: () => () => {},
       requestId: () => "shutdown-order",
       randomBytes: (size) => new Uint8Array(size),
