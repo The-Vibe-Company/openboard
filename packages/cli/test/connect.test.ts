@@ -188,3 +188,41 @@ test("connect preserves the root web page hint without echoing a reflected crede
       },
     ]);
   }));
+
+test.each(["hint", "redaction"])("connect handles 403 recovery guidance with %s", (scenario) =>
+  setup(async (home) => {
+    const { err, out, output } = capture();
+    const reflected = scenario === "redaction";
+    const message = "the profile is not allowed";
+    const hint = "Pick a profile its patterns let in: fixer-*";
+    const safeStep = { kind: "read", url: "/profiles" };
+    const unsafeStep = { kind: "call", operation: "claimConnection", input: { nested: [{ [secret]: "value" }] } };
+    const fetch = async () =>
+      Response.json(
+        {
+          error: {
+            code: "forbidden",
+            message: reflected ? `the board refused ${secret}` : message,
+            hint: reflected ? `reflected bearer: ${secret}` : hint,
+            next: [reflected ? unsafeStep : { kind: "run", argv: ["ob", "whoami"] }, safeStep],
+          },
+        },
+        { status: 403 },
+      );
+    const args = ["connect", url, "--as", profile];
+    const env = { HOME: home, OPENBOARD_SECRET: secret };
+    expect(await runCli(args, env, { output, fetch })).toBe(1);
+    expect(err.splice(0)).toEqual(
+      reflected ? ["error: forbidden: the board refused the claim"] : [`error: forbidden: ${message}`, hint],
+    );
+    expect(await runCli([...args, "--json"], env, { output, fetch })).toBe(1);
+    expect(JSON.parse(err[0] ?? "")).toEqual({
+      status: 403,
+      reason: "forbidden",
+      message: reflected ? "the board refused the claim" : message,
+      ...(!reflected && { hint }),
+      next: reflected ? [safeStep] : [{ kind: "run", argv: ["ob", "whoami"] }, safeStep],
+    });
+    expect([...out, ...err].join("\n")).not.toContain(secret);
+  }),
+);

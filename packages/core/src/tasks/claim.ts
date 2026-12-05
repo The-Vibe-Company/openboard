@@ -40,6 +40,12 @@ export function decideClaimTask(
   ) {
     throw new BoardError("task_assigned", `#${id} is assigned to ${task.for}.`);
   }
+  if (task.state === "claimed" && task.claim?.actor === context.by.actor) {
+    throw new BoardError("task_claimed", `#${id} is already claimed by you until ${task.claim.until}.`, {
+      hint: `You already hold this claim. Run ob tasks renew ${id} to extend your lease, or pass your claim token to recover it.`,
+      next: [{ kind: "run", argv: ["ob", "tasks", "renew", id] }],
+    });
+  }
   if (task.state === "claimed") throw new BoardError("task_claimed", `#${id} is claimed until ${task.claim?.until}.`);
   const message = parseId(target.id);
   if (message === null) throw new Error("invalid stored task position");

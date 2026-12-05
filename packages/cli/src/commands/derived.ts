@@ -302,13 +302,15 @@ async function runDerived(ctx: CommandContext, name: Contracted["name"], input: 
     input.for = profileActor((await ctx.client.getMe({})).principal, input.for);
   }
   if (name === "claimNextTask") return (await import("./tasks/claim.ts")).runClaimNext(ctx, input);
-  if (name === "claimTask" || name === "createTask") {
-    const invoke = ctx.client[name] as (
-      ...args: Parameters<Invoke>
-    ) => ReturnType<Parameters<typeof runTaskCommand>[2]>;
+  if (name === "claimTask") {
+    const { runClaimTask } = await import("./tasks/claim.ts");
+    return runClaimTask(ctx, input as Parameters<typeof runClaimTask>[1]);
+  }
+  if (name === "createTask") {
     const { runTaskCommand } = await import("./tasks/claim.ts");
-    return runTaskCommand(ctx, name === "claimTask" || input.claim === true, () =>
-      name === "createTask" && input.re === undefined ? taskMentions(ctx, invoke(input)) : invoke(input),
+    const invoke = () => ctx.client.createTask(input as Parameters<typeof ctx.client.createTask>[0]);
+    return runTaskCommand(ctx, input.claim === true, () =>
+      input.re === undefined ? taskMentions(ctx, invoke()) : invoke(),
     );
   }
   if (acceptsConnectionName(name)) {

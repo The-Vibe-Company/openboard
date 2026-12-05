@@ -19,6 +19,7 @@ test("task claims are stored privately for each actor and task and never printed
       now,
       output,
       fetch: async (request) => {
+        if (request.url === `${boardUrl}/me`) return Response.json({ actor });
         expect(request.url).toBe(boardUrl + path);
         expect(await request.json()).toEqual(body);
         return Response.json({
@@ -30,6 +31,8 @@ test("task claims are stored privately for each actor and task and never printed
   try {
     expect(await run(["tasks", "claim", "2"], "2", "agent-a", "/tasks/2/claim", {})).toBe(0);
     expect(lines).toEqual(["#2  yours for 15m  fix the build"]);
+    expect(await run(["tasks", "claim", "2", "--json"], "2", "agent-a", "/tasks/2/claim", { token })).toBe(0);
+    expect(JSON.parse(lines[1] ?? "")).toMatchObject({ task: { id: "2" }, claim: { epoch: 1, until } });
     expect(
       await run(["tasks", "create", "dev", "x", "--claim", "--json"], "5", "agent-b", "/tasks", {
         channel: "dev",
@@ -37,7 +40,7 @@ test("task claims are stored privately for each actor and task and never printed
         claim: true,
       }),
     ).toBe(0);
-    expect(JSON.parse(lines[1] ?? "")).toMatchObject({ task: { id: "5" }, claim: { epoch: 1, until } });
+    expect(JSON.parse(lines[2] ?? "")).toMatchObject({ task: { id: "5" }, claim: { epoch: 1, until } });
     expect(lines.join("\n")).not.toContain(token);
     const file = join(home, ".config", "openboard", "claims.json");
     expect(statSync(file).mode & 0o777).toBe(0o600);
@@ -62,3 +65,50 @@ test("a dead CLI owner's lock is reclaimed before obtaining a new claim", async 
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test.each(["expired", "other actor", "other board", "other task"])(
+  "claiming by ID ignores a saved token for %s",
+  async (scenario) => {
+    const home = mkdtempSync(join(tmpdir(), "ob-claims-"));
+    const boardUrl = "http://127.0.0.1:8787/api/local/main";
+    const actor = "agent-a";
+    const until = "2023-11-14T22:28:20.000Z";
+    const key = {
+      actor: scenario === "other actor" ? "agent-b" : actor,
+      boardUrl: scenario === "other board" ? `${boardUrl}-other` : boardUrl,
+      id: scenario === "other task" ? "3" : "2",
+    };
+    const claim = { epoch: 1, until, token: "test claim credential" };
+    const lines: string[] = [];
+    try {
+      await withClaimStorage(home, async () => ({ result: null, entry: { key, claim } }));
+      const code = await runCli(
+        ["tasks", "claim", "2"],
+        { HOME: home, BOARD_URL: boardUrl },
+        {
+          now: () => Date.parse(until) - (scenario === "expired" ? 0 : 1),
+          output: { out: () => {}, err: (line) => lines.push(line) },
+          fetch: async (request) => {
+            if (request.url === `${boardUrl}/me`) return Response.json({ actor });
+            expect(request.url).toBe(`${boardUrl}/tasks/2/claim`);
+            expect(await request.json()).toEqual({});
+            return Response.json(
+              {
+                error: {
+                  code: "task_claimed",
+                  message: "already claimed",
+                  next: [{ kind: "run", argv: ["ob", "tasks", "renew", "2"] }],
+                },
+              },
+              { status: 409 },
+            );
+          },
+        },
+      );
+      expect(code).toBe(1);
+      expect(lines).toEqual(["error: task_claimed: already claimed", "next: ob tasks renew 2"]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  },
+);

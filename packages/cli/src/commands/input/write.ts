@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
+import { MESSAGE_TEXT_MAX } from "@openboard/contract";
 import { Misuse } from "../index.ts";
 
 export const writeUsage = "[<text>|-] [--file <path|->] [--schema <name@v>]";
@@ -9,6 +10,7 @@ export const writeOptions = {
 } as const;
 
 const messageMaxBytes = 64 * 1024;
+const writeRecovery = "Use --attach <file> (up to 4 MB) in a post or reply, or split the text into replies";
 
 function readBounded(fd: number, maxBytes: number, tooLarge: Misuse): string {
   const chunks: Buffer[] = [];
@@ -30,9 +32,14 @@ function readBounded(fd: number, maxBytes: number, tooLarge: Misuse): string {
   }
 }
 
-export function readText(path: string, readStdin: (() => string) | undefined, maxBytes: number): string {
+export function readText(
+  path: string,
+  readStdin: (() => string) | undefined,
+  maxBytes: number,
+  sizeHint?: string,
+): string {
   const source = path === "-" ? "stdin" : "the text file";
-  const tooLarge = new Misuse(`${source} exceeds the ${maxBytes}-byte limit`);
+  const tooLarge = new Misuse(`${source} exceeds the ${maxBytes}-byte limit${sizeHint ? `. ${sizeHint}` : ""}`);
   try {
     if (path === "-") {
       if (!readStdin) return readBounded(0, maxBytes, tooLarge);
@@ -63,8 +70,17 @@ export function writeText(
 ): string | undefined {
   if (text !== undefined && file !== undefined) throw new Misuse("supply text or --file");
   const source = file ?? (text === "-" ? "-" : undefined);
-  const body = source === undefined ? text : readText(source, readStdin, messageMaxBytes);
-  if (schema === undefined) return body;
+  const body = source === undefined ? text : readText(source, readStdin, messageMaxBytes, writeRecovery);
+  const written = schema === undefined ? body : schemaBlock(body, schema);
+  if (written !== undefined && written.length > MESSAGE_TEXT_MAX) {
+    throw new Misuse(
+      `text is ${written.length} characters. The limit is ${MESSAGE_TEXT_MAX} characters. ${writeRecovery}`,
+    );
+  }
+  return written;
+}
+
+function schemaBlock(body: string | undefined, schema: string): string {
   if (!/^[a-z][a-z0-9._-]{0,79}@[1-9][0-9]{0,4}$/u.test(schema) || /\s/u.test(schema)) {
     throw new Misuse("--schema takes a name and version like sandbox@1");
   }
