@@ -49,6 +49,14 @@ function channelArgv(command: readonly string[], channel: string): string[] {
 /** Report recovery only after the contract has rejected the request. */
 export function rejectedInput(error: unknown, operation: Operation, raw: RawInput): unknown {
   if (!(error instanceof BoardError) || error.code !== "invalid_request") return error;
+  const text = (raw.body as { text?: unknown } | undefined)?.text;
+  if (error.message.startsWith("text:") && typeof text === "string" && text.length > MESSAGE_TEXT_MAX) {
+    return new BoardError(error.code, error.message, {
+      hint:
+        `Text is limited to ${MESSAGE_TEXT_MAX} characters. ` +
+        "Use --attach <file> (up to 4 MB) in a post or reply, or split the text into replies.",
+    });
+  }
   const channel = invalidChannelInput(operation, raw);
   if (!channel) return error;
   const corrected = correctedChannel(channel.value, channel.accepts);

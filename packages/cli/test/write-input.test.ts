@@ -48,11 +48,9 @@ test("the file cap counts bytes and accepts exactly the limit", () => {
   try {
     const text = "é".repeat(32 * 1024);
     writeFileSync(file, text);
-    expect(writeText(undefined, file, undefined)).toBe(text);
+    expect(readText(file, undefined, 65536)).toBe(text);
     writeFileSync(file, `${text}a`);
-    expect(() => writeText(undefined, file, undefined)).toThrow(
-      new Misuse("the text file exceeds the 65536-byte limit"),
-    );
+    expect(() => readText(file, undefined, 65536)).toThrow(new Misuse("the text file exceeds the 65536-byte limit"));
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
@@ -60,9 +58,9 @@ test("the file cap counts bytes and accepts exactly the limit", () => {
 
 test("the injected stdin cap counts UTF-8 bytes", () => {
   const text = "é".repeat(32 * 1024);
-  expect(writeText("-", undefined, undefined, () => text)).toBe(text);
+  expect(readText("-", () => text, 65536)).toBe(text);
   expect(() => writeText("-", undefined, undefined, () => `${text}a`)).toThrow(
-    new Misuse("stdin exceeds the 65536-byte limit"),
+    "stdin exceeds the 65536-byte limit. Use --attach <file>",
   );
 });
 
@@ -119,4 +117,34 @@ test("a FIFO with no writer is rejected without blocking", () => {
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
+});
+
+test.each([
+  [["post", "dev", "-", "--attach", "details.txt"]],
+  [["edit", "2", "-"]],
+  [["reply", "2", "--file", "-", "--attach", "details.txt"]],
+  [["schedule", "dev", "-", "--in", "5m", "--attach", "details.txt"]],
+  [["tasks", "create", "dev", "--file", "-", "--single", "--attach", "details.txt"]],
+])("%j rejects oversized text before any upload or write", async (args) => {
+  const lines: string[] = [];
+  const fetch = async () => {
+    throw new Error("oversized text should not reach the board");
+  };
+  const code = await runCli(args, env, {
+    fetch,
+    output: { out: () => {}, err: (line) => lines.push(line) },
+    readStdin: () => "x".repeat(10001),
+  });
+  expect(code).toBe(2);
+  expect(lines[0]).toContain("text is 10001 characters. The limit is 10000 characters.");
+  expect(lines[0]).toContain("--attach <file> (up to 4 MB)");
+  expect(lines[0]).toContain("split the text into replies");
+});
+
+test("the character limit counts the schema fence in the final message", () => {
+  const schema = "sandbox@1";
+  const fence = `\`\`\`json#${schema}\n\n\`\`\``;
+  const value = "x".repeat(10000 - fence.length - 2);
+  expect(writeText(JSON.stringify(value), undefined, schema)).toHaveLength(10000);
+  expect(() => writeText(JSON.stringify(`${value}x`), undefined, schema)).toThrow("text is 10001 characters");
 });

@@ -305,7 +305,11 @@ export function threadReads(db: Db, dialect: Dialect, scope: BoardScope): Pick<B
         limit: limit ?? null,
       });
       if (!root) return null;
-      if (!root.valid_after) throw new BoardError("invalid_request", "after: that ID isn't a message of this thread");
+      if (!root.valid_after) {
+        throw new BoardError("invalid_request", "after: that ID isn't a message of this thread", {
+          hint: "Pass the thread root ID or a reply ID from this thread (not the board-wide cursor).",
+        });
+      }
       return {
         cursor: String(root.head),
         message: JSON.parse(String(root.view)) as Message,

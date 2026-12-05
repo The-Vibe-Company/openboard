@@ -6,16 +6,17 @@ import { type CommandContext, Misuse } from "../index.ts";
 
 type TaskAnswer = Awaited<ReturnType<Client["createTask"]>>;
 type QueueAnswer = Awaited<ReturnType<Client["claimNextTask"]>>;
+type ReadClaim = Parameters<Parameters<typeof withClaimStorage>[1]>[0];
 
 export async function saveTaskClaim<T extends TaskAnswer | QueueAnswer>(
   ctx: CommandContext,
-  invoke: () => Promise<T>,
+  invoke: (read: ReadClaim) => Promise<T>,
   unlockDuringWrite = false,
 ) {
   return withClaimStorage(
     ctx.home,
-    async () => {
-      const result = await invoke();
+    async (read) => {
+      const result = await invoke(read);
       if (!result.task || !("claim" in result) || !result.claim) return { result };
       const { task, claim } = result;
       const actor = task.task.claim?.actor;
@@ -24,6 +25,18 @@ export async function saveTaskClaim<T extends TaskAnswer | QueueAnswer>(
     },
     unlockDuringWrite,
   );
+}
+
+export async function runClaimTask(
+  ctx: CommandContext,
+  input: Pick<Parameters<Client["claimTask"]>[0], "id" | "lease">,
+) {
+  return runTaskCommand(ctx, true, async (read) => {
+    const { actor } = await ctx.client.getMe({});
+    const saved = read({ boardUrl: ctx.boardUrl, actor, id: input.id });
+    const token = saved && Date.parse(saved.until) > ctx.now() ? saved.token : undefined;
+    return ctx.client.claimTask({ ...input, token });
+  });
 }
 
 export async function runClaimNext(ctx: CommandContext, input: Readonly<Record<string, unknown>>) {
@@ -64,8 +77,12 @@ export async function runClaimNext(ctx: CommandContext, input: Readonly<Record<s
   return 0;
 }
 
-export async function runTaskCommand(ctx: CommandContext, saveClaim: boolean, invoke: () => Promise<TaskAnswer>) {
-  const { task, claim } = saveClaim ? await saveTaskClaim(ctx, invoke) : await invoke();
+export async function runTaskCommand(
+  ctx: CommandContext,
+  saveClaim: boolean,
+  invoke: (read: ReadClaim) => Promise<TaskAnswer>,
+) {
+  const { task, claim } = saveClaim ? await saveTaskClaim(ctx, invoke) : await invoke(() => undefined);
 
   if (claim) {
     if (!saveClaim) throw new Error("task claim storage was not prepared");

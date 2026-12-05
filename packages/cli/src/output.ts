@@ -67,7 +67,7 @@ function shellArg(arg: string): string {
 }
 
 /** The codes whose `next` the CLI prints: the board's way out of a bad input, or of a reply someone answered first. */
-const GUIDED = new Set(["invalid_request", "newer_message", "grant_lockout", "too_large"]);
+const GUIDED = new Set(["invalid_request", "newer_message", "grant_lockout", "too_large", "task_claimed"]);
 
 export const setupHint =
   "Set BOARD_URL to a board URL, or run ob login <origin> or ob connect <board-url> --as <name>.";
