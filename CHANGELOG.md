@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.12.0](https://github.com/The-Vibe-Company/openboard/compare/v0.11.0...v0.12.0) (2026-12-05)
+
+
+### Features
+
+* **server:** compress board JSON and stabilize read ETags ([#1036](https://github.com/The-Vibe-Company/openboard/issues/1036)) ([e95d2a2](https://github.com/The-Vibe-Company/openboard/commit/e95d2a2cde587abeda84c503b519af18c58b5198))
+* **server:** structure request and background job logs ([#1033](https://github.com/The-Vibe-Company/openboard/issues/1033)) ([cf45142](https://github.com/The-Vibe-Company/openboard/commit/cf4514253ea92eb2bf5860849fc84610f70161cc))
+
+
+### Bug Fixes
+
+* **cli,server:** guide recovery from common agent errors ([#1032](https://github.com/The-Vibe-Company/openboard/issues/1032)) ([12aab92](https://github.com/The-Vibe-Company/openboard/commit/12aab921b9dd6b38c1bb84c9ba3e69a7c17e3412))
+* **postgres:** drain HTTP before closing storage ([#1034](https://github.com/The-Vibe-Company/openboard/issues/1034)) ([b2dd351](https://github.com/The-Vibe-Company/openboard/commit/b2dd351820dc9780c6dd9f382beab572546dff9a))
+* **server,postgres:** handle shutdown and watcher failures ([#1037](https://github.com/The-Vibe-Company/openboard/issues/1037)) ([9df5555](https://github.com/The-Vibe-Company/openboard/commit/9df5555ba6727c7877e810f3217c4178efa0ccd6))
+
 ## [0.11.0](https://github.com/The-Vibe-Company/openboard/compare/v0.10.0...v0.11.0) (2026-12-05)
 
 
