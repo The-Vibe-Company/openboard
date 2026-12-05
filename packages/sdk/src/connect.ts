@@ -1,6 +1,7 @@
 import type { claimConnection, InputOf, OutputOf } from "@openboard/contract";
 import { type BoardClient, type Client, type ClientOptions, createClient } from "./client.ts";
 import { BoardError, ResponseError } from "./errors.ts";
+import { WebPageError } from "./web-page.ts";
 
 type ClaimOptions = Omit<InputOf<typeof claimConnection>, "profile"> & {
   readonly secret: string;
@@ -232,6 +233,7 @@ export async function openboard(options: OpenBoardOptions): Promise<BoardClient>
   const claim = await createClient({ url, token: secret, fetch: send, retry: options.retry })
     .claimConnection({ profile, can, ttl, idempotencyKey })
     .catch((error: unknown) => {
+      if (error instanceof WebPageError) throw error;
       // The server or transport may echo the secret in any part of its error.
       const redacted = new BoardError(
         error instanceof BoardError ? error.code : "remote_error",

@@ -2,6 +2,7 @@ import { BoardError, type InputOf, type OutputOf, readEvents } from "@openboard/
 import { answerOf, type ClientOptions, reach, requestOf } from "./client.ts";
 import { ResponseError } from "./errors.ts";
 import { isTransient, retryDelayMs, sleep } from "./retry.ts";
+import { checkWebPagePrefix } from "./web-page.ts";
 
 export { isTransient, retryDelayMs };
 
@@ -170,7 +171,9 @@ function tailConnection({ signal, onState, retry, retryDelay, fetch: fetcher }: 
  * Reconnects by cursor after a disconnect. Aborting `signal` ends the iteration.
  */
 export async function* tail(options: TailOptions): AsyncGenerator<BoardEvent, void, undefined> {
-  if (!URL.canParse(options.url)) throw new TypeError(`not a board URL: ${options.url}`);
+  const address = URL.parse(options.url);
+  if (!address) throw new TypeError(`not a board URL: ${options.url}`);
+  const root = address.pathname === "/" ? address : undefined;
   const { signal } = options;
   const { changeState, pause, now, send } = tailConnection(options);
   const { after, last, ...filters } = feedInput(options);
@@ -194,6 +197,7 @@ export async function* tail(options: TailOptions): AsyncGenerator<BoardEvent, vo
     try {
       const response = await reach(send, request);
       if (response.ok && response.headers.get("content-type")?.startsWith(EVENT_STREAM)) {
+        if (root) await checkWebPagePrefix(response, now, root).catch(broken);
         connected = true;
         openedAt = performance.now();
         if (response.body) {
@@ -209,7 +213,7 @@ export async function* tail(options: TailOptions): AsyncGenerator<BoardEvent, vo
           }
         }
       } else {
-        const page = (await answerOf(response, undefined, now).catch(broken)) as OutputOf<typeof readEvents>;
+        const page = (await answerOf(response, root, undefined, now).catch(broken)) as OutputOf<typeof readEvents>;
         const resumingSse = !polling && cursor !== undefined;
         connected = true;
         failures = 0;

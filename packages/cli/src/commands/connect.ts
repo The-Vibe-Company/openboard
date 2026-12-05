@@ -33,7 +33,7 @@ export const connectCommand = {
     if (!path) throw new Misuse("HOME is required to store the agent credential");
     const secret = connectionSecret(ctx.env, secretFile, ctx.options.readStdin);
     const send = ctx.options.fetch ?? ((request: Request) => fetch(request));
-    const { BoardError, createClient } = await import("@the-vibe-company/openboard");
+    const { BoardError, createClient, WebPageError } = await import("@the-vibe-company/openboard");
     const client = createClient({
       url,
       token: secret,
@@ -43,7 +43,7 @@ export const connectCommand = {
       const claim = await client.claimConnection({ profile }).catch((error: unknown) => {
         if (error instanceof TypeError)
           throw new BoardError("remote_error", "the board returned an invalid claim response");
-        if (!(error instanceof BoardError)) throw error;
+        if (!(error instanceof BoardError) || error instanceof WebPageError) throw error;
         // A remote error may reflect the bearer in its message or recovery guidance.
         throw new BoardError(
           error.code,
