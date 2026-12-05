@@ -50,13 +50,13 @@ Prefer stronger gates:
 
 ## CI Tiering
 
-| Tier | Runs when | Good for | Watch out for |
-| --- | --- | --- | --- |
-| Local preflight | before final answer or PR | cheap, fast, private repos | depends on humans/agents remembering |
-| PR fast checks | every pull request | lint, typecheck, unit tests | must stay fast |
-| Path-scoped checks | matching files changed | docs/content/packages | path filters can miss cross-cutting changes |
-| Nightly deep checks | scheduled | slow e2e, fuzz, full matrix | delayed feedback |
-| Release gate | before deploy/tag | migrations, smoke, security | can block urgent releases |
+| Tier                | Runs when                 | Good for                    | Watch out for                               |
+| ------------------- | ------------------------- | --------------------------- | ------------------------------------------- |
+| Local preflight     | before final answer or PR | cheap, fast, private repos  | depends on humans/agents remembering        |
+| PR fast checks      | every pull request        | lint, typecheck, unit tests | must stay fast                              |
+| Path-scoped checks  | matching files changed    | docs/content/packages       | path filters can miss cross-cutting changes |
+| Nightly deep checks | scheduled                 | slow e2e, fuzz, full matrix | delayed feedback                            |
+| Release gate        | before deploy/tag         | migrations, smoke, security | can block urgent releases                   |
 
 ## Recommendation Format
 

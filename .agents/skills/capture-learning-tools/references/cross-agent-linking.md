@@ -8,13 +8,13 @@ Keep one shared rulebook and small host adapters. Avoid copying the same rules i
 
 ## Common Files
 
-| Host or tool | Common instruction file |
-| --- | --- |
-| Codex | `AGENTS.md` |
-| Claude Code | `CLAUDE.md` |
-| Cursor | `.cursor/rules/` |
-| GitHub Copilot | `.github/copilot-instructions.md` |
-| Other agents | project-specific docs or adapter files |
+| Host or tool   | Common instruction file                |
+| -------------- | -------------------------------------- |
+| Codex          | `AGENTS.md`                            |
+| Claude Code    | `CLAUDE.md`                            |
+| Cursor         | `.cursor/rules/`                       |
+| GitHub Copilot | `.github/copilot-instructions.md`      |
+| Other agents   | project-specific docs or adapter files |
 
 ## Recommended Layout
 
@@ -38,6 +38,7 @@ Example Claude adapter:
 @AGENTS.md
 
 ## Claude-only notes
+
 - <only if needed>
 ```
 

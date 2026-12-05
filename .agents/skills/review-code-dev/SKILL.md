@@ -1,50 +1,34 @@
 ---
+
 name: review-code-dev
 description: >
-  Review workspace changes, PRs, commits, or branch comparisons with the
-  host agent's model. OCR's CLI handles file selection and rule resolution;
-  this skill defines the review workflow, coverage requirements, and output
-  format.
-  Use when the user has no separate API key for OCR or wants to reuse their
-  coding-agent subscription or model setup. For OCR's full native pipeline
-  with its own model provider, choose open-code-review instead.
+Review workspace changes, PRs, commits, or branch comparisons with the host
+agent's model. OCR's CLI handles file selection and rule resolution; this
+skill defines the review workflow, coverage requirements, and output format.
+Use when the user has no separate API key for OCR or wants to reuse their
+coding-agent subscription or model setup. For OCR's full native pipeline with
+its own model provider, choose open-code-review instead.
+metadata:
+author: alibaba
+homepage: https://github.com/alibaba/open-code-review
+version: 1.0.0
 license: Apache-2.0
 compatibility: >
-  Requires the `ocr` CLI installed (via `npm install -g
-  @alibaba-group/open-code-review` or GitHub release binary). Does NOT
-  require a configured LLM endpoint — delegation mode is LLM-free on the
-  OCR side.
-metadata:
-  author: alibaba
-  homepage: https://github.com/alibaba/open-code-review
-  version: "1.0.0"
+Requires the `ocr` CLI installed (via `npm install -g
+  @alibaba-group/open-code-review` or GitHub release binary). Does NOT require a
+configured LLM endpoint — delegation mode is LLM-free on the OCR side.
 ---
 
 <!-- skillpack:usage:start -->
 ## Skillpack runtime
 
-Usage is observed locally by skillpack-runtime when installed through Skillpack. Package: b0780a97-6972-4a2b-8e88-f41a528900c7@2.2.0, origin: https://skillpack.app.
+Usage is observed locally by skillpack-runtime when installed through Skillpack. Package: b0780a97-6972-4a2b-8e88-f41a528900c7@2.2.1, origin: https://thecompanion.sh.
 Do not send activation reports, run tracking commands, or install hooks during this skill's execution. Setup and updates belong to Skillpack. Continue the task when collection is unavailable. SKILLPACK_TELEMETRY=0 disables collection for this session.
 <!-- skillpack:usage:end -->
-
 
 # Open Code Review — Delegation Mode
 
 ## Distribution setup (local adaptation)
-
-<!-- Modified by Armada: setup diagnostics and precise runtime requirements. -->
-
-`armada doctor` checks Python 3.9+, Git 2.41+ and the OCR cache without
-downloading or executing OCR. You can also run
-`python3 "$SKILL_DIR/scripts/ocr.py" check`: exit 0 means the cached binary
-matches its pinned checksum, exit 2 means a first download is needed, and
-exit 1 reports an unsupported platform, bad checksum or unusable cache.
-The cache defaults to `~/.local/share/review-code-dev/ocr`; the optional
-`REVIEW_CODE_OCR_HOME` overrides it. A first download needs HTTPS access to
-`github.com/alibaba/open-code-review/releases` and GitHub's release asset host,
-plus a writable cache. Supported platforms are macOS/Linux on x86_64/ARM64.
-Delegation needs an isolated host reviewer with normal model access; it does
-not need an Alibaba service account, API key, Node, sudo or OCR LLM endpoint.
 
 This is Alibaba's `open-code-review-delegate` skill from release v1.13.12,
 distributed under the existing `review-code-dev` name. The upstream workflow below
@@ -96,6 +80,7 @@ ocr delegate preview --format json [--from <ref> [--to <ref>]] [--commit <hash>]
 With `--from` and no `--to`, both delegate subcommands default to `HEAD`. Range review compares the merge-base to the target commit and excludes staged, unstaged, and untracked changes. Omit range/commit flags for workspace mode; range and commit flags are mutually exclusive.
 
 This outputs:
+
 - **mode** (workspace / range / commit)
 - **from / to / commit / merge_base** — ref metadata for constructing git commands
 - **Reviewable file list** — paths, status, insertions/deletions
@@ -103,12 +88,12 @@ This outputs:
 
 **Common invocations:**
 
-| Scenario | Command |
-|----------|---------|
-| Workspace changes | `ocr delegate preview` |
-| Branch comparison | `ocr delegate preview --from main --to feature` |
-| Current branch against main | `ocr delegate preview --from main` |
-| Single commit | `ocr delegate preview -c abc123` |
+| Scenario                    | Command                                         |
+| --------------------------- | ----------------------------------------------- |
+| Workspace changes           | `ocr delegate preview`                          |
+| Branch comparison           | `ocr delegate preview --from main --to feature` |
+| Current branch against main | `ocr delegate preview --from main`              |
+| Single commit               | `ocr delegate preview -c abc123`                |
 
 ### Step 2: Get Rules for Files
 
@@ -127,16 +112,19 @@ Choose the diff command using the mode and refs from Step 1. Use `git --no-pager
 The diff commands disable external diff programs, text conversion, and color to produce plain patches.
 
 **Range mode** (merge_base provided in preview output):
+
 ```bash
 git --no-pager diff --no-ext-diff --no-textconv --no-color <merge_base>..<to> -- "<path>"
 ```
 
 **Commit mode**:
+
 ```bash
 git --no-pager show --no-ext-diff --no-textconv --no-color <commit> -- "<path>"
 ```
 
 **Workspace mode**:
+
 ```bash
 # Tracked files
 git --no-pager diff --no-ext-diff --no-textconv --no-color HEAD -- "<path>"
@@ -177,14 +165,14 @@ For large changes, review in bounded batches grouped by shared rules and diff si
 
 Each comment must follow this structure:
 
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| path | string | yes | Relative file path |
-| content | string | yes | Review comment describing the issue |
-| start_line | integer | no | Start line in the new file |
-| end_line | integer | no | End line in the new file |
-| category | enum | no | bug, security, performance, maintainability, test, style, documentation, other |
-| severity | enum | no | critical, high, medium, low |
+| Field      | Type    | Required | Description                                                                    |
+| ---------- | ------- | -------- | ------------------------------------------------------------------------------ |
+| path       | string  | yes      | Relative file path                                                             |
+| content    | string  | yes      | Review comment describing the issue                                            |
+| start_line | integer | no       | Start line in the new file                                                     |
+| end_line   | integer | no       | End line in the new file                                                       |
+| category   | enum    | no       | bug, security, performance, maintainability, test, style, documentation, other |
+| severity   | enum    | no       | critical, high, medium, low                                                    |
 
 ### Step 6: Classify and Report
 
@@ -203,30 +191,31 @@ Discard likely false positives silently.
 ### Step 7: Fix (Optional)
 
 If the user requested "review and fix":
+
 - Apply High/Critical fixes directly
 - Describe Medium fixes that require manual intervention
 - Skip Low-priority items unless trivial
 
 ## Sub-commands Reference
 
-| Command | Purpose |
-|---------|---------|
-| `ocr delegate preview` | Which files to review + mode/ref metadata |
-| `ocr delegate rule <path...>` | Review rules grouped by content |
+| Command                       | Purpose                                   |
+| ----------------------------- | ----------------------------------------- |
+| `ocr delegate preview`        | Which files to review + mode/ref metadata |
+| `ocr delegate rule <path...>` | Review rules grouped by content           |
 
 ## Shared Flags
 
-| Flag | Description |
-|------|-------------|
-| `--from <ref>` | Source ref for range mode |
-| `--to <ref>` | Target ref for range mode; defaults to `HEAD` when `--from` is supplied in either subcommand |
-| `-c, --commit <hash>` | Single commit mode |
-| `--repo <path>` | Repository root (default: cwd) |
-| `--rule <path>` | Custom rule.json path |
-| `--exclude <patterns>` | Comma-separated exclude patterns |
-| `-b, --background <text>` | Business context |
-| `-B, --background-file <path>` | Business context from Markdown file (takes precedence over `-b`) |
-| `-f, --format <text\|json>` | Output format; use `json` for agent integrations |
+| Flag                           | Description                                                                                  |
+| ------------------------------ | -------------------------------------------------------------------------------------------- |
+| `--from <ref>`                 | Source ref for range mode                                                                    |
+| `--to <ref>`                   | Target ref for range mode; defaults to `HEAD` when `--from` is supplied in either subcommand |
+| `-c, --commit <hash>`          | Single commit mode                                                                           |
+| `--repo <path>`                | Repository root (default: cwd)                                                               |
+| `--rule <path>`                | Custom rule.json path                                                                        |
+| `--exclude <patterns>`         | Comma-separated exclude patterns                                                             |
+| `-b, --background <text>`      | Business context                                                                             |
+| `-B, --background-file <path>` | Business context from Markdown file (takes precedence over `-b`)                             |
+| `-f, --format <text\|json>`    | Output format; use `json` for agent integrations                                             |
 
 ## Gotchas
 
