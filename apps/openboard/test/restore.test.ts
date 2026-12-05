@@ -233,7 +233,7 @@ test("recovers an attachment referenced by a schedule that has not sent yet", ()
     await clock.advance(start + 60_000);
     const config = loadConfig({ OPENBOARD_DATA_DIR: restored });
     const app = await compose(config, board.owner.hash, {
-      deps: { ...clock, log: { info() {}, error() {} } },
+      deps: { ...clock, log: { info() {}, warn() {}, error() {} } },
       backupBucket: () => board.bucket,
     });
     try {

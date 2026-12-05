@@ -27,7 +27,7 @@ async function start(people: readonly string[], orgs: readonly string[]) {
     now: () => NOW,
     requestId: () => "req-1",
     randomBytes,
-    log: { info() {}, error() {} },
+    log: { info() {}, warn() {}, error() {} },
   };
   const server = createCluster(config, { store }, deps);
   app = server;

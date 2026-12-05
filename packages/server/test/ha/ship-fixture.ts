@@ -69,6 +69,7 @@ export function runner(
       schedule: clock.schedule,
       log: {
         info() {},
+        warn() {},
         error(message) {
           if (!errors) throw new Error(message);
           errors.push(message);

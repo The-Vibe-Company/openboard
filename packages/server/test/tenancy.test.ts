@@ -38,7 +38,7 @@ async function twoOrganizations(): Promise<{ app: App; ada: Signed; bea: Signed 
     now: () => NOW,
     requestId: () => "req-1",
     randomBytes,
-    log: { info() {}, error() {} },
+    log: { info() {}, warn() {}, error() {} },
   };
   app = createCluster(config, { store }, deps);
   const [ada, bea] = people as [Signed, Signed];

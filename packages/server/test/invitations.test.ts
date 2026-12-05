@@ -52,7 +52,7 @@ async function setup(invitationMailer?: Deps["invitationMailer"]) {
       requestId: () => "req-1",
       schedule: unexpectedTimer,
       randomBytes: (length) => new Uint8Array(length).fill(++drawn),
-      log: { info: (_, fields) => log.push(fields), error: (_, fields) => log.push(fields) },
+      log: { info: (_, fields) => log.push(fields), warn: () => {}, error: (_, fields) => log.push(fields) },
     },
   );
   const acme = await person(store, "acme", 20);

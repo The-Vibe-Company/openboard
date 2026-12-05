@@ -23,7 +23,7 @@ test.each(["none", "standard-webhooks"])("delivers private static headers with s
     store,
     secretKey,
     webhookCustomSigning: true,
-    log: { info: log, error: log },
+    log: { info: log, warn: () => {}, error: log },
     schedule: () => () => {},
     watchJobs: (_kinds, _schedule, wake) => {
       wakes.push(wake);

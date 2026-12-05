@@ -61,7 +61,7 @@ type AppOptions = Pick<
 /**
  * The app a test runs on (`createCluster`): one app on in-memory SQLite, or with `OPENBOARD_TEST_DRIVER=postgres` two
  * instances on one fresh Postgres database whose `fetch` alternates between them. Its instances share
- * a fixed clock unless one is given, a logger that keeps the errors it is told unless one is given, request IDs
+ * a fixed clock unless one is given, a logger that keeps failure diagnostics unless one is given, request IDs
  * `req-1`, `req-2`, … in the order requests arrive, and random bytes all 1, then all 2, ….
  */
 export function makeApp(options: AppOptions = {}) {
@@ -70,7 +70,10 @@ export function makeApp(options: AppOptions = {}) {
   const now = options.now ?? (() => NOW);
   const log: Logger = options.log ?? {
     info: () => {},
-    error: (message, fields) => logged.push({ message, ...fields }),
+    warn: () => {},
+    error: (message, fields) => {
+      if (message !== "request" && message !== "job completed") logged.push({ message, ...fields });
+    },
   };
   let minted = 0;
   let drawn = 0;

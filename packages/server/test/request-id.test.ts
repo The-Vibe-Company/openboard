@@ -57,7 +57,7 @@ describe("x-request-id", () => {
     expect(response.headers.get("x-request-id")).toBe("trace-me");
     expect(lines.map((line) => [line.level, line.request_id])).toEqual([
       ["error", "trace-me"],
-      ["info", "trace-me"],
+      ["error", "trace-me"],
     ]);
   });
 });

@@ -10,6 +10,8 @@ import {
   type OrgView,
   SCHEDULE_SEND_JOB,
   TASK_EXPIRY_JOB,
+  WEBHOOK_DELIVERY_JOB,
+  WEBHOOK_RESEND_JOB,
 } from "@openboard/ports";
 import type { Deps } from "../deps.ts";
 import type { Tenants } from "../http/scope.ts";
@@ -18,18 +20,32 @@ import { blobGcJob } from "./blob-gc.ts";
 import { scheduleSendJob } from "./schedules.ts";
 import { taskExpiryJob } from "./task-expiry.ts";
 
+export interface JobResult {
+  readonly worked: boolean;
+  readonly count?: number;
+  readonly orgs?: number;
+  readonly outcome?: string;
+  readonly status?: number | null;
+  readonly attempt?: number;
+  readonly retry?: boolean;
+  readonly error?: string | null;
+  readonly level?: "info" | "warn" | "error";
+}
+
+type JobEffect = boolean | JobResult;
+
 export interface OrgJobHandler {
-  run(org: OrgView, job: Job, lease: JobLease, now: number, bucket?: Bucket): Promise<boolean>;
+  run(org: OrgView, job: Job, lease: JobLease, now: number, bucket?: Bucket): Promise<JobEffect>;
 }
 
 export interface ExternalBoardJobHandler {
-  runBoard(board: BoardView, job: Job, lease: JobLease): Promise<boolean>;
+  runBoard(board: BoardView, job: Job, lease: JobLease): Promise<JobEffect>;
 }
 
 export type JobHandlers = Readonly<Record<string, JobHandler | OrgJobHandler | ExternalBoardJobHandler>>;
 
 /** A job effect runs under the board lock, in the same transaction that consumes its lease. */
-export type JobHandler = (writer: BoardWriter, payload: JobPayload, now: number) => Promise<void>;
+export type JobHandler = (writer: BoardWriter, payload: JobPayload, now: number) => Promise<void> | Promise<JobEffect>;
 
 export function startBoardJobs(
   jobs: Jobs,
@@ -136,13 +152,22 @@ async function runLoggedEffect(
   instanceId: string,
   bucket?: Bucket,
 ) {
+  const started = deps.now();
+  const fields = { kind: job.kind, instanceId };
   try {
-    const ran = await runEffect(tenants, handler, job, lease, deps.now, bucket);
-    if (ran) deps.log.info("job completed", { kind: job.kind, instanceId });
-    return ran;
+    const result = await runEffect(tenants, handler, job, lease, deps.now, bucket);
+    const { worked, level = "info", ...details } = typeof result === "boolean" ? { worked: result } : result;
+    if (worked || level !== "info") {
+      deps.log[level]("job completed", { ...details, ...fields, ms: deps.now() - started });
+    }
+    return worked;
   } catch (error) {
     // Leave the lease to expire. An unsuccessful transaction rolls back both consumption and the effect.
-    deps.log.error("job failed", { kind: job.kind, instanceId, error: errorMessage(error) });
+    deps.log.error("job failed", {
+      ...fields,
+      ms: deps.now() - started,
+      error: job.kind === WEBHOOK_DELIVERY_JOB || job.kind === WEBHOOK_RESEND_JOB ? "internal" : errorMessage(error),
+    });
     return false;
   }
 }
@@ -154,7 +179,7 @@ function runEffect(
   lease: JobLease,
   now: () => number,
   bucket?: Bucket,
-): Promise<boolean> {
+): Promise<JobEffect> {
   if (typeof handler !== "function") {
     if ("runBoard" in handler) return handler.runBoard(tenants.jobBoard(job), job, lease);
     return handler.run(tenants.jobOrg(job), job, lease, now(), bucket);
@@ -163,8 +188,7 @@ function runEffect(
     const takenAt = now();
     const payload = await writer.takeJob(job.id, lease, takenAt);
     if (payload === null) return false;
-    await handler(writer, payload, Math.max(takenAt, lease.claimedAt));
-    return true;
+    return (await handler(writer, payload, Math.max(takenAt, lease.claimedAt))) ?? true;
   });
 }
 

@@ -25,6 +25,7 @@ test("the activity job resumes renewals after exhausting its window budget", asy
       now: () => now,
       log: {
         info() {},
+        warn() {},
         error: (message) => {
           throw new Error(message);
         },

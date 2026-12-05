@@ -72,6 +72,7 @@ function runners(store: ReturnType<typeof openSnapshotStore>, clock: ReturnType<
         requestId: () => `${instanceId}-${++id}`,
         randomBytes: (size) => new Uint8Array(size),
         log: {
+          warn() {},
           info(message, { kind }) {
             if (message === "job completed" && kind === USAGE_ROLLUP_JOB) completed.push(instanceId);
           },

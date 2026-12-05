@@ -37,7 +37,7 @@ function setup() {
       schedule: unexpectedTimer,
       randomBytes: (length) => new Uint8Array(length).fill(++drawn),
       fetch: fakeProvider,
-      log: { info() {}, error() {} },
+      log: { info() {}, warn() {}, error() {} },
     },
   );
 }

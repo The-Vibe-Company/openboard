@@ -59,7 +59,7 @@ test("board HTTP authentication receives the request's abort signal", async () =
     expect(app.logged).toContainEqual(
       expect.objectContaining({
         message: "request failed",
-        stack: expect.stringContaining("fixture request disconnected"),
+        reason: "internal",
       }),
     );
   } finally {

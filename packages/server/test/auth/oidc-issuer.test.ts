@@ -306,7 +306,7 @@ test("OIDC key-store failures reach the server error handler", async () => {
     expect(app.logged).toContainEqual(
       expect.objectContaining({
         message: "request failed",
-        stack: expect.stringContaining("fixture key store unavailable"),
+        reason: "internal",
       }),
     );
   } finally {

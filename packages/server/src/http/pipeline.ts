@@ -320,9 +320,19 @@ async function runMcp(
   return mcpPost(request, (operation, readInput) => {
     recordOperation(logged, operation);
     return runBoard(request, apiPath, operation, pipeline, caller, readInput).catch((error) =>
-      errorResponse(error, log),
+      loggedErrorResponse(error, logged, log),
     );
   });
+}
+
+/** Keep the wire envelope and discard unexpected error details at the logging boundary. */
+function loggedErrorResponse(error: unknown, logged: RequestLog, log: Logger) {
+  if (error instanceof BoardError) {
+    logged.reason = error.code;
+    return errorResponse(error, log);
+  }
+  logged.reason = "internal";
+  return errorResponse(undefined, { ...log, error: (message) => log.error(message, { reason: "internal" }) });
 }
 
 /** Redact invitation tokens and user approval codes before route matching. */
@@ -358,7 +368,7 @@ export async function handle(
       pipeline.staticFiles(request, url.pathname) ??
       run(request, url, { ...pipeline, ip, signal: request.signal }, logged, log));
   } catch (error) {
-    response = errorResponse(error, log);
+    response = loggedErrorResponse(error, logged, log);
   }
   if (
     logged.op === "getMetrics" ||
@@ -374,10 +384,16 @@ export async function handle(
   ) {
     response.headers.set("cache-control", "no-store");
   }
+  const { status } = response;
+  if (logged.reason === undefined && status >= 400) {
+    // Some routes return error responses directly, including static files and health probes.
+    logged.reason =
+      status === 404 ? "not_found" : status === 503 ? "unavailable" : status >= 500 ? "internal" : "invalid_request";
+  }
   response.headers.set(REQUEST_ID, requestId);
   const { route, ...fields } = logged;
   const elapsed = now() - started;
-  pipeline.metrics?.request(route ?? "unmatched", logged.op ?? "unmatched", response.status, elapsed);
-  logRequest(log, fields, response.status, elapsed);
+  pipeline.metrics?.request(route ?? "unmatched", logged.op ?? "unmatched", status, elapsed);
+  logRequest(log, fields, request.method, response, elapsed);
   return response;
 }

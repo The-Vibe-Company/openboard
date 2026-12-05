@@ -76,6 +76,7 @@ test("collects expired unattached uploads once and preserves referenced blobs", 
         requestId: () => `req-${++sequence}`,
         randomBytes: (length) => new Uint8Array(length).fill(++sequence),
         log: {
+          warn() {},
           info(message, fields) {
             if (message === "job completed" && fields.kind === BLOB_GC_JOB) completed++;
           },
@@ -108,7 +109,7 @@ test("collects expired unattached uploads once and preserves referenced blobs", 
     if (!record) throw new Error("missing orphan");
     expect(await clock.advance(NOW + 24 * hour)).toBe(app.instances.length);
     expect(errors).toEqual([]);
-    expect(completed).toBe(store.blobFiles ? 4 : 3);
+    expect(completed).toBe(store.blobFiles ? 3 : 2);
     expect(await board.attachments([shared, orphan])).toEqual([]);
     await missing(app, orphan);
     const latePost = await call(app, "POST", "/messages", { channel: "gc", attachments: [orphan] });

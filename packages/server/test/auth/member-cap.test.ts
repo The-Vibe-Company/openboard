@@ -56,7 +56,7 @@ async function setup() {
       schedule: unexpectedTimer,
       randomBytes: (length) => new Uint8Array(length).fill(++drawn),
       fetch: fakeProvider,
-      log: { info() {}, error() {} },
+      log: { info() {}, warn() {}, error() {} },
     },
   );
   const send = (method: string, path: string, headers: Record<string, string>, data?: unknown) =>

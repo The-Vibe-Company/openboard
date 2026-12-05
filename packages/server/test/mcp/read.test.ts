@@ -31,7 +31,7 @@ async function post(app: App, channel: string, text: string, re?: string) {
 
 test("MCP read tools return their exact REST JSON as structured content and one text item", async () => {
   const lines: unknown[] = [];
-  const app = makeApp({ log: { info: (_message, fields) => lines.push(fields), error: () => {} } });
+  const app = makeApp({ log: { info: (_message, fields) => lines.push(fields), warn: () => {}, error: () => {} } });
   try {
     const id = await post(app, "dev", "root");
     expect(id).toBe("2");

@@ -46,6 +46,7 @@ if (postgresTestUrl()) {
       randomBytes: (length: number) => new Uint8Array(length),
       log: {
         info() {},
+        warn() {},
         error(message: string) {
           logs.push(message);
         },

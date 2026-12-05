@@ -18,7 +18,7 @@ function localApp() {
     { store: openStore(now) },
     {
       now,
-      log: { info: () => {}, error: () => {} },
+      log: { info: () => {}, warn: () => {}, error: () => {} },
       requestId: () => "req-test",
       schedule: unexpectedTimer,
       randomBytes: (length) => new Uint8Array(length),

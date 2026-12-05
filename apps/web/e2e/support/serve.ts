@@ -92,7 +92,7 @@ async function bootApp(url: string, path: string, mode: ServerConfig["mode"], op
           const timer = setTimeout(run, delay);
           return () => clearTimeout(timer);
         },
-        log: { info() {}, error() {} },
+        log: { info() {}, warn() {}, error() {} },
         randomBytes: (length) => crypto.getRandomValues(new Uint8Array(length)),
         fetch: fakeProvider,
         ...(options.invitationMailer && { invitationMailer: options.invitationMailer }),

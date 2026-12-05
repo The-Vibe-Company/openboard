@@ -37,6 +37,7 @@ function deps(now: () => number): Deps {
     log: {
       /** Request lines stay quiet here: the bench measures requests and prints its own report. */
       info: () => {},
+      warn: () => {},
       error: (message, fields) => process.stderr.write(`${JSON.stringify({ message, ...fields })}\n`),
     },
     requestId: () => crypto.randomUUID(),

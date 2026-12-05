@@ -61,6 +61,7 @@ export function logShippingJobs(
       shipped = true;
     }
     if (stopped()) return false;
+    const started = deps.now();
     try {
       await tenants.jobOrg({ orgId }).shipLogs(
         (segment) => record(upload(bucket, orgId, segment, hosted)),
@@ -78,20 +79,20 @@ export function logShippingJobs(
           ),
       );
     } catch (error) {
-      deps.log.error("log shipping failed", { orgId, error: errorMessage(error) });
+      deps.log.error("log shipping failed", { orgId, ms: deps.now() - started, error: errorMessage(error) });
     }
     return shipped;
   }
 
   async function scan(after: number, stopped: () => boolean) {
-    let shipped = false;
+    let shipped = 0;
     while (!stopped()) {
       const orgs = await platform.shippingOrgs(after, pageSize);
       for (let i = 0; i < orgs.length; i += concurrency) {
         if (stopped()) return { next: after, shipped };
         const batch = orgs.slice(i, i + concurrency);
         const results = await Promise.all(batch.map((orgId) => shipOrg(orgId, stopped)));
-        shipped ||= results.some(Boolean);
+        shipped += results.filter(Boolean).length;
         after = batch.at(-1) ?? after;
       }
       if (orgs.length < pageSize) return { next: 0, shipped };
@@ -114,7 +115,7 @@ export function logShippingJobs(
       const rescheduled = await board.write((writer) =>
         writer.rescheduleJob(job.id, lease, deps.now(), dueAt, { after: next, idleDelay }),
       );
-      return rescheduled && shipped;
+      return { worked: rescheduled && shipped > 0, orgs: shipped };
     },
   };
   return { [SHIP_LOG_JOB]: shipment };

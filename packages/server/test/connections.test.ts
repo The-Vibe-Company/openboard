@@ -8,7 +8,9 @@ const SECRET = /^obc_[a-z2-7]{16}_[A-Za-z0-9_-]{43}$/;
 
 test("POST /x/connections creates a connection with its grant and answers its secret once", async () => {
   const logged: unknown[] = [];
-  const app = makeApp({ log: { info: (_, fields) => logged.push(fields), error: (_, fields) => logged.push(fields) } });
+  const app = makeApp({
+    log: { info: (_, fields) => logged.push(fields), warn: () => {}, error: (_, fields) => logged.push(fields) },
+  });
   try {
     const response = await call(app, "POST", "/x/connections", { name: "laptop", can: { "*": "all" }, direct: true });
     expect(response.status).toBe(201);

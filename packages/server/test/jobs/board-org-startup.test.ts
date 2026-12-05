@@ -25,7 +25,7 @@ test("retries a failed startup sweep and aborts in-flight discovery on close", a
         retry.resolve(run);
         return () => {};
       },
-      log: { info() {}, error: (message) => errors.push(message) },
+      log: { info() {}, warn() {}, error: (message) => errors.push(message) },
       requestId: () => "test",
       randomBytes: (length) => new Uint8Array(length),
     },
