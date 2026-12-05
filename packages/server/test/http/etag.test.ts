@@ -20,16 +20,21 @@ describe("stateless weak ETag and 304 Not Modified on safe board reads", () => {
     ["countTasks", "/tasks/counts"],
     ["listThreads", "/threads?channel=dev"],
     ["listTasks", "/tasks?channel=dev"],
+    ["listMessages", "/messages?channel=dev"],
+    ["readPost", "/posts/fixture"],
+    ["listSchedules", "/schedules"],
+    ["listSchemas", "/schemas"],
   ])("%s emits weak ETag with Vary and answers 304 when If-None-Match matches", async (_op, path) => {
     app = makeApp();
     await call(app, "POST", "/tasks", { channel: "dev", text: "Ship caching" });
+    await call(app, "POST", "/messages", { channel: "dev", text: "Original post", id: "fixture" });
 
     const first = await get(path);
     expect(first.status).toBe(200);
     const etag = first.headers.get("etag");
     expect(etag).toMatch(/^W\/"[A-Za-z0-9_-]{24}"$/);
     expect(first.headers.get("cache-control")).toBe("private, no-cache");
-    expect(first.headers.get("vary")).toBe("Authorization, Cookie, x-board-profile, x-board-can");
+    expect(first.headers.get("vary")).toBe("Authorization, Cookie, x-board-profile, x-board-can, Accept-Encoding");
     await first.json();
 
     const cached = await get(path, { "if-none-match": etag ?? "" });
@@ -37,7 +42,7 @@ describe("stateless weak ETag and 304 Not Modified on safe board reads", () => {
     expect(await cached.text()).toBe("");
     expect(cached.headers.get("etag")).toBe(etag);
     expect(cached.headers.get("cache-control")).toBe("private, no-cache");
-    expect(cached.headers.get("vary")).toBe("Authorization, Cookie, x-board-profile, x-board-can");
+    expect(cached.headers.get("vary")).toBe(first.headers.get("vary"));
     expect(cached.headers.get("content-type")).toBeNull();
 
     const strongTag = (etag ?? "").replace(/^W\//, "");
@@ -85,7 +90,7 @@ test("never bypasses auth on If-None-Match and skips non-targeted operations", a
   const events = await get("/events", { "if-none-match": "*" });
   expect(events.status).toBe(200);
   expect(events.headers.get("etag")).toBeNull();
-  expect(events.headers.get("vary")).toBe("Accept");
+  expect(events.headers.get("vary")).toBe("Accept, Accept-Encoding");
 });
 
 test("matchesIfNoneMatch and mergeVary follow RFC 9110 rules", () => {
@@ -94,7 +99,7 @@ test("matchesIfNoneMatch and mergeVary follow RFC 9110 rules", () => {
   expect(matchesIfNoneMatch("*", 'W/"abc"')).toBe(true);
   expect(matchesIfNoneMatch('w/"abc"', 'W/"abc"')).toBe(false);
   expect(matchesIfNoneMatch('"a,b", W/"abc"', 'W/"abc"')).toBe(true);
-  expect(matchesIfNoneMatch('"a\\"b", "abc"', 'W/"abc"')).toBe(true);
+  expect(matchesIfNoneMatch('"a\\", "abc"', 'W/"abc"')).toBe(true);
   expect(matchesIfNoneMatch('"other"', 'W/"abc"')).toBe(false);
 
   const headers = new Headers({ vary: "Accept" });

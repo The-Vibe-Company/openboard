@@ -21,7 +21,7 @@ import { recoverGrant } from "./errors.ts";
 import { validate } from "./input.ts";
 import { limitStream, limitWrite, type RequestLimits } from "./limits.ts";
 import type { Pipeline } from "./pipeline.ts";
-import { conditionalJson, mergeVary, operationResponse } from "./respond.ts";
+import { compressResponse, conditionalJson, mergeVary, operationResponse } from "./respond.ts";
 import type { BoardPath } from "./scope.ts";
 
 export type BoardOperation = Extract<(typeof operations)[number], { readonly scope: "board" }>;
@@ -84,13 +84,24 @@ const NO_STORE_BOARD_OPS = new Set([
   "getConnectionPolicy",
 ]);
 
-const ETAG_BOARD_OPS = new Set(["listChannels", "listActors", "countTasks", "listThreads", "listTasks"]);
+const TASK_CLAIM_BOARD_OPS = new Set(["createTask", "claimTask", "claimNextTask"]);
+const ETAG_BOARD_OPS = new Set([
+  "listChannels",
+  "listActors",
+  "countTasks",
+  "listThreads",
+  "listTasks",
+  "readThread",
+  "listMessages",
+  "readPost",
+  "listSchedules",
+  "listSchemas",
+]);
 const BOARD_READ_VARY = ["Authorization", "Cookie", PROFILE_HEADER, CAN_HEADER] as const;
 
-function applyBoardHeaders(operation: BoardOperation, response: Response): Response {
+function applyBoardHeaders(operation: BoardOperation, response: Response): void {
   if (NO_STORE_BOARD_OPS.has(operation.name)) response.headers.set("cache-control", "no-store");
   if (operation.eventStream) mergeVary(response.headers, "Accept");
-  return response;
 }
 
 function boardAudience(pipeline: Pipeline, path: BoardPath): string {
@@ -189,5 +200,11 @@ export async function runBoard(
     request.method === "GET" && ETAG_BOARD_OPS.has(operation.name)
       ? conditionalJson(output, request, 200, BOARD_READ_VARY)
       : operationResponse(operation, output);
-  return applyBoardHeaders(operation, response);
+  applyBoardHeaders(operation, response);
+  // These responses can contain credentials. Keep their lengths independent of compression.
+  if (NO_STORE_BOARD_OPS.has(operation.name) || TASK_CLAIM_BOARD_OPS.has(operation.name)) return response;
+  if (operation.responseType === "application/octet-stream") return response;
+  // MCP invokes the same operations but reads their JSON to build its own response.
+  if (!new URL(request.url).pathname.startsWith(`${path.mount}/`)) return response;
+  return compressResponse(response, request);
 }
