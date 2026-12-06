@@ -8,17 +8,17 @@ The repository should contain enough memory that a new contributor or agent can 
 
 ## Memory Destinations
 
-| Need                          | Destination                                             |
-| ----------------------------- | ------------------------------------------------------- |
-| How to work in this repo      | `AGENTS.md`                                             |
-| Claude-specific adapter       | `CLAUDE.md`                                             |
-| Setup steps                   | `README.md` or `docs/setup.md`                          |
-| Deployment steps              | `docs/deploy.md` or runbook                             |
-| Architecture rationale        | `docs/adr/NNN-title.md`                                 |
-| Repeated task                 | script plus docs                                        |
-| PR/release checklist          | `.github/pull_request_template.md` or `docs/release.md` |
-| Ownership/review expectations | CODEOWNERS, docs, or agent instructions                 |
-| Domain vocabulary             | `docs/glossary.md` or product docs                      |
+| Need | Destination |
+| --- | --- |
+| How to work in this repo | `AGENTS.md` |
+| Claude-specific adapter | `CLAUDE.md` |
+| Setup steps | `README.md` or `docs/setup.md` |
+| Deployment steps | `docs/deploy.md` or runbook |
+| Architecture rationale | `docs/adr/NNN-title.md` |
+| Repeated task | script plus docs |
+| PR/release checklist | `.github/pull_request_template.md` or `docs/release.md` |
+| Ownership/review expectations | CODEOWNERS, docs, or agent instructions |
+| Domain vocabulary | `docs/glossary.md` or product docs |
 
 ## ADR Template
 
@@ -28,15 +28,12 @@ Use ADRs for choices that future maintainers may want to revisit.
 # ADR NNN: <Decision>
 
 ## Context
-
 <why the choice was needed>
 
 ## Decision
-
 <what we chose>
 
 ## Consequences
-
 <tradeoffs, risks, follow-up>
 ```
 

@@ -1,10 +1,9 @@
 ---
-
 name: deep-dive
 description: Parallel multi-angle read-only exploration and red-teaming (3-6
-orthogonal subagents using codebase, web/Linkup SOTA, failure-mode, or cost
-axes) synthesized into one candid Decision Memo. Not for editing code or
-running benchmarks/fleets (use autoresearch or captain).
+  orthogonal subagents using codebase, web/Linkup SOTA, failure-mode, or cost
+  axes) synthesized into one candid Decision Memo. Not for editing code or
+  running benchmarks/fleets (use autoresearch or captain).
 metadata: {}
 ---
 
@@ -26,8 +25,7 @@ Respond in the language the user writes in.
 ## Step 1: Decompose into 3–6 orthogonal axes
 
 Split the question into **3 to 6 non-overlapping angles** so subagents never duplicate work:
-
-- Honor every axis the user explicitly named (_"regarde tel axe, tel axe, tel axe"_).
+- Honor every axis the user explicitly named (*"regarde tel axe, tel axe, tel axe"*).
 - Add 1–2 blind-spot axes only when clearly high-value. Typical axes:
   - **Primary-source / codebase reality** — read actual files, configs, schemas, or logs (never rely on memory or docs alone).
   - **State of the art / external benchmarks** — web research on current frontier patterns, OSS alternatives, or real post-mortems.
@@ -42,7 +40,6 @@ Split the question into **3 to 6 non-overlapping angles** so subagents never dup
 Launch all axes **in parallel in a single turn** using your host's native subagents (or cross-model `delegate_task` if diversity is helpful; use read-only Armada sandboxes only if remote repo/infra access is required).
 
 Give every subagent a tight brief:
-
 1. **Strictly read-only:** do NOT edit files or mutate external state.
 2. **Primary sources only:** verify claims against real files (`file:line`), command output, or current web sources — never guess.
 3. **Structured output:** return ranked **P0 / P1 / P2** (or top 5 findings), each with concrete evidence and an actionable recommendation. Zero fluff.

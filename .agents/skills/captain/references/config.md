@@ -3,7 +3,6 @@
 One declarative, secret-free config file covers **single-repo and multi-project workspaces**, **semantic & weighted model routing**, and **event-driven automations** (`after_pr`, `periodic`, `post_merge`).
 
 Where it lives:
-
 - **Single-repo session:** `<repo-root>/.captain/config.json` (git-excluded via `.git/info/exclude`, or committed with `.captain/.gitignore` ignoring runtime files).
 - **Multi-project session:** `<workspace-root>/.captain/config.json` (coordinating multiple repos/channels from one thread; changing a worker, weight, or policy updates every project at once).
 
@@ -128,7 +127,10 @@ Where it lives:
     }
   },
   "routing": {
-    "default": [{ "worker": "neon-fullstack", "weight": 2 }, { "worker": "codex-backend", "weight": 1 }],
+    "default": [
+      { "worker": "neon-fullstack", "weight": 2 },
+      { "worker": "codex-backend", "weight": 1 }
+    ],
     "rules": [
       {
         "when": "UI, visual design, landing pages, or design-system changes",
@@ -145,7 +147,10 @@ Where it lives:
       {
         "when": "Complex backend + frontend features, auth, tenancy, or migrations",
         "tier": "core",
-        "pool": [{ "worker": "neon-fullstack", "weight": 2 }, { "worker": "opus-design", "weight": 1 }]
+        "pool": [
+          { "worker": "neon-fullstack", "weight": 2 },
+          { "worker": "opus-design", "weight": 1 }
+        ]
       }
     ],
     "escalate_on_failure_to": "opus-design"
@@ -204,7 +209,6 @@ Where it lives:
 5. **Runtime state & `.captain/.gitignore`:**
    - Never store secrets, tokens, or credentials in `.captain/config.json`, `.captain/state.json`, or `.captain/HANDOFF.md`.
    - Runtime files belong in `.captain/` and MUST be ignored (via `.git/info/exclude` in local mode or `.captain/.gitignore` in shared mode):
-
      ```gitignore
      orch.log
      orch.log.*
@@ -218,6 +222,5 @@ Where it lives:
      experiments/
      rescues/
      ```
-
 6. **Backward compatibility with v2 single-repo configs:**
    - If a repo already has a v2 `.captain/config.json` (top-level `repo` + `openboard.channel` + `routing.builder_models`), `scripts/watchdog.sh` still reads it cleanly, and Captain offers a one-step non-destructive upgrade to `schema_version: 3` on the next `init` or `run`.
