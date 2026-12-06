@@ -1,10 +1,9 @@
 ---
-
 name: alexandria
 description: Curated prompt library (Alexandria) for saving, browsing,
-recommending, and running reusable engineering prompts on demand (e.g.
-agent-text ablation audit). Trigger whenever the user mentions Alexandria,
-asks to save a prompt, or wants to browse or run a saved prompt.
+  recommending, and running reusable engineering prompts on demand (e.g.
+  agent-text ablation audit). Trigger whenever the user mentions Alexandria,
+  asks to save a prompt, or wants to browse or run a saved prompt.
 metadata: {}
 ---
 
@@ -45,6 +44,6 @@ Respond in the user's language. Resolve `SKILL_DIR` once as the directory contai
 
 ## Prompt Index
 
-| Slug                        | Use when                                                                                                                                                                                             | Scope / Cost             | File                                                                         |
-| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ | ---------------------------------------------------------------------------- |
+| Slug | Use when | Scope / Cost | File |
+| --- | --- | --- | --- |
 | `audit-agent-text-ablation` | Audit `AGENTS.md`, skills, rules, and architecture docs; replace enforceable prose with code/types/lints/tests; prove remaining text earns its context window via blinded 3-condition ablation evals | Edits repo + heavy evals | [prompts/audit-agent-text-ablation.md](prompts/audit-agent-text-ablation.md) |

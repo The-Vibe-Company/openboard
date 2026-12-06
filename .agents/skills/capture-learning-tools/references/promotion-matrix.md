@@ -4,18 +4,18 @@ Use this reference to choose the right home for a learning.
 
 ## Destination Rules
 
-| Learning type             | Best destination       | Use when                                               | Avoid when                                |
-| ------------------------- | ---------------------- | ------------------------------------------------------ | ----------------------------------------- |
-| Shared project convention | `AGENTS.md`            | Agents and developers should know it before editing    | It can be enforced by a test              |
-| Claude-only behavior      | `CLAUDE.md`            | The rule is specific to Claude Code or Claude commands | The rule should apply to Codex/Cursor too |
-| Path-specific behavior    | folder agent rules     | Only one package, app, or directory needs it           | It affects the whole repo                 |
-| Reproducible bug          | test                   | The bad behavior can be asserted                       | The behavior is subjective or unstable    |
-| Missing verification      | CI workflow            | The check should block or warn on PRs                  | It is too slow/costly for every PR        |
-| Repeated manual step      | script or task command | Humans/agents repeat the same validation               | It is cheaper as a short checklist        |
-| Architecture decision     | ADR                    | Future maintainers need the rationale                  | It is just an implementation detail       |
-| Setup knowledge           | README/runbook         | A person needs steps to run or deploy                  | It should be enforced automatically       |
-| Reusable agent behavior   | existing skill         | The pattern applies across many repos                  | It is project-specific                    |
-| One-off judgment          | no automation          | The lesson is not likely to recur                      | Risk is high or recurrence is likely      |
+| Learning type | Best destination | Use when | Avoid when |
+| --- | --- | --- | --- |
+| Shared project convention | `AGENTS.md` | Agents and developers should know it before editing | It can be enforced by a test |
+| Claude-only behavior | `CLAUDE.md` | The rule is specific to Claude Code or Claude commands | The rule should apply to Codex/Cursor too |
+| Path-specific behavior | folder agent rules | Only one package, app, or directory needs it | It affects the whole repo |
+| Reproducible bug | test | The bad behavior can be asserted | The behavior is subjective or unstable |
+| Missing verification | CI workflow | The check should block or warn on PRs | It is too slow/costly for every PR |
+| Repeated manual step | script or task command | Humans/agents repeat the same validation | It is cheaper as a short checklist |
+| Architecture decision | ADR | Future maintainers need the rationale | It is just an implementation detail |
+| Setup knowledge | README/runbook | A person needs steps to run or deploy | It should be enforced automatically |
+| Reusable agent behavior | existing skill | The pattern applies across many repos | It is project-specific |
+| One-off judgment | no automation | The lesson is not likely to recur | Risk is high or recurrence is likely |
 
 ## Priority
 

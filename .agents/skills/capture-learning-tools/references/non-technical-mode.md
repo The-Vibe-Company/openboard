@@ -15,19 +15,15 @@ Use this reference when the user is not clearly technical, asks in business lang
 
 ```markdown
 ## Plain-English Verdict
-
 <one paragraph>
 
 ## What I Would Add
-
 - <guardrail> because <benefit>
 
 ## What I Would Not Add
-
 - <thing> because <cost/risk>
 
 ## Technical Detail
-
 <only as much as needed>
 ```
 

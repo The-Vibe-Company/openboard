@@ -1,10 +1,9 @@
 ---
-
 name: captain
 description: OpenBoard + Armada fleet orchestrator and methodology hub across
-single or multi-project workspaces (init, plan, run, resume, challenge) with
-semantic routing and event automations. Routes to autoresearch, deep-dive, and
-the alexandria prompt library.
+  single or multi-project workspaces (init, plan, run, resume, challenge) with
+  semantic routing and event automations. Routes to autoresearch, deep-dive, and
+  the alexandria prompt library.
 metadata: {}
 ---
 
@@ -29,16 +28,16 @@ Respond in the user's language. Resolve `SKILL_DIR` once as the directory contai
 
 Inspect `.captain/config.json` ([references/config.md](references/config.md)), `ob whoami`, and open PRs briefly, then route to the right skill or mode:
 
-| Need                                                           | Route to                 | Action                                                                                                              |
-| -------------------------------------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------- |
-| **Multi-angle read-only exploration / SOTA / Linkup research** | **`deep-dive`** skill    | Invoke `deep-dive` (3–6 parallel read-only scouts → Decision Memo).                                                 |
-| **Iterative optimization / benchmarks / Karpathy loop**        | **`autoresearch`** skill | Invoke `autoresearch` (4-decision contract → Linkup SOTA feeder → baseline → competing arms → keep/discard ledger). |
-| **Browse, run, or save curated prompts (Alexandria)**          | **`alexandria`** skill   | Invoke `alexandria` (file-per-prompt library: browse index, run one prompt, or save a new prompt).                  |
-| **Onboard repo/workspace, templates, v2→v3 upgrade**           | **`init`** mode          | Read [references/config.md](references/config.md) + [references/init.md](references/init.md).                       |
-| **Grill decisions & slice into OpenBoard DAG**                 | **`plan`** mode          | Invoke `grilling`, then read [references/plan.md](references/plan.md).                                              |
-| **Supervise Armada fleet, semantic routing & automations**     | **`run`** mode           | Read [references/config.md](references/config.md) + [references/run.md](references/run.md).                         |
-| **Resume after compaction/drop or write `HANDOFF.md`**         | **`resume`** mode        | Read [references/resume.md](references/resume.md).                                                                  |
-| **Audit merged PRs or pre-promotion experiments**              | **`challenge`** mode     | Read [references/challenger.md](references/challenger.md).                                                          |
+| Need | Route to | Action |
+| --- | --- | --- |
+| **Multi-angle read-only exploration / SOTA / Linkup research** | **`deep-dive`** skill | Invoke `deep-dive` (3–6 parallel read-only scouts → Decision Memo). |
+| **Iterative optimization / benchmarks / Karpathy loop** | **`autoresearch`** skill | Invoke `autoresearch` (4-decision contract → Linkup SOTA feeder → baseline → competing arms → keep/discard ledger). |
+| **Browse, run, or save curated prompts (Alexandria)** | **`alexandria`** skill | Invoke `alexandria` (file-per-prompt library: browse index, run one prompt, or save a new prompt). |
+| **Onboard repo/workspace, templates, v2→v3 upgrade** | **`init`** mode | Read [references/config.md](references/config.md) + [references/init.md](references/init.md). |
+| **Grill decisions & slice into OpenBoard DAG** | **`plan`** mode | Invoke `grilling`, then read [references/plan.md](references/plan.md). |
+| **Supervise Armada fleet, semantic routing & automations** | **`run`** mode | Read [references/config.md](references/config.md) + [references/run.md](references/run.md). |
+| **Resume after compaction/drop or write `HANDOFF.md`** | **`resume`** mode | Read [references/resume.md](references/resume.md). |
+| **Audit merged PRs or pre-promotion experiments** | **`challenge`** mode | Read [references/challenger.md](references/challenger.md). |
 
 Never ask the user for facts you can read from git, files, `ob`, `armada`, or `gh`. Put only genuine **decisions** to the user.
 
