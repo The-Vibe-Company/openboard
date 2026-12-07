@@ -2,6 +2,7 @@ import { type CliSpec, claimNextTask, operations } from "@openboard/contract";
 import { leaseSeconds } from "../duration.ts";
 import { printDerivedResult, taskMentions } from "../format-mentions.ts";
 import { type RegisteredCommand as Command, type CommandContext, Misuse } from "./index.ts";
+import { guardNumericChannel } from "./input/channel.ts";
 import { writeText } from "./input/write.ts";
 import { isQualified, profileActor, taskAssignCommand } from "./tasks/assign.ts";
 import { taskNeedsCommand } from "./tasks/needs.ts";
@@ -228,6 +229,14 @@ function derive(operation: Contracted & { cli: CliSpec }): Command {
       const file = write && hasOption("--file", ctx, flags, fields);
       const positionals = post && hasOption("--re", ctx, flags, fields) ? ["text"] : args;
       const parsed = inputOf(ctx, positionals, fields, flags, nullEntries, file ? undefined : alternative);
+      if (
+        (post || createTask) &&
+        parsed.re === undefined &&
+        typeof parsed.channel === "string" &&
+        /^#?\d+$/.test(parsed.channel)
+      ) {
+        await guardNumericChannel(ctx.client, parsed.channel);
+      }
       if (createTask && file && parsed.single !== true && parsed.schema === undefined) {
         const { runTaskBatch } = await import("./tasks/batch.ts");
         return runTaskBatch(ctx, parsed);
