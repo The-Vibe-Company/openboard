@@ -5,6 +5,8 @@ import type { Db, Dialect, Row } from "../../db.ts";
 import { type Fragment, query, sql } from "../../sql.ts";
 import { splice } from "../threads.ts";
 import {
+  ACTIVE_CHANNEL,
+  activeTaskChannel,
   expiredTaskClaim,
   matchesTaskLabels,
   oneChannel,
@@ -49,12 +51,16 @@ function readyTaskProbe(
   priority: typeof assignedTask | typeof sharedTask | typeof ownTask,
   filtered: boolean,
 ) {
-  const probe = sql`SELECT board_id, id FROM (
+  const probe = splice(
+    sql`SELECT board_id, id FROM (
     SELECT t.board_id, t.id FROM tasks AS t
     WHERE t.org_id = ${"orgId"} AND t.board_id = ${"boardId"} AND t.root_deleted = 0
-      AND ${CHANNELS} AND ${PRIORITY} AND ${STATE} ${LABELS}
+      AND ${CHANNELS} AND ${ACTIVE_CHANNEL} AND ${PRIORITY} AND ${STATE} ${LABELS}
     ORDER BY t.id LIMIT 1
-  ) AS candidate WHERE board_id = ${"boardId"}`;
+  ) AS candidate WHERE board_id = ${"boardId"}`,
+    ACTIVE_CHANNEL,
+    activeTaskChannel,
+  );
   const scoped = splice(
     splice(splice(probe, CHANNELS, channels), PRIORITY, priority),
     LABELS,

@@ -22,6 +22,7 @@ export const setTaskNeeds = defineOperation({
   },
   output: Type.Object({ task: TaskRoot }),
   errors: [
+    "channel_archived",
     "invalid_request",
     "message_not_found",
     "not_a_task",

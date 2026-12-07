@@ -6,6 +6,11 @@ export const oneChannel = sql`t.channel = ${"channel"}`;
 export const subtreeChannels = sql`(t.channel = ${"channel"} OR t.channel LIKE ${"under"} ESCAPE '\\')`;
 export type TaskChannels = Statement<"boardId" | "channel" | "under">;
 
+export const ACTIVE_CHANNEL: Fragment = { fragment: () => "" };
+export const activeTaskChannel = sql`t.channel NOT IN (
+  SELECT path FROM channels WHERE org_id = ${"orgId"} AND board_id = ${"boardId"} AND archived_at IS NOT NULL
+)`;
+
 export const liveTaskRoot = sql`t.root_deleted = 0`;
 export const deletedTerminalRoot = sql`t.root_deleted <> 0 AND t.state IN ('canceled', 'completed')`;
 export const expiredTaskClaim = sql`t.claim_until <= CAST(${"now"} AS BIGINT)`;

@@ -14,7 +14,7 @@ import { download, finishUpload, startUpload, upload } from "./attachments/index
 import { readBoardAudit, readOrgAudit } from "./audit.ts";
 import { getAvatar } from "./avatars/get.ts";
 import { createBoard, deleteBoard, listBoards } from "./boards.ts";
-import { createChannel, listChannels } from "./channels.ts";
+import { archiveChannel, createChannel, listChannels, unarchiveChannel } from "./channels.ts";
 import { getConnectionPolicy } from "./connection-policy/policy.ts";
 import {
   claimConnection,
@@ -120,6 +120,7 @@ export const operations = [
   ackInbox,
   ackWatcherMatch,
   approveDeviceSignIn,
+  archiveChannel,
   cancelSchedule,
   cancelTask,
   blockTask,
@@ -197,6 +198,7 @@ export const operations = [
   retryWebhookDelivery,
   listWebhooks,
   testWebhook,
+  unarchiveChannel,
   unblockTask,
   assignTask,
   pollDeviceSignIn,
@@ -247,6 +249,7 @@ export {
   ackInbox,
   ackWatcherMatch,
   approveDeviceSignIn,
+  archiveChannel,
   assignTask,
   blockTask,
   cancelSchedule,
@@ -359,6 +362,7 @@ export {
   showTyping,
   startDeviceSignIn,
   testWebhook,
+  unarchiveChannel,
   unblockTask,
   updateGrant,
   updateInbound,

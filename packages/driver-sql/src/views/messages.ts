@@ -1,5 +1,5 @@
 import type { Message } from "@openboard/contract";
-import { type BoardEvent, checkDailyEvents, dailyEventWindow } from "@openboard/core";
+import { type BoardEvent, checkDailyEvents, dailyEventWindow, isoTime } from "@openboard/core";
 import type { BoardGrantReads, BoardKeys, BoardScope, BoardView, BoardWriter, Broadcaster } from "@openboard/ports";
 import type { Db, Dialect } from "../db.ts";
 import { query } from "../sql.ts";
@@ -7,7 +7,7 @@ import { actorReads, lockBoardAs } from "./actors.ts";
 import { findAgent, findAgentByClaimKey } from "./agents.ts";
 import { attachmentReads } from "./attachments/index.ts";
 import { boardIdentity, repairStoredBytes, setHead } from "./boards.ts";
-import { findChannel } from "./channels.ts";
+import { channelView, findChannel } from "./channels.ts";
 import { connectionNamed, connectionQuota, findConnection, nextGrant, profileHolder } from "./connections.ts";
 import { activeGrant, grantReads, otherGrantIssuers } from "./grants.ts";
 import { inboundWriter } from "./inbound/index.ts";
@@ -135,6 +135,17 @@ function eventWriter(
   };
 }
 
+async function replyTarget(tx: Db, dialect: Dialect, keys: BoardKeys, id: number) {
+  const [row] = await query(tx, dialect, messageStatements.replyTarget, { ...keys, id });
+  if (!row) return null;
+  return {
+    id: Number(row.id),
+    channel: String(row.channel),
+    thread: Number(row.thread),
+    ...(row.archived_at == null ? {} : { archivedAt: isoTime(Number(row.archived_at)) }),
+  };
+}
+
 function writer(
   tx: Db,
   dialect: Dialect,
@@ -143,10 +154,10 @@ function writer(
   committed: BoardEvent[],
   jobs: ReturnType<typeof jobWriter>,
   now: number,
-  taskId: number | null,
+  target: number | string | null,
   enqueued: JobWrites["committed"],
 ): BoardWriter {
-  const preloaded = (id: number) => (id === taskId && committed.length === 0 ? locked.row : undefined);
+  const preloaded = (id: number) => (id === target && committed.length === 0 ? locked.row : undefined);
   const usage = messageStorage(tx, dialect, keys, locked.storage, preloaded);
   const events = eventWriter(tx, dialect, keys, locked, committed, usage, now, enqueued);
   return {
@@ -162,7 +173,11 @@ function writer(
     get head() {
       return events.head;
     },
-    channel: (path) => findChannel(tx, dialect, keys, path),
+    async channel(path) {
+      const loadedPath = typeof target === "string" ? target : locked.row.path;
+      if (committed.length === 0 && path === loadedPath) return channelView(locked.row);
+      return findChannel(tx, dialect, keys, path);
+    },
     actor: locked.actor,
     async mentionActors(handles) {
       const rows = await query(tx, dialect, messageStatements.mentionActors, {
@@ -183,11 +198,7 @@ function writer(
       const rows = await query(tx, dialect, messageStatements.threadWriters, { ...keys, thread });
       return new Set(rows.map(({ actor }) => String(actor)));
     },
-    async replyTarget(id) {
-      const [row] = await query(tx, dialect, messageStatements.replyTarget, { boardId: keys.boardId, id });
-      if (!row) return null;
-      return { id: Number(row.id), channel: String(row.channel), thread: Number(row.thread) };
-    },
+    replyTarget: (id) => replyTarget(tx, dialect, keys, id),
     message: usage.readMessage,
     async newerReply(thread, after) {
       const [row] = await query(tx, dialect, messageStatements.newerReply, { boardId: keys.boardId, thread, after });
@@ -242,14 +253,14 @@ export function boardView(
     ...taskReads(db, dialect, keys),
     ...grantReads(db, dialect, keys),
     identity: () => boardIdentity(db, dialect, keys),
-    async write(fn, as, taskId = null) {
+    async write(fn, as, target = null) {
       let release: (() => void) | undefined;
       let enqueued: Map<string, number> | undefined;
       try {
         const { result, page } = await db.transaction(async (tx) => {
           const now = jobs.now();
           const window = dailyEventWindow(Number.isFinite(now) ? now : 0);
-          const locked = await lockBoardAs(tx, dialect, keys, as ?? null, window, taskId);
+          const locked = await lockBoardAs(tx, dialect, keys, as ?? null, window, target);
           const { head, storage } = locked;
           const events: BoardEvent[] = [];
           const enqueuing: JobWrites["committed"] = (kind, dueAt) => {
@@ -257,7 +268,7 @@ export function boardView(
             enqueued.set(kind, Math.min(dueAt, enqueued.get(kind) ?? Infinity));
           };
           const queue = jobWriter(tx, dialect, keys, enqueuing);
-          const boardWriter = writer(tx, dialect, keys, locked, events, queue, jobs.now(), taskId, enqueuing);
+          const boardWriter = writer(tx, dialect, keys, locked, events, queue, jobs.now(), target, enqueuing);
           const result = await fn(boardWriter);
           const page = boardWriter.head > head ? { after: head, head: boardWriter.head, events } : undefined;
           if (page !== undefined && storage.staleSiblings) await repairStoredBytes(tx, dialect, keys);

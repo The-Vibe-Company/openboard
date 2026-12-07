@@ -17,6 +17,7 @@ import type { BoardWriter, TaskCountQuery, TaskListQuery } from "@openboard/port
 import { canListMentionActors, canReadChannel, unrestrictedLocalOwner, withoutMentionDetails } from "../auth/access.ts";
 import { authorOf } from "../auth/author.ts";
 import { resolveAttachments } from "./attachments/index.ts";
+import { activeChannel } from "./channels/archive.ts";
 import type { BoardContext, Handler } from "./index.ts";
 import { resolvePostMentions, visibleReplay, writeWithMentionVisibility } from "./messages.ts";
 import { writeNewTask } from "./tasks/claim.ts";
@@ -57,6 +58,7 @@ export const createTaskHandler: Handler<typeof createTask> = async (ctx, input) 
     ctx,
     command.text,
     async (writer, visibility) => {
+      await activeChannel(writer, channel);
       const landed = id === undefined ? null : await writer.clientPost(id);
       const state = { head: writer.head, actor: writer.actor, landed };
       const context = { by: ctx.by, author: authorOf(ctx.by), now: ctx.now() };
@@ -86,6 +88,7 @@ export const createTaskHandler: Handler<typeof createTask> = async (ctx, input) 
       };
     },
     ctx.by.actor,
+    channel,
   );
   if (!replay) return answer;
   const visible = await visibleReplay(ctx, answer.task);
@@ -110,6 +113,7 @@ async function makeTask(ctx: BoardContext, re: string, input: InputOf<typeof cre
   const answer = await ctx.board.write(
     async (writer) => {
       const target = position === null ? null : await writer.message(position);
+      await activeChannel(writer, target?.channel);
       const state = { head: writer.head, target, actor: writer.actor };
       const now = ctx.now();
       const decided = decideMakeTask(state, re, {

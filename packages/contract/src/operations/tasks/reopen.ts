@@ -15,7 +15,7 @@ export const reopenTask = defineOperation({
     task: TaskRoot,
     outcome: Type.Optional(Type.Union([Type.Literal("reopened"), Type.Literal("unchanged")])),
   }),
-  errors: ["invalid_request", "message_not_found", "not_a_task", "task_not_owned", "task_finished"],
+  errors: ["channel_archived", "invalid_request", "message_not_found", "not_a_task", "task_not_owned", "task_finished"],
   access: { permission: "read", channel: "fromMessage" },
   effects: { readOnly: false, idempotent: true, emits: ["task.reopened"] },
   cli: { command: ["tasks", "reopen"], args: ["id"] },

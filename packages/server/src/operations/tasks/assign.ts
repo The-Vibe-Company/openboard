@@ -3,6 +3,7 @@ import { agents, decideAssignTask, grants, parseId } from "@openboard/core";
 import { canListMentionActors, unrestrictedLocalOwner, withoutMentionDetails } from "../../auth/access.ts";
 import { authorOf } from "../../auth/author.ts";
 import { callerCan } from "../../deps.ts";
+import { activeChannel } from "../channels/archive.ts";
 import type { Handler } from "../index.ts";
 
 export const assignTaskHandler: Handler<typeof assignTask> = (ctx, input) => {
@@ -10,6 +11,7 @@ export const assignTaskHandler: Handler<typeof assignTask> = (ctx, input) => {
   return ctx.board.write(
     async (writer) => {
       const target = position === null ? null : await writer.message(position);
+      await activeChannel(writer, target?.channel);
       const channelPermissions = target ? agents.allowedAt(ctx.by[callerCan] ?? {}, target.channel) : [];
       const permissions = unrestrictedLocalOwner(ctx.by) ? grants.PERMISSIONS : channelPermissions;
       const { task, events } = decideAssignTask(

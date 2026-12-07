@@ -41,6 +41,7 @@ export const claimTask = defineOperation({
   },
   output: Type.Object({ task: TaskRoot, claim: TaskClaim }),
   errors: [
+    "channel_archived",
     "invalid_request",
     "message_not_found",
     "not_a_task",

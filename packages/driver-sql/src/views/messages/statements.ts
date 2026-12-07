@@ -90,8 +90,9 @@ export const messageStatements = {
       AND m.version = CAST(proof.value ->> 2 AS BIGINT)`,
   threadWriters: sql`SELECT DISTINCT actor FROM messages WHERE org_id = ${"orgId"} AND board_id = ${"boardId"}
     AND (id = ${"thread"} OR re = ${"thread"})`,
-  replyTarget: sql`SELECT id, channel, COALESCE(re, id) AS thread FROM messages
-    WHERE board_id = ${"boardId"} AND id = ${"id"}`,
+  replyTarget: sql`SELECT m.id, m.channel, COALESCE(m.re, m.id) AS thread, c.archived_at
+    FROM messages m LEFT JOIN channels c ON c.org_id = m.org_id AND c.board_id = m.board_id AND c.path = m.channel
+    WHERE m.org_id = ${"orgId"} AND m.board_id = ${"boardId"} AND m.id = ${"id"}`,
   message: sql`SELECT view FROM messages WHERE org_id = ${"orgId"} AND board_id = ${"boardId"} AND id = ${"id"}`,
   editMessage: sql`UPDATE messages SET text = ${"text"}, text_lower = ${"textLower"}, revision = ${"revision"},
     version = ${"version"}, view = ${"view"} WHERE org_id = ${"orgId"} AND board_id = ${"boardId"} AND id = ${"id"}`,

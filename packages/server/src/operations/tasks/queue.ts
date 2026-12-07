@@ -62,7 +62,9 @@ async function waitForClaim(ctx: BoardContext, input: Input, seconds: number): P
     const page = await longPoll(tail, undefined, seconds, signal, ctx.schedule, async (after, committed) => {
       if (after === undefined) return attempt(ctx.by);
       const scanned = committed?.read(filters) ?? (await ctx.board.readEvents(after, filters));
-      if (!mayClaim() || !scanned.events.some((event) => taskBecameAvailable(event.type))) {
+      // A cursor gap can include an audit-only unarchive that made an existing task eligible.
+      const hiddenChanges = scanned.cursor - after > scanned.events.length;
+      if (!mayClaim() || (!hiddenChanges && !scanned.events.some((event) => taskBecameAvailable(event.type)))) {
         return { ...scanned, events: [] };
       }
       return attempt(await ctx.reauthorize());

@@ -6,6 +6,8 @@ import { type Fragment, query, type Statement, sql } from "../../sql.ts";
 import { splice } from "../threads.ts";
 import { taskAssignee, taskAuthor, taskAuthorJoin, taskOwner } from "./actors.ts";
 import {
+  ACTIVE_CHANNEL,
+  activeTaskChannel,
   deletedTerminalRoot,
   everyChannel,
   expiredTaskClaim,
@@ -96,12 +98,16 @@ function taskProbe(channels: TaskChannels, latest: boolean, deleted: boolean, st
   const index =
     !latest || deleted || channels === subtreeChannels ? noIndex : channels === oneChannel ? channelIndex : boardIndex;
   const cursor = latest && channels === subtreeChannels ? subtreeCursor : taskId;
-  const probe = sql`SELECT board_id, id, active FROM (
+  const probe = splice(
+    sql`SELECT board_id, id, active FROM (
     SELECT t.board_id, t.id, t.active FROM tasks AS t${index} ${ROOT_JOIN}
-    WHERE t.board_id = ${"boardId"} AND ${CHANNELS} AND ${ROOT} AND ${cursor} > CAST(${"after"} AS BIGINT)
+    WHERE t.board_id = ${"boardId"} AND ${CHANNELS} AND ${ACTIVE_CHANNEL} AND ${ROOT} AND ${cursor} > CAST(${"after"} AS BIGINT)
       AND ${STATES} ${FILTERS}
     ORDER BY ${order} LIMIT CAST(${"limit"} AS BIGINT)
-  ) AS probe WHERE board_id = ${"boardId"}`;
+  ) AS probe WHERE board_id = ${"boardId"}`,
+    ACTIVE_CHANNEL,
+    activeTaskChannel,
+  );
   const stateFilter = state === undefined ? anyState : sql`t.state = ${state}`;
   const effective =
     state === undefined || state === "storedClaimed"

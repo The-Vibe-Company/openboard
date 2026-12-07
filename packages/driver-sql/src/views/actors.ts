@@ -53,7 +53,7 @@ export async function lockBoardAs(
   keys: BoardKeys,
   actor: string | null,
   window: Parameters<typeof lockBoard>[4],
-  taskId: number | null = null,
+  target: number | string | null = null,
 ) {
   const { head, row, storage, dailyEvents, actorLoaded, hasWatchers, hasWebhooks } = await lockBoard(
     tx,
@@ -61,7 +61,9 @@ export async function lockBoardAs(
     keys,
     actor,
     window,
-    taskId,
+    typeof target === "number" ? target : null,
+    false,
+    typeof target === "string" ? target : null,
   );
   const known = actor !== null && !actorLoaded ? await findActor(tx, dialect, keys, actor) : actorView(row);
   return { head, storage, dailyEvents, hasWatchers, hasWebhooks, actor: known, row };

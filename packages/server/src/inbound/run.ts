@@ -22,6 +22,7 @@ import {
   taskForUnblock,
 } from "@openboard/core";
 import type { BoardWriter, InboundRecord } from "@openboard/ports";
+import { activeChannel } from "../operations/channels/archive.ts";
 
 type Result = OutputOf<typeof receiveInboundEvent>;
 type MissingThread = { error: { code: "thread_not_found"; message: string } };
@@ -165,6 +166,7 @@ export async function runInbound(
     if (!required || !permissions.includes(required)) {
       throw new BoardError("forbidden", `the inbound endpoint needs ${required} in the thread's channel`);
     }
+    await activeChannel(writer, root.channel);
     const rendered = renderInboundAction(action, body, root);
     const { permission, input } = rendered;
     const state = { head: writer.head, actor, target: root };

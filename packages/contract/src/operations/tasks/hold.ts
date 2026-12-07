@@ -23,6 +23,7 @@ export const blockTask = defineOperation({
   },
   output: Type.Object({ task: TaskRoot }),
   errors: [
+    "channel_archived",
     "invalid_request",
     "message_not_found",
     "not_a_task",
@@ -50,7 +51,7 @@ export const unblockTask = defineOperation({
     task: TaskRoot,
     outcome: Type.Optional(Type.Union([Type.Literal("unblocked"), Type.Literal("unchanged")])),
   }),
-  errors: ["invalid_request", "message_not_found", "not_a_task", "task_not_owned"],
+  errors: ["channel_archived", "invalid_request", "message_not_found", "not_a_task", "task_not_owned"],
   access: { permission: "read", channel: "fromMessage" },
   effects: { readOnly: false, idempotent: true, emits: ["task.expired", "task.unblocked", "task.ready"] },
   cli: { command: ["tasks", "unblock"], args: ["id"] },

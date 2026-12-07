@@ -158,6 +158,9 @@ function deriveFlags(operation: Contracted & { cli: CliSpec }, fields: ReturnTyp
     if (schema.type === "boolean" && renamed[name] !== undefined) {
       flags.set(flag, name);
       options.push(`[--${flag}]`);
+    } else if (operation.name === "listChannels" && name === "archived") {
+      flags.set(flag, name);
+      options.push("[--archived <exclude|include|only>]");
     } else if (schema.type === "string" || schema.type === "integer" || schema.type === "number") {
       flags.set(flag, name);
       const option = `--${flag} <${flag}>`;

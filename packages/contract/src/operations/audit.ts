@@ -2,7 +2,7 @@ import { type Static, type TObject, type TProperties, Type } from "@sinclair/typ
 import { ClaimedAgent, Connection } from "../entities/connections.ts";
 import { GrantView } from "../entities/grants.ts";
 import { InvitationRole } from "../entities/invitations.ts";
-import { Author } from "../entities/messages.ts";
+import { Author, ChannelPath } from "../entities/messages.ts";
 import { DeletedBoard, DeletedOrg, Named, Role, Slug } from "../entities/orgs.ts";
 import { WebhookDisabledReason } from "../entities/webhooks/index.ts";
 import { defineOperation } from "../operation.ts";
@@ -21,6 +21,8 @@ function entry<Kind extends string, Payload extends TProperties>(type: Kind, pay
 
 /** A board's `ob.*` event as the audit shows it (docs/auth.md "Audit"). */
 export const AuditEvent = Type.Union([
+  entry("ob.channel.archived", { path: ChannelPath }),
+  entry("ob.channel.unarchived", { path: ChannelPath }),
   entry("ob.inbound.created", { id: Type.String(), name: Type.String() }),
   entry("ob.inbound.updated", { id: Type.String() }),
   entry("ob.inbound.deleted", { id: Type.String() }),

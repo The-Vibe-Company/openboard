@@ -145,6 +145,22 @@ test("MCP task_claim_next uses the supplied token when a write makes a task read
   }
 });
 
+test("a pending claim wakes when unarchiving makes an existing task eligible", async () => {
+  const { app, reader, writer, untilParked } = queue();
+  const path = "work/fix/web";
+  try {
+    const secret = await connect(writer, "all");
+    const id = await createReadyTask(writer);
+    expect((await call(writer, "POST", "/x/channels/archive", { path })).status).toBe(200);
+    const pending = claimNext(reader, secret);
+    await untilParked(pending);
+    expect((await call(writer, "POST", "/x/channels/unarchive", { path })).status).toBe(200);
+    expectClaim(await pending, id);
+  } finally {
+    await app.close();
+  }
+});
+
 test("MCP task_claim_next returns a forbidden tool error for a read-only connection", async () => {
   const app = makeApp();
   try {

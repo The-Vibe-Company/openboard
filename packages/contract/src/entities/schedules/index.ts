@@ -10,6 +10,7 @@ export const ScheduleCancellation = Type.Object({
   reason: Type.Union([
     Type.Literal("canceled"),
     Type.Literal("thread_deleted"),
+    Type.Literal("channel_archived"),
     Type.Literal("dropped"),
     Type.Literal("revoked"),
   ]),

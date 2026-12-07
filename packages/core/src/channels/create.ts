@@ -18,6 +18,18 @@ export interface ChannelCreated {
   readonly payload: { readonly channel: string; readonly by: Author };
 }
 
+export type ChannelArchiveChanged = {
+  readonly id: number;
+  readonly at: number;
+  readonly thread: null;
+  readonly message: null;
+  readonly channel: string;
+  readonly actor: string;
+  readonly principal: string;
+  readonly visibility: 2;
+  readonly payload: { readonly path: string };
+} & ({ readonly type: "ob.channel.archived" } | { readonly type: "ob.channel.unarchived" });
+
 /** An existing channel keeps its counts and takes no new log position. */
 export function decideCreate(
   state: { readonly head: number; readonly existing: Channel | null },
