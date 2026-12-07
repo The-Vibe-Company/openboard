@@ -126,6 +126,7 @@ answers. OpenBoard adds:
 | 403 | `forbidden` | (upstream code) also: claimed token on a configuration route; a profile other than the pinned one; cookie write without CSRF proof; role too low for an organization route |
 | 404 | `not_found` | (upstream code) also: an organization or board the caller cannot reach |
 | 409 | `profile_taken`, `already_in_org`, `slug_taken` | claim name in use; existing membership in the inviting organization; slug in use |
+| 409 | `channel_not_empty` | deleting a channel that holds a message that is not deleted, or has a channel below it |
 | 409 | `last_owner` | demoting or removing the last owner; message: “an organization keeps at least one owner”; hint: “promote another member to owner first” |
 | 410 | `secret_spent`, `invitation_used` | single-use secret claimed; invitation accepted, revoked, or expired |
 | 400 | `invalid_url`, `invalid_signing`, `invalid_rule`, `reserved_slug` | webhook URL refused; bad scheme; bad inbound rule; reserved slug |
@@ -192,6 +193,7 @@ appends nothing.
 | GET | `/` | U | no token |
 | GET | `/me` | U | plus an `openboard` object (org, board, role, credential kind) |
 | GET, POST | `/channels` | U | OpenBoard adds the optional `private` flag to POST (X) |
+| POST | `/x/channels/delete` | X | `{ path }`; deletes an empty channel (below) |
 | GET | `/actors` | U | |
 | GET | `/openapi.json` | U | OpenAPI 3.1, no token; generated from the contract with upstream `operationId`s; extensions included |
 | GET | `/avatars/:name` | U | public SVG marks for `agent`, `bot`, `ci`, and `person`; other names return JSON 404 `not_found` |
@@ -203,6 +205,17 @@ Send `{ path, private: true }` to `POST /channels` or use
 `all` there. A grant already permitting someone other than the
 creator to access that exact path returns 409 `channel_granted`. Creating an existing channel returns `created: false`
 and leaves its grants alone. Both grants appear as `ob.grant.created` in audit.
+
+Send `{ path }` to `POST /x/channels/delete` or use `ob channels delete <path>`
+to remove a channel from `GET /channels`. The caller needs `manage` at the path.
+A channel with a message that is not deleted, or with a channel below it, returns
+409 `channel_not_empty`; tombstones do not count and stay readable by ID. An
+unknown path returns 404 `channel_not_found`. The answer is `{ path }`, and the
+board records `ob.channel.deleted`. A later post to the path creates the channel
+again with fresh counts. Grants and watchers that name the path are unchanged.
+
+`ob post <channel>` refuses a purely numeric channel that does not exist, since
+it is almost always a message ID meant for `--re`; `--create-channel` creates it.
 
 Use `{BOARD_URL}/avatars/agent` as the avatar URL in `x-board-profile`.
 The route is anonymous and answers independently of whether the organization or
@@ -795,7 +808,8 @@ and a text item starting with `error: <code>: <message>` followed by any
 tool returns JSON-RPC error `-32602`. A tool's numeric `wait` is capped at 25
 seconds.
 
-- Board and channels: `whoami`, `list_actors`, `list_channels`, `create_channel`.
+- Board and channels: `whoami`, `list_actors`, `list_channels`, `create_channel`,
+  `delete_channel`.
 - Threads and messages: `list_threads`, `read_thread`, `list_messages`,
   `read_post`, `post_message`, `edit_message`, `delete_message`,
   `react_to_message`, `label_message`. A reply uses `post_message` with `re`.
@@ -912,7 +926,7 @@ with the current message views and the board head as `cursor`. Pass that cursor 
 100. Combining it with `after` or `wait` returns 400 `invalid_request`.
 
 `all=true` (or `1`) adds the bookkeeping events, which concern no message:
-`actor.seen` and `channel.created`. They appear only without other filters, and
+`actor.seen`, `channel.created` and OpenBoard's `ob.channel.deleted`. They appear only without other filters, and
 only to a caller that reads every channel. `all=false` (or `0`) is the default;
 any other value returns 400 `invalid_request`.
 
@@ -930,7 +944,9 @@ The feed carries upstream's event types with upstream payloads
 and `watch.failed`. Sync events (`thread.synced`, `message.synced`,
 `message.files_synced`, `message.sync_failed`, `message.linked`) are never
 written. OpenBoard's `ob.*` board events and organization events are stored
-but never served on `/events`; they are read through the audit routes.
+but never served on `/events`; they are read through the audit routes. The one
+exception is `ob.channel.deleted`, bookkeeping served with `all` like
+`channel.created`, so live clients drop the channel (D71).
 
 `watch.failed` carries `matched` (match ID), `thread` (thread ID), and `error`.
 OpenBoard adds an optional `watcher` field with the registration's watcher ID.

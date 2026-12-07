@@ -60,6 +60,7 @@ test("facades make the same requests as their flat methods", async () => {
     [() => board.threads.read("1", { limit: 2 }), () => board.readThread({ id: "1", limit: 2 })],
     [() => board.channels.list(), () => board.listChannels({})],
     [() => board.channels.create({ path: "dev" }), () => board.createChannel({ path: "dev" })],
+    [() => board.channels.delete("dev"), () => board.deleteChannel({ path: "dev" })],
     [() => board.webhooks.list(), () => board.listWebhooks({})],
     [() => board.webhooks.create(webhook), () => board.createWebhook(webhook)],
     [

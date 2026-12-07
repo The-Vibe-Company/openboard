@@ -53,6 +53,7 @@ const SAMPLES: Readonly<Record<string, (tenant: Tenant) => { params?: Fields; qu
   labelMessage: () => ({ body: { set: { state: "seen" } } }),
   changeMemberRole: () => ({ body: { role: "admin" } }),
   createChannel: (tenant) => ({ body: { path: `${tenant.org}/new` } }),
+  deleteChannel: () => ({ body: { path: "dev" } }),
   createInbound: (tenant) => ({
     body: {
       name: tenant.marker,

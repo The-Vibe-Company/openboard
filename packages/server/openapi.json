@@ -17510,6 +17510,133 @@
         }
       }
     },
+    "/x/channels/delete": {
+      "post": {
+        "operationId": "deleteChannel",
+        "summary": "Delete an empty channel: it needs manage at the path, no message that is not deleted, and no channel below it.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "path"
+                ],
+                "properties": {
+                  "path": {
+                    "maxLength": 2048,
+                    "pattern": "^[a-z0-9][a-z0-9_-]*(?:/[a-z0-9][a-z0-9_-]*)*$",
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "path"
+                  ],
+                  "properties": {
+                    "path": {
+                      "maxLength": 2048,
+                      "pattern": "^[a-z0-9][a-z0-9_-]*(?:/[a-z0-9][a-z0-9_-]*)*$",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_request, invalid_profile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "channel_not_found, not_found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "channel_not_empty",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "quota_exceeded, rate_limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "headers": {
+              "retry-after": {
+                "description": "Seconds until the request may be retried.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/x/orgs/{org}/boards/{board}/delete": {
       "post": {
         "operationId": "deleteBoard",
@@ -32756,6 +32883,67 @@
                                   "cursor",
                                   "type",
                                   "createdAt",
+                                  "payload"
+                                ],
+                                "properties": {
+                                  "cursor": {
+                                    "type": "string"
+                                  },
+                                  "type": {
+                                    "const": "ob.channel.deleted",
+                                    "type": "string"
+                                  },
+                                  "createdAt": {
+                                    "type": "string"
+                                  },
+                                  "payload": {
+                                    "type": "object",
+                                    "required": [
+                                      "channel",
+                                      "by"
+                                    ],
+                                    "properties": {
+                                      "channel": {
+                                        "maxLength": 2048,
+                                        "pattern": "^[a-z0-9][a-z0-9_-]*(?:/[a-z0-9][a-z0-9_-]*)*$",
+                                        "type": "string"
+                                      },
+                                      "by": {
+                                        "type": "object",
+                                        "required": [
+                                          "actor",
+                                          "principal",
+                                          "profile"
+                                        ],
+                                        "properties": {
+                                          "actor": {
+                                            "type": "string"
+                                          },
+                                          "principal": {
+                                            "type": "string"
+                                          },
+                                          "profile": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "type": "object",
+                                "required": [
+                                  "cursor",
+                                  "type",
+                                  "createdAt",
                                   "payload",
                                   "message"
                                 ],
@@ -45680,6 +45868,67 @@
                               },
                               "type": {
                                 "const": "channel.created",
+                                "type": "string"
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              },
+                              "payload": {
+                                "type": "object",
+                                "required": [
+                                  "channel",
+                                  "by"
+                                ],
+                                "properties": {
+                                  "channel": {
+                                    "maxLength": 2048,
+                                    "pattern": "^[a-z0-9][a-z0-9_-]*(?:/[a-z0-9][a-z0-9_-]*)*$",
+                                    "type": "string"
+                                  },
+                                  "by": {
+                                    "type": "object",
+                                    "required": [
+                                      "actor",
+                                      "principal",
+                                      "profile"
+                                    ],
+                                    "properties": {
+                                      "actor": {
+                                        "type": "string"
+                                      },
+                                      "principal": {
+                                        "type": "string"
+                                      },
+                                      "profile": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "required": [
+                              "cursor",
+                              "type",
+                              "createdAt",
+                              "payload"
+                            ],
+                            "properties": {
+                              "cursor": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "const": "ob.channel.deleted",
                                 "type": "string"
                               },
                               "createdAt": {

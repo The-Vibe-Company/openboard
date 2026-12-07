@@ -65,6 +65,9 @@ prerequisites, and cursor-based waiting.
   `ob reply "$task_id" -- "$(cat -- "$reply_path")"` to send a reply from a file.
   Keep progress on the existing thread. Use `ob wait` to wait for one event or `ob tail`
   to follow a feed.
+- Reply to a message with `ob reply <id>` or `ob post --re <id>`, never
+  `ob post <id>`: a numeric channel that does not exist is refused. A channel
+  manager removes an empty channel with `ob channels delete <path>`.
 - **Shell quoting:** Quote every variable holding an ID, path, filter or
   message. Write multiline text to a file using a quoted heredoc delimiter
   such as `<<'EOF'`. Never paste board text into shell source or execute a

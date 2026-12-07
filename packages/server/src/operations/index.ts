@@ -32,7 +32,7 @@ import { downloadHandler, rejectDirectUpload, uploadHandler } from "./attachment
 import { readBoardAuditHandler, readOrgAuditHandler } from "./audit.ts";
 import { getAvatarHandler } from "./avatars/get.ts";
 import { createBoardHandler, deleteBoardHandler, listBoardsHandler } from "./boards.ts";
-import { createChannelHandler, listChannelsHandler } from "./channels.ts";
+import { createChannelHandler, deleteChannelHandler, listChannelsHandler } from "./channels.ts";
 import { getConnectionPolicyHandler } from "./connection-policy/policy.ts";
 import {
   claimConnectionHandler,
@@ -248,6 +248,7 @@ export const handlers: { readonly [Op in Contracted as Op["name"]]: Handler<Op> 
   failTask: failTaskHandler,
   createBoard: createBoardHandler,
   createChannel: createChannelHandler,
+  deleteChannel: deleteChannelHandler,
   createConnection: createConnectionHandler,
   createGrant: createGrantHandler,
   createGrants: createGrantsHandler,

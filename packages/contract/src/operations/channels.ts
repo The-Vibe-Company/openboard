@@ -53,3 +53,19 @@ export const createChannel = defineOperation({
   mcp: { tool: "create_channel" },
   upstream: true,
 });
+
+export const deleteChannel = defineOperation({
+  name: "deleteChannel",
+  summary:
+    "Delete an empty channel: it needs manage at the path, no message that is not deleted, and no channel below it.",
+  route: { method: "POST", path: "/x/channels/delete" },
+  scope: "board",
+  input: { body: Type.Object({ path: ChannelPath }, { additionalProperties: false }) },
+  output: Type.Object({ path: ChannelPath }),
+  errors: ["invalid_request", "forbidden", "channel_not_found", "channel_not_empty"],
+  access: { permission: "manage", channel: "fromInput" },
+  effects: { readOnly: false, idempotent: false, emits: ["ob.channel.deleted"] },
+  cli: { command: ["channels", "delete"], args: ["path"] },
+  mcp: { tool: "delete_channel" },
+  upstream: false,
+});

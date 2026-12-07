@@ -67,7 +67,14 @@ function shellArg(arg: string): string {
 }
 
 /** The codes whose `next` the CLI prints: the board's way out of a bad input, or of a reply someone answered first. */
-const GUIDED = new Set(["invalid_request", "newer_message", "grant_lockout", "too_large", "task_claimed"]);
+const GUIDED = new Set([
+  "invalid_request",
+  "newer_message",
+  "grant_lockout",
+  "too_large",
+  "task_claimed",
+  "channel_not_empty",
+]);
 
 export const setupHint =
   "Set BOARD_URL to a board URL, or run ob login <origin> or ob connect <board-url> --as <name>.";
@@ -251,6 +258,7 @@ export const formats: Readonly<Record<string, (output: unknown, input: FormatInp
       const { channel, created } = output as OutputOf<typeof createChannel>;
       return created ? `created ${channel.path}` : `${channel.path} already exists`;
     },
+    deleteChannel: (output) => `deleted ${terminalLine((output as { path: string }).path)}`,
     getConnection: (output) => connectionText((output as OutputOf<typeof getConnection>).connection),
     listBoards: (output) =>
       (output as OutputOf<typeof listBoards>).boards

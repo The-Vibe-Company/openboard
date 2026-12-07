@@ -134,6 +134,18 @@ test("task and channel events invalidate tasks, threads, channels, and open thre
   live.stop();
 });
 
+test("a deleted channel refetches the channel list so the sidebar drops it", () => {
+  const live = fixture();
+  live.source.dispatchEvent(
+    new MessageEvent("board", {
+      data: '{"cursor":"16","createdAt":"2026-01-01T00:00:00.000Z","type":"ob.channel.deleted","payload":{"channel":"28159","by":{"actor":"agent"}}}',
+    }),
+  );
+  live.schedule.mock.calls[0]?.[0]();
+  expect(live.invalidate.mock.calls.flat()).toEqual([{ queryKey: boardKeys.channels(board), exact: true }]);
+  live.stop();
+});
+
 test.each(["reaction.added", "reaction.removed"])("%s refreshes open thread detail", (type) => {
   const live = fixture(undefined, undefined, undefined, ["dev"]);
   live.event(type, "dev", "10");

@@ -12,7 +12,7 @@ function hasDisplayFields(event: BoardEvent) {
       (actor === undefined || typeof actor === "string")
     );
   }
-  if (event.type === "channel.created") {
+  if (event.type === "channel.created" || event.type === "ob.channel.deleted") {
     return typeof event.payload?.channel === "string" && typeof event.payload.by?.actor === "string";
   }
   if (event.type === "actor.seen") {

@@ -99,6 +99,14 @@ const ChannelCreatedEvent = Type.Object({
   payload: Type.Object({ channel: ChannelPath, by: Author }),
 });
 
+/** OpenBoard's: an empty channel left the board's list. Served only with `all`, as `channel.created` is. */
+const ChannelDeletedEvent = Type.Object({
+  cursor: Type.String(),
+  type: Type.Literal("ob.channel.deleted"),
+  createdAt: Type.String(),
+  payload: Type.Object({ channel: ChannelPath, by: Author }),
+});
+
 const WatchFailedEvent = Type.Object({
   cursor: Type.String(),
   type: Type.Literal("watch.failed"),
@@ -119,6 +127,7 @@ export const Event = Type.Union([
   LabelsChangedEvent,
   ActorSeenEvent,
   ChannelCreatedEvent,
+  ChannelDeletedEvent,
   TaskCreatedEvent,
   TaskCanceledEvent,
   TaskBlockedEvent,

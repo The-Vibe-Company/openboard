@@ -35,6 +35,7 @@ import type {
 import type { DeviceView, PersonRecord, SessionRecord, SignedInPerson, SignInRecord } from "./account-records.ts";
 import type { AttachmentReads, AttachmentWrites } from "./attachments/blobs.ts";
 import type { BoardMessageReads, ChannelMessagesQuery, ChannelsQuery } from "./board-message-reads.ts";
+import type { BoardChannelWriter } from "./board-message-reads.ts";
 import type { CommittedEvents } from "./broadcaster.ts";
 import type { OrgLogMaintenance } from "./bucket.ts";
 import type { BoardGrantReads, BoardGrantWriter } from "./grants.ts";
@@ -212,6 +213,7 @@ export interface PlatformView extends RateView, OidcKeyStore, OperatorReads, Ope
 /** One board-locked transaction: the head is read under the lock, events go at `head + 1…` and are folded. */
 export interface BoardWriter
   extends BoardTaskWriter,
+    BoardChannelWriter,
     BoardGrantWriter,
     BoardJobWriter,
     BoardWatcherWriter,
@@ -232,8 +234,6 @@ export interface BoardWriter
   unchangedMentionEvidence(proofs: readonly MentionEvidence[]): Promise<ReadonlySet<string>>;
   /** The actors who wrote in a thread, including writers of deleted messages. */
   threadWriters(thread: number): Promise<ReadonlySet<string>>;
-  /** The exact channel path and counts as seen under this write lock. */
-  channel(path: string): Promise<Channel | null>;
   /** The message at log position `id`, read under the lock, or null when no message has that ID. */
   replyTarget(id: number): Promise<messages.ReplyTarget | null>;
   /** The message view at log position `id`, read under the write lock. */

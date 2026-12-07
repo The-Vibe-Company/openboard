@@ -108,6 +108,7 @@ export function addFacades(client: Client, options: ClientOptions) {
     channels: Object.freeze({
       list: (input: Input<"listChannels"> = {}, request?: CallOptions) => client.listChannels(input, request),
       create: client.createChannel,
+      delete: (path: string, request?: CallOptions) => client.deleteChannel({ path }, request),
     }),
     webhooks: Object.freeze({
       list: (request?: CallOptions) => client.listWebhooks({}, request),

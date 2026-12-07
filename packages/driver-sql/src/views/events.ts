@@ -2,6 +2,7 @@ import type { Message } from "@openboard/contract";
 import {
   type ActorSeen,
   type ChannelCreated,
+  type ChannelDeleted,
   channelFilter,
   type EventFilters,
   formatId,
@@ -31,7 +32,9 @@ const feedTypes: Fragment = {
 };
 
 /** Bookkeeping: events that concern no message, served only with `all` (docs/data-model.md, `visibility` 1). */
-const bookkeepingTypes: Fragment = { fragment: () => "('actor.seen', 'channel.created')" };
+const bookkeepingTypes: Fragment = { fragment: () => "('actor.seen', 'channel.created', 'ob.channel.deleted')" };
+
+const bookkeeping: readonly string[] = Object.freeze(["actor.seen", "channel.created", "ob.channel.deleted"]);
 
 const CHANNEL: Fragment = { fragment: () => "" };
 const THREAD: Fragment = { fragment: () => "" };
@@ -204,7 +207,7 @@ function snapshot(payload: unknown): Parameters<typeof matchesEventMessage>[0] |
   return state.view ?? state;
 }
 
-function bookkeepingEvent(row: Row): ActorSeen | ChannelCreated {
+function bookkeepingEvent(row: Row): ActorSeen | ChannelCreated | ChannelDeleted {
   const common = {
     id: Number(row.id),
     at: Number(row.at),
@@ -219,7 +222,7 @@ function bookkeepingEvent(row: Row): ActorSeen | ChannelCreated {
     ? { ...common, type: "actor.seen", channel: null, payload: payload as ActorSeen["payload"] }
     : {
         ...common,
-        type: "channel.created",
+        type: row.type === "ob.channel.deleted" ? "ob.channel.deleted" : "channel.created",
         channel: String(row.channel),
         payload: payload as ChannelCreated["payload"],
       };
@@ -259,8 +262,7 @@ function feedEvent(
     const failure = event() as WatchFailed;
     return filters.thread === undefined || formatId(failure.thread) === filters.thread ? [failure] : [];
   }
-  if (all && entry.visibility === 1 && (entry.type === "actor.seen" || entry.type === "channel.created"))
-    return [event()];
+  if (all && entry.visibility === 1 && bookkeeping.includes(entry.type)) return [event()];
   if (!isTailMessage(entry, renewals) || !matchesEventChannel(String(entry.channel), filters.channel)) return [];
   const message = event() as FeedEvent;
   return matchesTailEvent(message, filters, previous, root) ? [message] : [];

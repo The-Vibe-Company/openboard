@@ -1,7 +1,9 @@
-import type { Message, Thread, ThreadSummary } from "@openboard/contract";
+import type { Channel, Message, Thread, ThreadSummary } from "@openboard/contract";
 import type {
   ActorSeen,
+  ChannelContents,
   ChannelCreated,
+  ChannelDeleted,
   EventFilters,
   LabelsChanged,
   MessageDeleted,
@@ -12,13 +14,13 @@ import type {
 } from "@openboard/core";
 
 /** Events that concern no message, served only on request (docs/data-model.md, `visibility` 1). */
-export type Bookkeeping = ActorSeen | ChannelCreated;
+export type Bookkeeping = ActorSeen | ChannelCreated | ChannelDeleted;
 
 export interface BoardMessageReads {
   /**
    * Scans up to 200 entries forward and returns the scanned cursor. With `last`, reads newest matching events
    * in ascending order with their current message views and the snapshot's board head as cursor. With `all` and no
-   * other filter, bookkeeping events (`visibility` 1: `actor.seen`, `channel.created`) are read too.
+   * other filter, bookkeeping events (`visibility` 1: `actor.seen`, `channel.created`, `ob.channel.deleted`) are read too.
    */
   readEvents(
     after?: number,
@@ -84,4 +86,12 @@ export interface ChannelMessagesQuery {
 export interface ThreadPosition {
   readonly active: number;
   readonly root: number;
+}
+
+/** The channel reads of a board write. */
+export interface BoardChannelWriter {
+  /** The exact channel path and counts as seen under this write lock. */
+  channel(path: string): Promise<Channel | null>;
+  /** The channel's messages that are not tombstones and whether a channel sits below it, under this write lock. */
+  channelContents(path: string): Promise<ChannelContents>;
 }

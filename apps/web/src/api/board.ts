@@ -60,6 +60,7 @@ export async function hasChannelChangesAfter(board: Board, index: ChannelIndex, 
       page.events.some(
         (event) =>
           event.type === "channel.created" ||
+          event.type === "ob.channel.deleted" ||
           (event.type !== "task.renewed" && "message" in event && !known.has(event.message.channel)),
       )
     )
