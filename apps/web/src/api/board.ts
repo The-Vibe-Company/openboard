@@ -1,13 +1,18 @@
+import type { Channel } from "@openboard/contract";
 import {
   type InfiniteData,
   type QueryClient,
   type QueryKey,
+  useMutation,
+  useQueryClient,
   infiniteQueryOptions,
   queryOptions,
 } from "@tanstack/react-query";
 import { BoardError, type Client } from "@the-vibe-company/openboard";
 import { boardKeys } from "./board-keys.ts";
 import { browserClient } from "./client.ts";
+import { tasksQuery } from "./tasks.ts";
+import { threadKeys } from "./thread.ts";
 
 export { boardKeys } from "./board-keys.ts";
 
@@ -30,9 +35,18 @@ export function boardErrorText(error: Error) {
 }
 
 export function channelsQuery(board: Board) {
+  return channelIndexQuery(board);
+}
+
+export function archivedChannelsQuery(board: Board) {
+  return channelIndexQuery(board, "only");
+}
+
+function channelIndexQuery(board: Board, archived?: "only") {
   return queryOptions({
-    queryKey: boardKeys.channels(board),
+    queryKey: archived ? boardKeys.archivedChannels(board) : boardKeys.channels(board),
     retry,
+    refetchOnWindowFocus: "always",
     select: ({ channels }: ChannelIndex) => channels,
     queryFn: async ({ signal }) => {
       const client = browserClient(window.location.origin, board);
@@ -40,12 +54,66 @@ export function channelsQuery(board: Board) {
       let after: string | undefined;
       let cursor: string | undefined;
       do {
-        const page = await client.listChannels({ after }, { signal });
+        const page = await client.listChannels({ after, archived }, { signal });
         channels.push(...page.channels);
         cursor ??= page.cursor;
         after = page.next ?? undefined;
       } while (after !== undefined);
       return { channels, cursor };
+    },
+  });
+}
+
+export function channelManageQuery(board: Board, path: string, principal?: string) {
+  return queryOptions({
+    queryKey: ["board", board.org, board.board, "channel-manage", path, principal],
+    enabled: !!principal && !!path,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const { can } = await browserClient(window.location.origin, board).explainGrants({ channel: path }, { signal });
+      return can.includes("manage");
+    },
+  });
+}
+
+export function useChannelLifecycle(board: Board, path: string, csrf?: string) {
+  const cache = useQueryClient();
+  return useMutation({
+    mutationFn: async (action: "archive" | "unarchive" | "delete"): Promise<Channel | undefined> => {
+      const client = browserClient(window.location.origin, { ...board, csrf });
+      if (action === "archive") return (await client.archiveChannel({ path })).channel;
+      if (action === "unarchive") return (await client.unarchiveChannel({ path })).channel;
+      await client.deleteChannel({ path, force: true });
+    },
+    onSuccess: async (channel) => {
+      const active = channelsQuery(board).queryKey;
+      const archived = archivedChannelsQuery(board).queryKey;
+      const indexes = [active, archived];
+      await Promise.all(indexes.map((queryKey) => cache.cancelQueries({ queryKey, exact: true })));
+      // Move the channel between cached lists before either list refetches.
+      for (const queryKey of indexes) {
+        cache.setQueryData(queryKey, (index) => {
+          if (!index) return index;
+          const channels = index.channels.filter((item) => item.path !== path);
+          if (channel && Boolean(channel.archivedAt) === (queryKey === archived)) {
+            channels.push(channel);
+            channels.sort((a, b) => (a.path < b.path ? -1 : 1));
+          }
+          return { ...index, channels };
+        });
+      }
+      await Promise.all([
+        ...indexes.map((queryKey) => cache.invalidateQueries({ queryKey, exact: true })),
+        cache.invalidateQueries({ queryKey: threadsQuery(board, path).queryKey }),
+        cache.invalidateQueries({
+          queryKey: threadKeys.all(board),
+          predicate: ({ state }) =>
+            (state.data as { message?: { channel: string } } | undefined)?.message?.channel === path,
+        }),
+        cache.invalidateQueries({ queryKey: tasksQuery(board, path).queryKey }),
+        cache.invalidateQueries({ queryKey: boardKeys.allTasks(board) }),
+        cache.invalidateQueries({ queryKey: boardKeys.schedules(board) }),
+      ]);
     },
   });
 }

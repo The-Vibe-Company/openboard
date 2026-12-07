@@ -1,8 +1,8 @@
 import type { Channel } from "@openboard/contract";
-import { useQueryClient } from "@tanstack/react-query";
-import { Link, useMatch } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useLocation, useMatch } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
-import { channelsQuery } from "../api/board.ts";
+import { archivedChannelsQuery, channelsQuery } from "../api/board.ts";
 import { followBoard, subscribeBoardEvents } from "../api/live.ts";
 import { type ChannelNode, channelTree, lastSeenIndex } from "./channel-tree.ts";
 import "./ChannelList.css";
@@ -10,10 +10,26 @@ import "./ChannelList.css";
 type Props = {
   params: { org: string; board: string };
   channels: readonly Channel[];
+  archived: readonly Channel[];
   selected: string;
   onNavigate: () => void;
   visible: boolean;
 };
+
+export function useChannelSelection(
+  params: Props["params"],
+  channels: readonly Channel[] | undefined,
+  parsed?: string,
+) {
+  const { data: archived = [], isPending } = useQuery({ ...archivedChannelsQuery(params), enabled: !!channels });
+  const requested = useLocation({ select: ({ searchStr }) => new URLSearchParams(searchStr).get("channel") });
+  const matches = ({ path }: Channel) => path === requested || path === parsed;
+  const archivedPaths = new Set(archived.map(({ path }) => path));
+  const active = channels?.filter(({ path }) => !archivedPaths.has(path)) ?? [];
+  const match = archived.find(matches) ?? active.find(matches);
+  const pending = isPending && !match && Boolean(requested || parsed || !channels?.length);
+  return { selected: match?.path ?? active[0]?.path ?? "", active, archived, pending };
+}
 
 export function useChannelLive({ org, board }: Props["params"], enabled: boolean) {
   const queries = useQueryClient();
@@ -67,7 +83,7 @@ function readStorage(key: string): Record<string, number | boolean> {
   }
 }
 
-export function ChannelList({ params, channels, selected, onNavigate, visible }: Props) {
+export function ChannelList({ params, channels, archived, selected, onNavigate, visible }: Props) {
   const key = `openboard:channels:${params.org}/${params.board}`;
   const [state, setState] = useState(() => readStorage(key));
   const update = useCallback(
@@ -97,6 +113,27 @@ export function ChannelList({ params, channels, selected, onNavigate, visible }:
         {...{ params, selected, onNavigate, state, update }}
         nodes={channelTree(channels, state, selected)}
       />
+      {archived.length > 0 && (
+        <details className="shell-archived-channels">
+          <summary>Archived</summary>
+          <ul>
+            {archived.map(({ path }) => (
+              <li key={path}>
+                <Link
+                  to="/$org/$board"
+                  params={params}
+                  search={{ channel: path }}
+                  aria-current={path === selected ? "page" : undefined}
+                  onClick={onNavigate}
+                  activeOptions={{ exact: true, includeSearch: true }}
+                >
+                  {path}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </nav>
   );
 }

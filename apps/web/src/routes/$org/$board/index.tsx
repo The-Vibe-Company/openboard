@@ -1,8 +1,10 @@
+import type { Channel } from "@openboard/contract";
 import { type QueryClient, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useElementScrollRestoration } from "@tanstack/react-router";
 import { BoardError } from "@the-vibe-company/openboard";
 import { type FormEvent, type RefObject, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  archivedChannelsQuery,
   boardErrorText,
   boardKeys,
   channelsQuery,
@@ -11,17 +13,16 @@ import {
   threadsQuery,
 } from "../../../api/board.ts";
 import { browserClient } from "../../../api/client.ts";
-import { useChannelEvents } from "../../../api/live.ts";
 import { sessionQuery } from "../../../api/session.ts";
 import { actorsQuery, channelTaskCountsQuery, tasksQuery } from "../../../api/tasks.ts";
+import { ChannelLifecycle } from "../../../components/ChannelLifecycle.tsx";
 import { Composer, type ComposerDraft, type TaskComposerDraft } from "../../../components/Composer.tsx";
 import { EmptyChannel } from "../../../components/EmptyChannel.tsx";
-import { channelPills, channelTaskLists, type TaskFilter, useChannelTasks } from "../../../components/TaskList.tsx";
+import { channelTaskLists, type TaskFilter, useChannelTasks } from "../../../components/TaskList.tsx";
 import { filterKeys, searchText, useFilterDraft, validateFilters } from "../../../components/channel-tree-feed.ts";
 import { ThreadList } from "../../../components/ThreadList.tsx";
-import { Button, FilterIcon, SearchIcon, XIcon } from "../../../ui/index.ts";
-import { ActivityFeed } from "../../../components/ActivityFeed.tsx";
-import { CATEGORIES, type Category, mergeBoardEvents } from "./activity.tsx";
+import { Badge, Button, FilterIcon, SearchIcon, XIcon } from "../../../ui/index.ts";
+import { ChannelActivity } from "./-channel-activity.tsx";
 import { useSelectedChannel } from "./route.tsx";
 
 export const Route = createFileRoute("/$org/$board/")({
@@ -38,11 +39,18 @@ function threadReadDenied(error: unknown) {
 function BoardThreads() {
   const board = Route.useParams();
   const selectedChannel = useSelectedChannel();
+  const { data: active } = useQuery(channelsQuery(board));
+  const { data: archived } = useQuery(archivedChannelsQuery(board));
+  const channel =
+    archived?.find(({ path }) => path === selectedChannel) ?? active?.find(({ path }) => path === selectedChannel);
+  if (!selectedChannel && archived?.length) {
+    return <p className="channel-empty-note">No active channels.</p>;
+  }
   return (
     <ChannelView
       key={JSON.stringify([board.org, board.board, selectedChannel || "general"])}
       board={board}
-      selectedChannel={selectedChannel}
+      channelInfo={channel}
     />
   );
 }
@@ -77,17 +85,20 @@ async function postToChannel(
 
 type ChannelHeaderProps = {
   channel: string;
+  board: Board;
+  channelInfo?: Channel;
   tabs: ReturnType<typeof channelTabs>;
   heading: RefObject<HTMLHeadingElement | null>;
 } & ReturnType<typeof useChannelFilters>;
 
-function ChannelHeader({ channel, tabs, heading, ...filters }: ChannelHeaderProps) {
+function ChannelHeader({ channel, board, channelInfo, tabs, heading, ...filters }: ChannelHeaderProps) {
   const { searchDraft, labelDraft, fromDraft, active, onRemove, onApply, onClear } = filters;
   const { onSearchDraft, onLabelDraft, onFromDraft } = filters;
   return (
     <>
       <div className="channel-header">
         <h1 ref={heading}>{channel}</h1>
+        {channelInfo?.archivedAt && <Badge>Archived</Badge>}
         <form className="channel-filter-bar" onSubmit={onApply} aria-label="Filter threads">
           <label className="channel-filter-input">
             <SearchIcon width={14} height={14} />
@@ -126,6 +137,7 @@ function ChannelHeader({ channel, tabs, heading, ...filters }: ChannelHeaderProp
           <span className="channel-live-dot" aria-hidden="true" />
           live
         </span>
+        {channelInfo && <ChannelLifecycle board={board} channel={channelInfo} />}
       </div>
       {tabs}
       {filterKeys.some((key) => active[key]) && (
@@ -224,7 +236,8 @@ function useChannelScrollRestoration(hasRows: boolean) {
   }, [scroll, hasRows]);
 }
 
-function ChannelView({ board, selectedChannel }: { board: Board; selectedChannel: string }) {
+function ChannelView({ board, channelInfo }: { board: Board; channelInfo?: Channel }) {
+  const selectedChannel = channelInfo?.path;
   const channel = selectedChannel || "general";
   const { view = "all" } = Route.useSearch();
   const navigate = Route.useNavigate();
@@ -233,7 +246,8 @@ function ChannelView({ board, selectedChannel }: { board: Board; selectedChannel
   const f = useChannelFilters();
   const { data: session } = useQuery(sessionQuery);
   const writeScope = { ...board, csrf: session?.csrf ?? undefined };
-  const canCompose = view !== "activity" && (!session || session.signedIn);
+  const archived = Boolean(channelInfo?.archivedAt);
+  const canCompose = !archived && view !== "activity" && (!session || session.signedIn);
   const loadDone = view === "tasks" && taskFilter !== "Open";
   const by = f.filters?.by;
   const { data: actors } = useQuery({ ...actorsQuery(board), enabled: Boolean(by && by !== "me") });
@@ -275,7 +289,7 @@ function ChannelView({ board, selectedChannel }: { board: Board; selectedChannel
   const tabs = channelTabs(board, channel, view, tasks.count, switchView);
   return (
     <div className="channel-view">
-      <ChannelHeader channel={channel} heading={heading} {...f} tabs={tabs} />
+      <ChannelHeader {...{ board, channelInfo }} channel={channel} heading={heading} {...f} tabs={tabs} />
       {canCompose && (
         <Button
           className="channel-compose-shortcut"
@@ -289,7 +303,7 @@ function ChannelView({ board, selectedChannel }: { board: Board; selectedChannel
         view !== "messages" &&
         channelTaskLists(board, channel, tasks, view === "all" ? undefined : taskFilter, setTaskFilter, manage)}
       {(view === "all" || view === "messages") && (
-        <ChannelMessages board={board} channel={channel} filters={f.filters} tasks={tasks} />
+        <ChannelMessages {...{ board, channel, tasks, archived }} filters={f.filters} />
       )}
       {view === "activity" && <ChannelActivity board={board} channel={channel} />}
       {canCompose && <Composer ref={composer} board={board} allowTask onPost={post} onCreateTask={handleCreateTask} />}
@@ -326,8 +340,9 @@ function ChannelMessages(props: {
   channel: string;
   filters?: ThreadFilters & { by?: string };
   tasks: ReturnType<typeof useChannelTasks>;
+  archived: boolean;
 }) {
-  const { board, channel, filters, tasks } = props;
+  const { board, channel, filters, tasks, archived } = props;
   const threads = useChannelThreads(board, channel, filters);
   const { hasTasks, ready, open, done } = tasks;
   const { view = "all" } = Route.useSearch();
@@ -351,8 +366,10 @@ function ChannelMessages(props: {
       )}
       {threads.isPending && <p role="status">Loading threads…</p>}
       {threads.isError && <p role="alert">{boardErrorText(threads.error)}</p>}
-      {empty && !filters && !hasTasks && ready && <EmptyChannel board={board} channel={channel} />}
-      {empty && !filters && hasTasks && <p className="channel-empty-note">No messages in #{channel} yet.</p>}
+      {empty && !filters && !hasTasks && ready && !archived && <EmptyChannel board={board} channel={channel} />}
+      {empty && !filters && (hasTasks || archived) && (
+        <p className="channel-empty-note">No messages in #{channel} yet.</p>
+      )}
       {noMatches && <p role="status">No matching threads.</p>}
       {hasRows && (rows.length > 0 || threads.hasNextPage) && (
         <ThreadList threads={rows} hasOlder={threads.hasNextPage} fetchOlder={canFetchOlder ? fetchOlder : undefined} />
@@ -364,27 +381,6 @@ function ChannelMessages(props: {
         </Button>
       )}
     </>
-  );
-}
-
-function ChannelActivity({ board, channel }: { board: Board; channel: string }) {
-  const [category, setCategory] = useState<Category>("all");
-  const { initial, streamed, history } = useChannelEvents(board, channel);
-  const [snapshot, setSnapshot] = useState<typeof streamed | null>(null);
-  const events = mergeBoardEvents(snapshot ?? streamed, snapshot ? [] : history, category);
-  const toggle = () => setSnapshot(snapshot ? null : mergeBoardEvents(streamed, history, "all"));
-  return (
-    <section className="channel-activity" aria-label="Channel activity">
-      <div className="channel-activity-bar">
-        {channelPills("Filter event types", CATEGORIES, category, setCategory)}
-        <Button size="small" variant="secondary" onClick={toggle}>
-          {snapshot ? "Resume stream" : "Pause stream"}
-        </Button>
-      </div>
-      {events.length > 0 && <ActivityFeed board={board} events={events} />}
-      {initial.error && <p role="alert">{boardErrorText(initial.error)}</p>}
-      {!events.length && initial.isSuccess && <p role="status">No matching events recorded yet.</p>}
-    </section>
   );
 }
 

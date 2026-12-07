@@ -21,6 +21,19 @@ function Icon({ children, ...props }: IconProps) {
   );
 }
 
+export const ArchiveIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="3" y="4" width="18" height="5" rx="1" />
+    <path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9m-9 4h4" />
+  </Icon>
+);
+
+export const EllipsisIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M5 12h.01M12 12h.01M19 12h.01" />
+  </Icon>
+);
+
 export const HashIcon = (p: IconProps) => (
   <Icon {...p}>
     <path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18" />
