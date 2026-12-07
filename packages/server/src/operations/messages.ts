@@ -1,11 +1,11 @@
 import {
   BoardError,
   type deleteMessage,
-  type editMessage,
+  editMessage,
   type labelMessage,
   type listMessages,
   type Message,
-  type postMessage,
+  postMessage,
   type reactToMessage,
   type readPost,
 } from "@openboard/contract";
@@ -29,6 +29,7 @@ import { canListMentionActors, canReadChannel, withoutMentionDetails } from "../
 import { authorOf } from "../auth/author.ts";
 import { resolveAttachments } from "./attachments/index.ts";
 import { activeChannel, checkChannelArchive } from "./channels/archive.ts";
+import { channelWriteContext } from "./channels/write.ts";
 import type { BoardContext, Handler } from "./index.ts";
 
 /**
@@ -46,6 +47,7 @@ export const postMessageHandler: Handler<typeof postMessage> = async (ctx, reque
     async (writer, mentions) => {
       const re = input.re === undefined ? null : parseId(input.re);
       const target = re === null ? null : await writer.replyTarget(re);
+      ctx = await channelWriteContext(ctx, writer, input.channel, postMessage, input, mentions.handles.size);
       if (target) checkChannelArchive(target.channel, target.archivedAt);
       else await activeChannel(writer, input.channel);
       const after = input.after === undefined ? null : await afterState(writer, input.after);
@@ -193,7 +195,14 @@ export async function resolvePostMentions(
   return messages.settleMentions(text, safeHandles, actors, await writer.threadWriters(thread));
 }
 
-async function loadMentionCandidates(writer: BoardWriter, ctx: BoardContext, { handles, scoped }: MentionVisibility) {
+async function loadMentionCandidates(
+  writer: BoardWriter,
+  ctx: BoardContext,
+  { handles, scoped: proofs }: MentionVisibility,
+) {
+  const scoped = canListMentionActors(ctx.by)
+    ? proofs
+    : (proofs ?? []).filter(({ channel }) => canReadChannel(ctx.by, channel));
   const candidates = await writer.mentionActors(handles);
   const visible = scoped && (await writer.unchangedMentionEvidence(scoped));
   const actors = visible ? candidates.filter(({ id }) => visible.has(id)) : candidates;
@@ -228,6 +237,7 @@ export const editMessageHandler: Handler<typeof editMessage> = async (ctx, input
   const position = parseId(input.id);
   return writeWithMentionVisibility(ctx, input.text, async (writer, mentions) => {
     const target = position === null ? null : await writer.message(position);
+    ctx = await channelWriteContext(ctx, writer, undefined, editMessage, input, mentions.handles.size);
     await activeChannel(writer, target?.channel);
     const settled = await resolvePostMentions(
       writer,

@@ -6,6 +6,7 @@ import { Author, ChannelPath } from "../entities/messages.ts";
 import { DeletedBoard, DeletedOrg, Named, Role, Slug } from "../entities/orgs.ts";
 import { WebhookDisabledReason } from "../entities/webhooks/index.ts";
 import { defineOperation } from "../operation.ts";
+import { deletedChannelPayload } from "./channels.ts";
 
 /** One audit entry: its log position as a cursor, when and by whom, and what changed; never a secret or its hash. */
 function entry<Kind extends string, Payload extends TProperties>(type: Kind, payload: Payload) {
@@ -21,6 +22,7 @@ function entry<Kind extends string, Payload extends TProperties>(type: Kind, pay
 
 /** A board's `ob.*` event as the audit shows it (docs/auth.md "Audit"). */
 export const AuditEvent = Type.Union([
+  entry("ob.channel.deleted", deletedChannelPayload),
   entry("ob.channel.archived", { path: ChannelPath }),
   entry("ob.channel.unarchived", { path: ChannelPath }),
   entry("ob.inbound.created", { id: Type.String(), name: Type.String() }),

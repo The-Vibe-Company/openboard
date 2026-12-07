@@ -52,8 +52,8 @@ const s = {
   markImportedHead: sql`UPDATE boards SET imported_head = head WHERE org_id = ${"orgId"} AND id = ${"boardId"}`,
   beginProjection: sql`UPDATE boards SET projection = -1, next_schedule = 1, next_grant = ${"nextGrant"}
     WHERE org_id = ${"orgId"} AND id = ${"boardId"}`,
-  resetAttached: sql`UPDATE attachments SET attached = 0
-    WHERE org_id = ${"orgId"} AND board_id = ${"boardId"} AND attached <> 0`,
+  resetAttached: sql`UPDATE attachments SET attached = 0, channel_orphaned = 0
+    WHERE org_id = ${"orgId"} AND board_id = ${"boardId"} AND (attached <> 0 OR channel_orphaned <> 0)`,
   finishProjection: sql`UPDATE boards SET projection = ${"version"}, stored_bytes_head = head,
     stored_bytes = (SELECT COALESCE(SUM(${messageBytes}), 0) FROM messages m
       WHERE m.org_id = ${"orgId"} AND m.board_id = ${"boardId"} AND m.deleted = 0)
@@ -70,6 +70,7 @@ export function isImportedFold(event: BoardEvent): boolean {
   return (
     event.type === "actor.seen" ||
     event.type === "channel.created" ||
+    event.type === "ob.channel.deleted" ||
     event.type === "ob.channel.archived" ||
     event.type === "ob.channel.unarchived" ||
     event.type === "labels.changed" ||

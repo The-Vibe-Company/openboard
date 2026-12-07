@@ -14,10 +14,11 @@ import {
 import { type BoardKeys, type BoardWebhookWriter, WEBHOOK_DELIVERY_JOB } from "@openboard/ports";
 import type { Db, Dialect } from "../../db.ts";
 import { type Fragment, query, sql } from "../../sql.ts";
-import { messageEvent } from "../events.ts";
+import { DELETED_CHANNEL_HISTORY, deletedChannelHistory, messageEvent } from "../events.ts";
 import type { JobWrites } from "../jobs/index.ts";
 import { notifyUsageDay } from "../jobs/usage.ts";
 import type { AutomationEvent } from "../messages.ts";
+import { splice } from "../threads.ts";
 import { webhookReads, webhookRecord, webhookStatements } from "./webhooks.ts";
 
 // Event positions establish order even if the clock stalls or moves backwards.
@@ -143,14 +144,18 @@ export const deliveryStatements = {
   recentDeadDeliveries: sql`SELECT COUNT(*) AS total FROM webhook_deliveries
     WHERE org_id = ${"orgId"} AND board_id = ${"boardId"} AND webhook = ${"webhook"}
       AND state = 'dead' AND event IS NOT NULL AND done_at > ${"cutoff"}`,
-  deliveryInput: sql`SELECT w.config, w.secret_id, w.owner_actor, w.owner, w.directory, w.workload, s.ciphertext, s.key_version, d.root_view,
+  deliveryInput: splice(
+    sql`SELECT w.config, w.secret_id, w.owner_actor, w.owner, w.directory, w.workload, s.ciphertext, s.key_version, d.root_view,
       d.attempt, d.event, e.id, e.type, e.at, e.thread, e.message, e.channel, e.actor, e.principal, e.payload
     FROM webhook_deliveries d
     JOIN webhooks w ON w.org_id = d.org_id AND w.board_id = d.board_id AND w.id = d.webhook AND w.enabled = 1
     LEFT JOIN events e ON e.org_id = d.org_id AND e.board_id = d.board_id AND e.id = d.event
     LEFT JOIN webhook_secrets s ON s.org_id = w.org_id AND s.board_id = w.board_id AND s.webhook_id = w.id AND s.id = w.secret_id
     WHERE d.org_id = ${"orgId"} AND d.board_id = ${"boardId"} AND d.id = ${"id"}
-      AND (d.event IS NULL OR e.id IS NOT NULL)`,
+      AND (d.event IS NULL OR (e.id IS NOT NULL AND NOT ${DELETED_CHANNEL_HISTORY}))`,
+    DELETED_CHANNEL_HISTORY,
+    deletedChannelHistory,
+  ),
   skipDelivery: sql`UPDATE webhook_deliveries SET state = 'skipped', done_at = ${"now"}, instance = NULL
     WHERE org_id = ${"orgId"} AND board_id = ${"boardId"} AND id = ${"id"} AND state = 'sending' RETURNING id`,
   finishDelivery: sql`UPDATE webhook_deliveries

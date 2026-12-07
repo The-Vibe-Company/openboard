@@ -1,5 +1,4 @@
 import {
-  BLOB_GC_JOB,
   type BoardView,
   type BoardWriter,
   type Bucket,
@@ -16,7 +15,6 @@ import {
 import type { Deps } from "../deps.ts";
 import type { Tenants } from "../http/scope.ts";
 import { errorMessage } from "../log.ts";
-import { blobGcJob } from "./blob-gc.ts";
 import { scheduleSendJob } from "./schedules.ts";
 import { taskExpiryJob } from "./task-expiry.ts";
 
@@ -61,7 +59,7 @@ export function startBoardJobs(
     tenants,
     deps,
     instance,
-    { ...handlers, [TASK_EXPIRY_JOB]: taskExpiryJob, [SCHEDULE_SEND_JOB]: scheduleSendJob, [BLOB_GC_JOB]: blobGcJob },
+    { ...handlers, [TASK_EXPIRY_JOB]: taskExpiryJob, [SCHEDULE_SEND_JOB]: scheduleSendJob },
     bucket,
     onActivity,
   );

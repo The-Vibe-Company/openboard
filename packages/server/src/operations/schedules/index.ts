@@ -1,4 +1,4 @@
-import { BoardError, type cancelSchedule, type createSchedule, type listSchedules } from "@openboard/contract";
+import { BoardError, type cancelSchedule, createSchedule, type listSchedules } from "@openboard/contract";
 import {
   agents,
   decideCancelSchedule,
@@ -14,6 +14,7 @@ import { authorOf } from "../../auth/author.ts";
 import { agentOf, callerCan, credentialKind, personalPin, requestScope, workloadOf } from "../../deps.ts";
 import { resolveAttachments } from "../attachments/index.ts";
 import { activeChannel } from "../channels/archive.ts";
+import { channelWriteContext } from "../channels/write.ts";
 import type { Handler } from "../index.ts";
 import { resolvePostMentions, validateBlocks, writeWithMentionVisibility } from "../messages.ts";
 
@@ -29,6 +30,7 @@ export const createScheduleHandler: Handler<typeof createSchedule> = async (ctx,
       re !== null && reply && !reply.deleted ? { id: re, thread: Number(reply.thread), channel: reply.channel } : null;
     const channel = input.channel ?? target?.channel;
     if (channel === undefined) throw new BoardError("message_not_found", `Couldn't find message #${input.re}.`);
+    ctx = await channelWriteContext(ctx, writer, channel, createSchedule, input, visibility.handles.size);
     await activeChannel(writer, channel);
     const settled = await resolvePostMentions(writer, ctx, input.text, channel, target?.thread, visibility);
     const blocks = await validateBlocks(writer, settled?.text ?? input.text);

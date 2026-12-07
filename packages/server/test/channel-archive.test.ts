@@ -118,7 +118,7 @@ test("an archived channel rejects direct writes while leaving threads and keyed 
   }
 });
 
-test("a member cannot probe channel existence, and an admin can archive and unarchive", async () => {
+test("a member cannot probe channel existence, and an admin can manage the channel", async () => {
   const app = makeBrowserApp();
   const post = (route: string, body: unknown, headers: Record<string, string>) =>
     app.fetch(new Request(`${PUBLIC_URL}/api${route}`, { method: "POST", headers, body: JSON.stringify(body) }));
@@ -132,7 +132,8 @@ test("a member cannot probe channel existence, and an admin can archive and unar
       (await post("/x/invitations/accept", { token: new URL(url).pathname.split("/").at(-1) }, lin.headers)).status,
     ).toBe(200);
     expect((await post("/acme/main/channels", command, owner.headers)).status).toBe(201);
-    for (const route of [archive, unarchive]) {
+    const remove = "/x/channels/delete";
+    for (const route of [archive, unarchive, remove]) {
       for (const path of ["dev", "unknown"]) {
         const refused = await post(`/acme/main${route}`, { path }, lin.headers);
         expect(refused.status).toBe(403);
@@ -144,6 +145,8 @@ test("a member cannot probe channel existence, and an admin can archive and unar
     expect((await post(`/acme/main${archive}`, { path: "unknown" }, lin.headers)).status).toBe(404);
     expect((await post(`/acme/main${archive}`, command, lin.headers)).status).toBe(200);
     expect((await post(`/acme/main${unarchive}`, command, lin.headers)).status).toBe(200);
+    expect((await post(`/acme/main${remove}`, { path: "unknown" }, lin.headers)).status).toBe(404);
+    expect((await post(`/acme/main${remove}`, command, lin.headers)).status).toBe(200);
   } finally {
     await app.close();
   }

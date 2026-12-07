@@ -15,18 +15,19 @@ import { lockBoard } from "../boards.ts";
 import { type JobWrites, jobWriter } from "../jobs/index.ts";
 
 const backfillBatchSize = 100;
+const backupRetryMs = 60_000;
 export const attachmentLifetime = 24 * 60 * 60 * 1_000;
 const boardLock: Fragment = { fragment: ({ lockSuffix }) => lockSuffix };
 
 const orgLock: Fragment = { fragment: ({ name }) => (name === "postgres" ? " FOR UPDATE OF o" : "") };
-const ids: Fragment = {
+export const attachmentIds: Fragment = {
   fragment: ({ name }) =>
     name === "postgres" ? "jsonb_array_elements_text(input.data::jsonb)" : "json_each(input.data)",
 };
 
 export const attachmentStatements = {
   attachmentsForPost: sql`SELECT DISTINCT a.id, a.name, a.type, a.size, a.uploader, a.sha256, m.channel
-    FROM (SELECT CAST(${"ids"} AS TEXT) AS data) input JOIN ${ids} wanted ON TRUE
+    FROM (SELECT CAST(${"ids"} AS TEXT) AS data) input JOIN ${attachmentIds} wanted ON TRUE
     JOIN attachments a ON a.id = wanted.value
     LEFT JOIN (terms t JOIN messages m ON m.org_id = t.org_id AND m.board_id = t.board_id
       AND m.id = t.message AND m.deleted = 0)
@@ -40,6 +41,8 @@ export const attachmentStatements = {
       SELECT id FROM attachments WHERE org_id = ${"orgId"} AND board_id = ${"boardId"}
         AND attached = 0 AND gc_enqueued IS NULL ORDER BY id LIMIT ${"limit"}
     ) RETURNING id, at`,
+  pendingOrphanBackup: sql`SELECT 1 FROM attachments WHERE org_id = ${"orgId"} AND board_id = ${"boardId"}
+    AND id = ${"id"} AND attached = 0 AND channel_orphaned = 1 AND backup_shipped_at IS NULL`,
   deleteUnattached: sql`DELETE FROM attachments WHERE org_id = ${"orgId"} AND board_id = ${"boardId"}
     AND id = ${"id"} AND attached = 0 AND at <= ${"cutoff"} RETURNING sha256, size`,
   attachmentAlreadyStored: sql`SELECT 1 FROM attachments WHERE org_id = ${"orgId"} AND sha256 = ${"sha256"} LIMIT 1`,
@@ -126,7 +129,7 @@ export function attachmentWrites(
       });
       jobs.committed(BLOB_GC_JOB, dueAt);
     },
-    collectAttachment(jobId, lease) {
+    collectAttachment(jobId, lease, protectUnshipped) {
       return db.transaction(async (tx) => {
         // Match the upload lock order so another board cannot acquire a reference during collection.
         await query(tx, dialect, attachmentStatements.attachmentLockOrg, keys);
@@ -143,6 +146,13 @@ export function attachmentWrites(
           return true;
         }
         if (typeof payload.id !== "string") throw new Error("invalid blob GC job");
+        if (
+          protectUnshipped &&
+          (await query(tx, dialect, attachmentStatements.pendingOrphanBackup, { ...keys, id: payload.id })).length
+        ) {
+          await queue.enqueue(BLOB_GC_JOB, now + backupRetryMs, payload);
+          return false;
+        }
         return expireAttachment(tx, dialect, keys, blobs, queue, payload.id, now);
       });
     },

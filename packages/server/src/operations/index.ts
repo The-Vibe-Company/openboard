@@ -33,6 +33,7 @@ import { readBoardAuditHandler, readOrgAuditHandler } from "./audit.ts";
 import { getAvatarHandler } from "./avatars/get.ts";
 import { createBoardHandler, deleteBoardHandler, listBoardsHandler } from "./boards.ts";
 import { archiveChannelHandler, unarchiveChannelHandler } from "./channels/archive.ts";
+import { deleteChannelHandler } from "./channels/delete.ts";
 import { createChannelHandler, listChannelsHandler } from "./channels.ts";
 import { getConnectionPolicyHandler } from "./connection-policy/policy.ts";
 import {
@@ -250,6 +251,7 @@ export const handlers: { readonly [Op in Contracted as Op["name"]]: Handler<Op> 
   createBoard: createBoardHandler,
   archiveChannel: archiveChannelHandler,
   createChannel: createChannelHandler,
+  deleteChannel: deleteChannelHandler,
   unarchiveChannel: unarchiveChannelHandler,
   createConnection: createConnectionHandler,
   createGrant: createGrantHandler,

@@ -1,4 +1,4 @@
-import { BoardError, type GrantView } from "@openboard/contract";
+import { BoardError, type CanInput, type GrantView } from "@openboard/contract";
 import {
   type GrantAuthority,
   grants,
@@ -25,12 +25,15 @@ import { canListGrants } from "./list.ts";
 
 type Action = "creating" | "updating" | "revoking";
 
+export type GrantFilter = (grant: { readonly can: CanInput }) => boolean;
+
 /** Use the authority that still exists under the same board lock as the grant change. */
 export async function currentAuthority(
   by: Principal,
   writer: BoardWriter,
   action: Action,
   now: Deps["now"],
+  keepGrant?: GrantFilter,
 ): Promise<{ by: Principal; authority: GrantAuthority | null }> {
   const kind = by[credentialKind];
   const member = by[memberOf];
@@ -39,7 +42,8 @@ export async function currentAuthority(
   if (member) {
     const current = await writer.grantMember(by.principal.slice("ob:user:".length));
     if (!current) throw unreachable(action);
-    const { grants, role } = current;
+    const { role } = current;
+    const grants = keepGrant ? current.grants.filter(keepGrant) : current.grants;
     const cap = isNarrowedPersonal(by) ? (by[callerCan] ?? {}) : undefined;
     const effective = personGrantCan(grants, role);
     const own = personGrantCan(withoutEveryone(grants), role);
@@ -51,12 +55,15 @@ export async function currentAuthority(
   if (kind === "connection") {
     const id = by.principal.slice("ob:conn:".length);
     const record = await writer.connection(id);
-    const effective = record?.effectiveCan ?? {};
-    const own = record ? resolveRankedCan(withoutEveryone(record.grantCans)) : {};
+    const grantCans = record?.grantCans ?? [];
+    const retained = keepGrant ? grantCans.filter(keepGrant) : grantCans;
+    const effective = keepGrant ? resolveRankedCan(retained) : (record?.effectiveCan ?? {});
+    const own = resolveRankedCan(withoutEveryone(retained));
     return scopedAuthority(by, effective, own);
   }
   if (workload) {
-    const active = await writer.listGrants();
+    const grants = await writer.listGrants();
+    const active = keepGrant ? grants.filter(keepGrant) : grants;
     const current = await currentWorkload(by, { listGrants: async () => active }, now);
     return scopedAuthority(
       current,

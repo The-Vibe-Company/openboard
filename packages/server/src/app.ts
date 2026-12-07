@@ -1,6 +1,7 @@
 import { operations } from "@openboard/contract";
 import {
   BACKFILL_BOARD_ORG_JOB,
+  BLOB_GC_JOB,
   type Blobs,
   type Bucket,
   EXPORT_ORG_JOB,
@@ -20,6 +21,7 @@ import { handle, type Pipeline } from "./http/pipeline.ts";
 import { routeTable } from "./http/router.ts";
 import { tenants } from "./http/scope.ts";
 import { staticFiles } from "./http/static.ts";
+import { blobGcJob } from "./jobs/blob-gc.ts";
 import { startBoardOrgBackfill } from "./jobs/board-org-startup.ts";
 import { compactOnActivity } from "./jobs/compact.ts";
 import { startDumpJob } from "./jobs/dump.ts";
@@ -183,9 +185,12 @@ function startBackground(
     await sweep();
     void pipeline.track(compact());
   };
-  const boardJobs = Object.fromEntries(
-    Object.entries(handlers).filter(([kind]) => kind !== WEBHOOK_DELIVERY_JOB && kind !== WEBHOOK_RESEND_JOB),
-  );
+  const boardJobs = {
+    ...Object.fromEntries(
+      Object.entries(handlers).filter(([kind]) => kind !== WEBHOOK_DELIVERY_JOB && kind !== WEBHOOK_RESEND_JOB),
+    ),
+    [BLOB_GC_JOB]: blobGcJob(ports.bucket !== undefined),
+  };
   const stopJobs = startBoardJobs(ports.jobs, pipeline.tenants, deps, config.instanceId, boardJobs, bucket, maintain);
   const stopWebhooks = startJobs(
     ports.jobs,

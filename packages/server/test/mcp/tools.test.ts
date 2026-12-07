@@ -81,7 +81,7 @@ test("a claimed token initializes and lists every contract tool as stateless JSO
       },
       annotations: { readOnlyHint: true, idempotentHint: true, destructiveHint: false },
     });
-    for (const name of ["delete_message", "revoke_grant"]) {
+    for (const name of ["delete_message", "delete_channel", "revoke_grant"]) {
       expect(tools.find((tool) => tool.name === name)).toMatchObject({ annotations: { destructiveHint: true } });
     }
     expect(await (await request(app, "/mcp", list, headers)).json()).toEqual(body);
@@ -188,7 +188,7 @@ test("MCP rejects a scalar params value as an invalid request", async () => {
   }
 });
 
-test("MCP archives and unarchives channels with the same authorization as REST", async () => {
+test("MCP manages channels with the same authorization as REST", async () => {
   const app = makeApp();
   const headers = bearer(OWNER.token);
   const args = { path: "dev" };
@@ -218,6 +218,11 @@ test("MCP archives and unarchives channels with the same authorization as REST",
     });
     const restored = await callTool("unarchive_channel", headers);
     expect(JSON.parse(restored.result.content[0]?.text ?? "")).toMatchObject({ unarchived: true });
+    const deleteDenied = await callTool("delete_channel", bearer(token));
+    expect(deleteDenied.result.content[0]?.text).toContain("forbidden");
+    expect((await request(app, "/api/local/main/x/channels/delete", args, bearer(token))).status).toBe(403);
+    const deleted = await callTool("delete_channel", headers);
+    expect(JSON.parse(deleted.result.content[0]?.text ?? "")).toMatchObject({ ...args, deleted: true });
   } finally {
     await app.close();
   }

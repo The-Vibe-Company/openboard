@@ -7,7 +7,7 @@ import { actorReads, lockBoardAs } from "./actors.ts";
 import { findAgent, findAgentByClaimKey } from "./agents.ts";
 import { attachmentReads } from "./attachments/index.ts";
 import { boardIdentity, repairStoredBytes, setHead } from "./boards.ts";
-import { channelView, findChannel } from "./channels.ts";
+import { channelWriter } from "./channels/delete.ts";
 import { connectionNamed, connectionQuota, findConnection, nextGrant, profileHolder } from "./connections.ts";
 import { activeGrant, grantReads, otherGrantIssuers } from "./grants.ts";
 import { inboundWriter } from "./inbound/index.ts";
@@ -110,7 +110,7 @@ function eventWriter(
           if (hasWatchers) await watchers.match(event, reads);
           if (hasWebhooks) await webhooks.match(event, reads, now);
         }
-        await appendEvent(tx, dialect, keys, event);
+        await appendEvent(tx, dialect, keys, event, { enqueued });
         if (dialect.name === "sqlite") notifyUsageDay(event.at, enqueued);
         if (event.type === "actor.seen") automation.invalidateActors();
         if (event.type === "ob.watchers.registered") {
@@ -162,6 +162,7 @@ function writer(
   const events = eventWriter(tx, dialect, keys, locked, committed, usage, now, enqueued);
   return {
     ...attachmentReads(tx, dialect, keys),
+    ...channelWriter(tx, dialect, keys, () => (committed.length === 0 ? locked.row : undefined), target),
     ...taskWriter(tx, dialect, keys, preloaded),
     ...jobs,
     ...watcherWriter(tx, dialect, keys),
@@ -172,11 +173,6 @@ function writer(
     append: events.append,
     get head() {
       return events.head;
-    },
-    async channel(path) {
-      const loadedPath = typeof target === "string" ? target : locked.row.path;
-      if (committed.length === 0 && path === loadedPath) return channelView(locked.row);
-      return findChannel(tx, dialect, keys, path);
     },
     actor: locked.actor,
     async mentionActors(handles) {

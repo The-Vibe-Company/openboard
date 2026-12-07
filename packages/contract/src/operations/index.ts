@@ -14,7 +14,7 @@ import { download, finishUpload, startUpload, upload } from "./attachments/index
 import { readBoardAudit, readOrgAudit } from "./audit.ts";
 import { getAvatar } from "./avatars/get.ts";
 import { createBoard, deleteBoard, listBoards } from "./boards.ts";
-import { archiveChannel, createChannel, listChannels, unarchiveChannel } from "./channels.ts";
+import { archiveChannel, createChannel, deleteChannel, listChannels, unarchiveChannel } from "./channels.ts";
 import { getConnectionPolicy } from "./connection-policy/policy.ts";
 import {
   claimConnection,
@@ -151,6 +151,7 @@ export const operations = [
   updateInbound,
   createWebhook,
   deleteBoard,
+  deleteChannel,
   deleteMessage,
   deleteOrg,
   deleteWebhook,
@@ -275,6 +276,7 @@ export {
   createTaskBatch,
   createWebhook,
   deleteBoard,
+  deleteChannel,
   deleteInbound,
   deleteMessage,
   deleteOrg,

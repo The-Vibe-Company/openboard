@@ -5,6 +5,7 @@ import { authorOf } from "../../auth/author.ts";
 import { hashToken } from "../../auth/secrets.ts";
 import { loadAttachments } from "../attachments/index.ts";
 import { activeChannel } from "../channels/archive.ts";
+import { channelWriteContext } from "../channels/write.ts";
 import type { BoardContext, Handler } from "../index.ts";
 import { loadBatchMentions, visibleReplay, writeWithMentionVisibility } from "../messages.ts";
 
@@ -58,10 +59,13 @@ export const createTaskBatchHandler: Handler<typeof createTaskBatch> = async (ct
   const handlesByTask = tasks.map(({ text }) => messages.mentionedHandles(text));
   const handles = new Set(handlesByTask.flatMap((perTask) => [...perTask]));
   const attachmentIds = tasks.flatMap(({ attachments }) => attachments ?? []);
+  const references = handles.size || attachmentIds.length || tasks.some(({ needs }) => needs?.length);
   const answer = await writeWithMentionVisibility(
     ctx,
     handles,
     async (writer, visibility) => {
+      const command = { channel, labels: labelled?.labels };
+      ctx = await channelWriteContext(ctx, writer, channel, createTask, command, references);
       await activeChannel(writer, channel);
       const landed = key && (await writer.taskBatch(ctx.by.principal, key.id));
       if (landed) {

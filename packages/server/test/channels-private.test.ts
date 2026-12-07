@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
 import type { CanInput, createConnection, createTask, listGrants, listTasks, OutputOf } from "@openboard/contract";
 import { channels } from "@openboard/core";
+import type { BoardScope } from "@openboard/ports";
 import { testScope } from "@openboard/ports/testkit";
 import { BOARD_URL, call, LOCAL_OWNER, makeApp, NOW } from "./support/app.ts";
-import { openCountedStore, type TestStore } from "./support/drivers.ts";
+import { openCountedStore, openStore, type TestStore } from "./support/drivers.ts";
 
 async function direct(app: ReturnType<typeof makeApp>, name: string, can: CanInput) {
   const response = await call(app, "POST", "/x/connections", { name, can, direct: true, profiles: ["bot"] });
@@ -273,6 +274,93 @@ test("a direct connection can archive only where it can manage", async () => {
     await expectError(await manager.send("POST", archive, { path: "dev/child" }), 403, "forbidden");
     expect((await manager.send("POST", archive, { path: "dev" })).status).toBe(200);
     expect((await manager.send("POST", "/x/channels/unarchive", { path: "dev" })).status).toBe(200);
+  } finally {
+    await app.close();
+  }
+});
+
+test("channel deletion checks lockout against the whole grant revocation before changing private grants", async () => {
+  const app = makeApp();
+  try {
+    const path = "dev/private";
+    const manager = await direct(app, "manager", { [path]: "all" });
+    const other = await direct(app, "other", { "dev/": "all" });
+    expect((await manager.send("POST", "/channels", { path, private: true })).status).toBe(201);
+    const active = await (await call(app, "GET", "/grants")).json();
+    await expectError(await manager.send("POST", "/x/channels/delete", { path, force: true }), 409, "grant_lockout");
+    expect(await (await call(app, "GET", "/grants")).json()).toEqual(active);
+    expect((await call(app, "POST", "/x/channels/delete", { path })).status).toBe(200);
+    // A different principal can now create the path privately with fresh grants.
+    expect((await other.send("POST", "/channels", { path, private: true })).status).toBe(201);
+  } finally {
+    await app.close();
+  }
+});
+
+test("an in-flight feed read cannot reveal the private history of a deleted incarnation", async () => {
+  const backing = openStore(() => NOW);
+  let between: (() => Promise<() => Promise<void>>) | undefined;
+  const app = makeApp({
+    store: {
+      ...backing,
+      board(scope: BoardScope) {
+        const board = backing.board(scope);
+        const read: typeof board.readEvents = async (...args) => {
+          const onRead = between;
+          between = undefined;
+          const after = await onRead?.();
+          const page = await board.readEvents(...args);
+          await after?.();
+          return page;
+        };
+        return new Proxy(board, {
+          get: (target, method) => (method === "readEvents" ? read : Reflect.get(target, method)),
+        });
+      },
+    },
+  });
+  try {
+    const [instance] = app.instances;
+    if (!instance) throw new Error("missing reader instance");
+    const reader = await direct({ ...app, fetch: instance.fetch }, "reader", { "*": ["read"] });
+    const path = "private";
+    between = async () => {
+      expect((await call(app, "POST", "/channels", { path, private: true })).status).toBe(201);
+      expect((await call(app, "POST", "/messages", { channel: path, text: "old private message" })).status).toBe(201);
+      return async () => {
+        expect((await call(app, "POST", "/x/channels/delete", { path, force: true })).status).toBe(200);
+      };
+    };
+    expect(await (await reader.send("GET", "/events?after=0")).json()).toMatchObject({ events: [] });
+    expect((await call(app, "POST", "/messages", { channel: path, text: "fresh message" })).status).toBe(201);
+    for (const query of ["after=0", `channel=${path}&last=10`]) {
+      expect(await (await reader.send("GET", `/events?${query}`)).json()).toMatchObject({
+        events: [{ type: "message.posted", message: { text: "fresh message" } }],
+      });
+    }
+  } finally {
+    await app.close();
+  }
+});
+
+test("channel delete reports dependencies without revealing IDs in an unreadable channel", async () => {
+  const app = makeApp();
+  try {
+    const path = "dev";
+    const manager = await direct(app, "manager", { [path]: "all" });
+    const root = await call(app, "POST", "/tasks", { channel: path, text: "root" });
+    const { task } = (await root.json()) as OutputOf<typeof createTask>;
+    expect((await call(app, "POST", "/channels", { path: "hidden", private: true })).status).toBe(201);
+    const dependent = await call(app, "POST", "/tasks", { channel: "hidden", text: "private task", needs: [task.id] });
+    expect(dependent.status).toBe(201);
+    const refusal = await manager.send("POST", "/x/channels/delete", { path, force: true });
+    expect(refusal.status).toBe(409);
+    expect(await refusal.json()).toMatchObject({
+      error: {
+        code: "channel_has_dependents",
+        hint: "Ask a board manager to remove dependencies from tasks in channels you cannot read.",
+      },
+    });
   } finally {
     await app.close();
   }

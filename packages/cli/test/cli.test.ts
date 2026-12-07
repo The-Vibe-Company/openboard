@@ -305,19 +305,17 @@ test("ob label combines repeatable --if and --if-unset flags into the if map", a
   ]);
 });
 
-test("ob channels shows archive state and retains the filter when resuming a page", async () => {
+test("ob channels shows archive state and escapes a subcommand prefix when resuming", async () => {
   const board = fakeBoard(200, {
-    channels: [{ path: "archive", archivedAt: "2026-01-01T00:00:00.000Z" }],
+    channels: [{ path: "delete", archivedAt: "2026-01-01T00:00:00.000Z" }],
     cursor: "2",
-    next: "archive",
+    next: "delete",
   });
   const { lines, output } = capture();
-  expect(await runCli(["channels", "--archived", "only", "--", "archive"], env, { fetch: board.fetch, output })).toBe(
-    0,
-  );
-  expect(board.seen[0]?.url).toBe(`${env.BOARD_URL}/channels?archived=only&prefix=archive`);
+  expect(await runCli(["channels", "--archived", "only", "--", "delete"], env, { fetch: board.fetch, output })).toBe(0);
+  expect(board.seen[0]?.url).toBe(`${env.BOARD_URL}/channels?archived=only&prefix=delete`);
   expect(lines.out).toEqual([
-    "archive [archived]\n\n(more not shown: ob channels --archived only --after archive -- archive)",
+    "delete [archived]\n\n(more not shown: ob channels --archived only --after delete -- delete)",
   ]);
 });
 
@@ -347,4 +345,26 @@ test("channel_archived prints the server's recovery command", async () => {
   const { lines, output } = capture();
   expect(await runCli(["post", "dev", "hello"], env, { fetch: board.fetch, output })).toBe(1);
   expect(lines.err).toEqual(["error: channel_archived: Channel dev is archived.", "next: ob channels unarchive dev"]);
+});
+
+test("ob channels delete displays the force recovery step and sends force as a boolean", async () => {
+  const conflict = fakeBoard(409, {
+    error: {
+      code: "channel_not_empty",
+      message: "Channel dev contains messages.",
+      next: [{ kind: "run", argv: ["ob", "channels", "delete", "dev", "--force"] }],
+    },
+  });
+  const success = fakeBoard(200, { path: "dev", deleted: true, messages: 1, tasks: 0, schedules: 0 });
+  const { lines, output } = capture();
+  const argv = ["channels", "delete", "dev"];
+  expect(await runCli(argv, env, { fetch: conflict.fetch, output })).toBe(1);
+  expect(lines.err).toContain("next: ob channels delete dev --force");
+  expect(await runCli([...argv, "--force"], env, { fetch: success.fetch, output })).toBe(0);
+  expect(success.seen[0]).toMatchObject({
+    method: "POST",
+    url: `${env.BOARD_URL}/x/channels/delete`,
+  });
+  expect(JSON.parse(success.seen[0]?.body ?? "null")).toEqual({ path: "dev", force: true });
+  expect(lines.out).toEqual(["deleted dev (1 message, 0 tasks, 0 pending schedules)"]);
 });

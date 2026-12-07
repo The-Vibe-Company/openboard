@@ -1,9 +1,10 @@
-import { BoardError, type Channel, type createChannel, type listChannels } from "@openboard/contract";
+import { BoardError, type Channel, createChannel, type listChannels } from "@openboard/contract";
 import { channels, formatId } from "@openboard/core";
 import type { BoardView, ChannelsQuery } from "@openboard/ports";
 import { canListMentionActors, canReadChannel, keepInsideCan, unrestrictedLocalOwner } from "../auth/access.ts";
 import { credentialKind, memberOf, type Principal } from "../deps.ts";
 import { activeChannel } from "./channels/archive.ts";
+import { channelWriteContext } from "./channels/write.ts";
 import { currentAuthority } from "./grants/authority.ts";
 import type { BoardContext, Handler } from "./index.ts";
 
@@ -42,6 +43,7 @@ export const createChannelHandler: Handler<typeof createChannel> = async (ctx, {
   return ctx.board.write(async (writer) => {
     const current = creator ? await currentAuthority(ctx.by, writer, "creating", ctx.now) : null;
     if (current) await keepInsideCan(privateAccess, { path }, current.by, ctx.board);
+    await channelWriteContext(ctx, writer, path, createChannel, { path });
     const existing = await activeChannel(writer, path);
     const { events, ...result } = channels.decideCreate({ head: writer.head, existing }, path, {
       by: ctx.by,

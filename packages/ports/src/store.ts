@@ -54,7 +54,6 @@ export type { BoardKeys, BoardScope, OrgScope } from "./tenant-scope.ts";
 
 /** A board configuration event (`ob.*`, visibility 2), as stored: its payload may hold hashes the audit strips. */
 export type AuditRecord = Extract<BoardEvent, { readonly visibility: 2 }>;
-
 /** A new organization, as core decided it, created by the person `personId` (`u_…`) at `now`. */
 export interface CreateOrgRecord extends OrgCreation {
   readonly personId: string;
@@ -232,8 +231,10 @@ export interface BoardWriter
   unchangedMentionEvidence(proofs: readonly MentionEvidence[]): Promise<ReadonlySet<string>>;
   /** The actors who wrote in a thread, including writers of deleted messages. */
   threadWriters(thread: number): Promise<ReadonlySet<string>>;
-  /** The exact channel path and counts as seen under this write lock. */
   channel(path: string): Promise<Channel | null>;
+  channelContents(path: string): Promise<{ messages: number; tasks: number; schedules: number }>;
+  channelDependents(path: string): Promise<{ id: string; channel: string }[]>;
+  channelWasDeleted(path: string): Promise<boolean>;
   /** The message at log position `id`, read under the lock, or null when no message has that ID. */
   replyTarget(id: number): Promise<(messages.ReplyTarget & Pick<Channel, "archivedAt">) | null>;
   /** The message view at log position `id`, read under the write lock. */
@@ -326,7 +327,7 @@ export interface BoardView
     all?: boolean;
   }): Promise<{ schedule: ScheduleView; blind: boolean }[]>;
   /** Consume a live GC lease and remove the expired upload if it has never been attached. */
-  collectAttachment(jobId: string, lease: JobLease): Promise<boolean>;
+  collectAttachment(jobId: string, lease: JobLease, protectUnshipped?: boolean): Promise<boolean>;
   /**
    * Wake when a write advances this board past the cursor, with the head it reached and its events when in memory.
    * Returns an unsubscribe.

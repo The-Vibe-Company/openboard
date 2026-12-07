@@ -85,6 +85,8 @@ export const boardStatements = {
     actors.id, actors.kind, actors.handle, actors.name, actors.avatar, actors.via,
     target.view, tasks.claim_token, tasks.claim_until,
     channel.path, channel.last_index, channel.messages, channel.threads, channel.archived_at,
+    EXISTS (SELECT 1 FROM events e WHERE e.org_id = ${"orgId"} AND e.board_id = ${"boardId"}
+      AND e.channel = ${"path"} AND e.type = 'ob.channel.deleted') AS channel_was_deleted,
     EXISTS (SELECT 1 FROM task_needs n WHERE n.org_id = ${"orgId"}
       AND n.board_id = ${"boardId"} AND n.needs = tasks.id) AS has_dependants,
     CASE WHEN boards.stored_bytes_head = boards.head THEN boards.stored_bytes ELSE (

@@ -34,6 +34,7 @@ function auditEntry(event: AuditRecord): AuditEvent {
     actor: event.actor,
     principal: event.principal,
   };
+  if (event.type === "ob.channel.deleted") return { ...common, type: event.type, payload: event.payload };
   switch (event.type) {
     case "ob.channel.archived":
     case "ob.channel.unarchived":

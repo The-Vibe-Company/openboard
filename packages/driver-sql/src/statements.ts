@@ -8,6 +8,7 @@ import { attachmentStatements } from "./views/attachments/index.ts";
 import { auditStatements } from "./views/audit.ts";
 import { oidcStatements } from "./views/auth/oidc.ts";
 import { boardPlatformStatements, boardStatements } from "./views/boards.ts";
+import { channelDeleteStatements } from "./views/channels/delete.ts";
 import { channelStatements } from "./views/channels.ts";
 import { connectionStatements } from "./views/connections.ts";
 import { devicePlatform, deviceScoped } from "./views/device.ts";
@@ -52,6 +53,7 @@ const registry: Readonly<Record<string, Statement<string>>> = Object.freeze({
   ...auditStatements,
   ...boardStatements,
   ...channelStatements,
+  ...channelDeleteStatements,
   ...compactionDiscovery,
   ...compactionStatements,
   ...connectionStatements,
