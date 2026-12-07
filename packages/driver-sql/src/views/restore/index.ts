@@ -114,7 +114,7 @@ export async function replayLockedBoard(
         await restoreAttachment(tx, dialect, keys, attachment, event, read, options);
     }
     if (fold) await usage.account(event);
-    await appendEvent(tx, dialect, keys, event, fold);
+    await appendEvent(tx, dialect, keys, event, { fold });
     head = event.id;
     const window = dailyEventWindow(event.at);
     if (window.day > day) {

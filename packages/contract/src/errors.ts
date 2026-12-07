@@ -89,6 +89,8 @@ const CODES = {
     "stale_lease",
     "grant_lockout",
     "channel_granted",
+    "channel_not_empty",
+    "channel_has_dependents",
     "channel_archived",
     "profile_taken",
     "already_in_org",

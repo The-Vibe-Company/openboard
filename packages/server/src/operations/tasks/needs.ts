@@ -1,4 +1,4 @@
-import type { setTaskNeeds } from "@openboard/contract";
+import { setTaskNeeds } from "@openboard/contract";
 import {
   addedNeeds,
   agents,
@@ -12,6 +12,7 @@ import { canListMentionActors, unrestrictedLocalOwner, withoutMentionDetails } f
 import { authorOf } from "../../auth/author.ts";
 import { callerCan } from "../../deps.ts";
 import { activeChannel } from "../channels/archive.ts";
+import { channelWriteContext } from "../channels/write.ts";
 import type { BoardContext, Handler } from "../index.ts";
 import { readNeeds } from "../tasks.ts";
 
@@ -29,6 +30,7 @@ export const setTaskNeedsHandler: Handler<typeof setTaskNeeds> = (ctx, input) =>
   return ctx.board.write(
     async (writer) => {
       const target = position === null ? null : await writer.message(position);
+      ctx = await channelWriteContext(ctx, writer, undefined, setTaskNeeds, input);
       await activeChannel(writer, target?.channel);
       const channelPermissions = target ? agents.allowedAt(ctx.by[callerCan] ?? {}, target.channel) : [];
       const permissions = unrestrictedLocalOwner(ctx.by) ? grants.PERMISSIONS : channelPermissions;

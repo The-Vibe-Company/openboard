@@ -54,6 +54,13 @@ const exactChannel = sql`AND e.channel = ${"channel"}`;
 const subtreeChannel = sql`AND (e.channel = ${"channel"} OR substr(e.channel, 1, length(CAST(${"prefix"} AS TEXT))) = ${"prefix"})`;
 const exactThread = sql`AND e.thread = ${"thread"}`;
 
+export const DELETED_CHANNEL_HISTORY: Fragment = { fragment: () => "FALSE" };
+
+/** Retain the log and cursors while withholding earlier incarnations of an exact channel. */
+export const deletedChannelHistory = sql`EXISTS (SELECT 1 FROM events deletion
+  WHERE deletion.org_id = ${"orgId"} AND deletion.board_id = ${"boardId"} AND deletion.channel = e.channel
+    AND deletion.type = 'ob.channel.deleted' AND deletion.id > e.id)`;
+
 function eventPage(newest: boolean, filtered = false) {
   const projectedView: Fragment = { fragment: () => (newest ? ", m.view AS current" : ", NULL AS current") };
   const joins: Fragment = {
@@ -67,7 +74,7 @@ function eventPage(newest: boolean, filtered = false) {
   const scanned: Fragment = { fragment: () => (filtered ? "b.scan_cursor" : "NULL") };
   const start: Fragment = { fragment: () => (newest ? `b.head - ${NEWEST_LOOKBACK}` : "b.head") };
   const page = sql`${BOUNDS} SELECT b.head, ${scanned} AS scan_cursor, e.id, e.type, e.at, e.thread, e.message, e.channel, e.actor, e.principal,
-    e.visibility, e.payload,
+    e.visibility, e.payload, ${DELETED_CHANNEL_HISTORY} AS channel_deleted,
     CASE WHEN ${"history"} = 1 AND e.visibility = 0 AND e.type IN ('message.edited', 'message.deleted', 'labels.changed', 'task.created', 'task.claimed', 'task.completed', 'task.failed', 'task.canceled', 'task.reopened', 'task.needs_changed', 'task.blocked', 'task.unblocked', 'task.assigned', 'task.ready', 'task.expired', 'task.released') THEN (
       SELECT p.payload FROM events p
       WHERE p.org_id = ${"orgId"} AND p.board_id = ${"boardId"} AND p.thread = e.thread
@@ -90,13 +97,15 @@ function eventPage(newest: boolean, filtered = false) {
         ((e.visibility = 0 AND e.type IN ${feedTypes})
           OR (${"all"} = 1 AND e.visibility = 1 AND e.type IN ${bookkeepingTypes})
           OR (${"renewals"} = 1 AND e.visibility = 0 AND e.type = 'task.renewed'))
-        AND (${"watchFailures"} = 1 OR e.type <> 'watch.failed')
+        AND (${"watchFailures"} = 1 OR e.type <> 'watch.failed') AND NOT ${DELETED_CHANNEL_HISTORY}
       ))
     ${joins}
     WHERE b.org_id = ${"orgId"} AND b.id = ${"boardId"}
     ORDER BY e.id ${direction} LIMIT ${"limit"}`;
-  // The cursor counts raw log rows, including invisible events, before filtering the payloads.
-  return filtered ? splice(page, BOUNDS, eventBounds) : page;
+  // Newest reads apply the boundary before LIMIT. Forward reads still advance across every scanned row.
+  const visible = splice(page, DELETED_CHANNEL_HISTORY, newest ? sql`FALSE` : deletedChannelHistory);
+  const generation = splice(visible, DELETED_CHANNEL_HISTORY, newest ? deletedChannelHistory : sql`FALSE`);
+  return filtered ? splice(generation, BOUNDS, eventBounds) : generation;
 }
 
 function eventVariants(newest: boolean) {
@@ -267,6 +276,7 @@ function feedEvent(
 }
 
 function filteredEvent(row: Row, filters: EventFilters, all: boolean, renewals: boolean): Page["events"] {
+  if (row.channel_deleted) return [];
   const entry = { type: String(row.type), visibility: Number(row.visibility), channel: String(row.channel) };
   const build = () => {
     if (entry.type === "watch.failed") return watchFailedEvent(row);

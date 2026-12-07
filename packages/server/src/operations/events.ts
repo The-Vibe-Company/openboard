@@ -129,6 +129,7 @@ function prepareFeed(
   };
   let current = by;
   const read = async (after: number | undefined, committed?: CommittedEvents) => {
+    const before = current;
     const everywhere = canListMentionActors(current);
     const named = mentions === undefined ? undefined : mentionFilter(mentions, current.actor, everywhere);
     const mentionLookup = named?.resolve ? named : undefined;
@@ -171,7 +172,14 @@ function prepareFeed(
       }
     }
     const revealMentions = canListMentionActors(current);
-    const visible = feedVisibleTo(events, current, revealMentions).flatMap((event) =>
+    const readable = feedVisibleTo(events, current, revealMentions);
+    const expanded = feedVisibleTo(readable, before, everywhere).length !== readable.length;
+    // Configuration changes can invalidate the page even when reauthorization resolves the same grants.
+    const checkAudit = readable.length > 0 && !unrestrictedLocalOwner(current);
+    if (expanded || (checkAudit && (await board.auditEvents(head, 1)).events.length > 0)) {
+      return { cursor: after ?? head, head, events: [], retry: true };
+    }
+    const visible = readable.flatMap((event) =>
       projectEvent(event, revealMentions, text !== undefined || mentions !== undefined),
     );
     return { head, cursor, events: last === undefined ? visible : visible.slice(-last) };

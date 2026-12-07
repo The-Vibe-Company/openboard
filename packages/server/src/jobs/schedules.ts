@@ -76,7 +76,7 @@ export const scheduleSendJob: JobHandler = async (writer, { id, n }, now) => {
   const position = typeof id === "string" ? parseScheduleId(id) : null;
   if (position === null || typeof n !== "number") throw new Error("invalid schedule send job");
 
-  // Lease consumption, slot re-check, posting and scheduling the next wakeup share the board write.
+  // Channel deletion removes the schedule under this same lock. A missing slot makes a stale job a no-op.
   const post = await writer.scheduledPost(position);
   if (!post || post.schedule.sent !== n || post.nextAt > now) return false;
 

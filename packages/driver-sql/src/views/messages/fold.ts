@@ -4,6 +4,7 @@ import type { Db, Dialect } from "../../db.ts";
 import { query } from "../../sql.ts";
 import { foldActorSeen } from "../actors.ts";
 import { foldAgentClaimed, foldAgentRefreshed } from "../agents.ts";
+import { foldChannelDeleted } from "../channels/delete.ts";
 import { foldChannelArchive, foldChannelCreated } from "../channels.ts";
 import {
   foldAgentRevoked,
@@ -13,6 +14,7 @@ import {
 } from "../connections.ts";
 import { foldGrantEvent } from "../grants.ts";
 import { foldInbound } from "../inbound/index.ts";
+import type { JobWrites } from "../jobs/index.ts";
 import { foldSchedule, isScheduleEvent } from "../schedules/index.ts";
 import { foldSchemaRegistered } from "../schemas/registry.ts";
 import { foldTaskEvent } from "../tasks/task-folds.ts";
@@ -42,7 +44,7 @@ export async function appendEvent(
   dialect: Dialect,
   keys: BoardKeys,
   event: BoardEvent,
-  fold = true,
+  { fold = true, enqueued }: { fold?: boolean; enqueued?: JobWrites["committed"] } = {},
 ): Promise<void> {
   await query(tx, dialect, messageStatements.insertEvent, {
     ...keys,
@@ -57,7 +59,7 @@ export async function appendEvent(
     visibility: event.visibility,
     payload: JSON.stringify(event.payload),
   });
-  if (fold) await foldEvent(tx, dialect, keys, event);
+  if (fold) await foldEvent(tx, dialect, keys, event, false, enqueued);
 }
 
 export async function foldEvent(
@@ -66,8 +68,10 @@ export async function foldEvent(
   keys: BoardKeys,
   event: BoardEvent,
   reproject = false,
+  enqueued: JobWrites["committed"] = () => {},
 ): Promise<void> {
   if (event.type === "channel.created") await foldChannelCreated(tx, dialect, keys, event);
+  else if (event.type === "ob.channel.deleted") await foldChannelDeleted(tx, dialect, keys, event, reproject, enqueued);
   else if (event.type === "ob.channel.archived" || event.type === "ob.channel.unarchived") {
     await foldChannelArchive(tx, dialect, keys, event);
   } else if (

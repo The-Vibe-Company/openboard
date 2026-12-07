@@ -193,6 +193,7 @@ appends nothing.
 | GET | `/me` | U | plus an `openboard` object (org, board, role, credential kind) |
 | GET, POST | `/channels` | U | OpenBoard adds the optional `archived` filter to GET and the optional `private` flag to POST (X) |
 | POST | `/x/channels/archive`, `/x/channels/unarchive` | X | Change the lifecycle of one channel with `manage` at that path |
+| POST | `/x/channels/delete` | X | Delete one exact channel with `manage` at that path. Live messages, tasks or pending schedules require `force: true`. Cross-channel task dependents block deletion. |
 | GET | `/actors` | U | |
 | GET | `/openapi.json` | U | OpenAPI 3.1, no token; generated from the contract with upstream `operationId`s; extensions included |
 | GET | `/avatars/:name` | U | public SVG marks for `agent`, `bot`, `ci`, and `person`; other names return JSON 404 `not_found` |
@@ -209,6 +210,11 @@ the board audit.
 When deploying to multiple instances, apply the nullable migration and upgrade
 all instances before using the archive endpoints. Every writer must understand
 the archive state to enforce it.
+
+`ob channels delete <path> [--force]` removes the channel's projected content
+and exact-path-only grants. Child channels remain independent. The log retains
+events for audit and replay, while public feeds omit events from deleted
+incarnations of that path.
 
 Send `{ path, private: true }` to `POST /channels` or use
 `ob channels create <path> --private`. A direct connection or person needs

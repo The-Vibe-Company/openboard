@@ -23,7 +23,7 @@ export async function foldScheduleSend(tx: Db, dialect: Dialect, keys: BoardKeys
 export function notifyScheduleSend(events: readonly BoardEvent[], jobs: JobWrites) {
   for (const event of events) {
     if (event.type === "ob.schedule.created") jobs.committed(SCHEDULE_SEND_JOB, event.payload.firstAt);
-    if (event.type === "ob.schedule.canceled") jobs.refresh?.(SCHEDULE_SEND_JOB);
+    if (event.type === "ob.schedule.canceled" || event.type === "ob.channel.deleted") jobs.refresh?.(SCHEDULE_SEND_JOB);
     if (event.type === "message.posted" && event.payload.schedule) {
       if (typeof event.payload.scheduleNextAt === "number")
         jobs.committed(SCHEDULE_SEND_JOB, event.payload.scheduleNextAt);

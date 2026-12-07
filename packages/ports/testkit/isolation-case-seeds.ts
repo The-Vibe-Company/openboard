@@ -10,12 +10,13 @@ import { seedWebhook } from "./store/webhooks.test-suite.ts";
 export async function seedCase(method: string, a: StoreTenant, b: StoreTenant) {
   if (method === "listSchedules" || method === "schedule" || method === "scheduledPost")
     await checkScheduleIsolation(b, a);
-  if (method === "walkTaskNeeds") {
+  if (method === "channelWasDeleted") await seedDeletedChannel(b);
+  if (method === "walkTaskNeeds" || method === "channelDependents") {
     await b.board.write(async (writer) => {
       const by = { actor: b.actor, principal: b.actor, profile: null };
       const { events } = decideCreateTask(
         { head: writer.head, actor: writer.actor },
-        { channel: b.channel, text: "foreign dependant" },
+        { channel: method === "channelDependents" ? `${b.channel}/child` : b.channel, text: "foreign dependant" },
         { by, now: at, needs: { ids: [b.task], waitingOn: 1 } },
       );
       await writer.append(events);
@@ -79,4 +80,24 @@ export async function seedCase(method: string, a: StoreTenant, b: StoreTenant) {
       }
     });
   }
+}
+
+async function seedDeletedChannel(b: StoreTenant) {
+  const { actor } = b;
+  await b.board.write((writer) =>
+    writer.append([
+      {
+        id: writer.head + 1,
+        at,
+        actor,
+        principal: actor,
+        channel: "deleted-fixture",
+        thread: null,
+        message: null,
+        type: "ob.channel.deleted",
+        visibility: 2,
+        payload: { path: "deleted-fixture", messages: 0, tasks: 0, schedules: 0 },
+      },
+    ]),
+  );
 }

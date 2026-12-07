@@ -8999,6 +8999,90 @@
         }
       }
     },
+    "/x/channels/delete": {
+      "post": {
+        "operationId": "deleteChannel",
+        "summary": "Delete an exact channel, using force to remove its messages, tasks and pending schedules.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object",
+                "required": ["path"],
+                "properties": {
+                  "path": {
+                    "maxLength": 2048,
+                    "pattern": "^[a-z0-9][a-z0-9_-]*(?:/[a-z0-9][a-z0-9_-]*)*$",
+                    "type": "string"
+                  },
+                  "force": { "type": "boolean" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["path", "messages", "tasks", "schedules", "deleted"],
+                  "properties": {
+                    "path": {
+                      "maxLength": 2048,
+                      "pattern": "^[a-z0-9][a-z0-9_-]*(?:/[a-z0-9][a-z0-9_-]*)*$",
+                      "type": "string"
+                    },
+                    "messages": { "minimum": 0, "type": "integer" },
+                    "tasks": { "minimum": 0, "type": "integer" },
+                    "schedules": { "minimum": 0, "type": "integer" },
+                    "deleted": { "type": "boolean" }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_request, invalid_profile",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+          },
+          "401": {
+            "description": "unauthorized",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+          },
+          "403": {
+            "description": "forbidden",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+          },
+          "404": {
+            "description": "channel_not_found, not_found",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+          },
+          "409": {
+            "description": "channel_not_empty, channel_has_dependents, grant_lockout",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+          },
+          "429": {
+            "description": "quota_exceeded, rate_limited",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } },
+            "headers": {
+              "retry-after": {
+                "description": "Seconds until the request may be retried.",
+                "schema": { "type": "integer" }
+              }
+            }
+          },
+          "500": {
+            "description": "internal",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+          }
+        }
+      }
+    },
     "/messages/{id}/delete": {
       "post": {
         "operationId": "delete",
@@ -20234,6 +20318,31 @@
                       "type": "array",
                       "items": {
                         "anyOf": [
+                          {
+                            "type": "object",
+                            "required": ["cursor", "type", "createdAt", "actor", "principal", "payload"],
+                            "properties": {
+                              "cursor": { "type": "string" },
+                              "type": { "const": "ob.channel.deleted", "type": "string" },
+                              "createdAt": { "type": "string" },
+                              "actor": { "type": "string" },
+                              "principal": { "type": "string" },
+                              "payload": {
+                                "type": "object",
+                                "required": ["path", "messages", "tasks", "schedules"],
+                                "properties": {
+                                  "path": {
+                                    "maxLength": 2048,
+                                    "pattern": "^[a-z0-9][a-z0-9_-]*(?:/[a-z0-9][a-z0-9_-]*)*$",
+                                    "type": "string"
+                                  },
+                                  "messages": { "minimum": 0, "type": "integer" },
+                                  "tasks": { "minimum": 0, "type": "integer" },
+                                  "schedules": { "minimum": 0, "type": "integer" }
+                                }
+                              }
+                            }
+                          },
                           {
                             "type": "object",
                             "required": ["cursor", "type", "createdAt", "actor", "principal", "payload"],

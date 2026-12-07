@@ -2,6 +2,7 @@ import process from "node:process";
 import type {
   archiveChannel,
   createChannel,
+  deleteChannel,
   getConnection,
   getWebhook,
   listBoards,
@@ -76,6 +77,8 @@ const GUIDED = new Set([
   "too_large",
   "task_claimed",
   "channel_archived",
+  "channel_not_empty",
+  "channel_has_dependents",
 ]);
 
 export const setupHint =
@@ -176,7 +179,7 @@ function channelsText(output: unknown, input: Readonly<Record<string, unknown>>)
   const argv =
     prefix === undefined
       ? ["ob", "channels", ...options]
-      : prefix.startsWith("-") || ["create", "archive", "unarchive"].includes(prefix)
+      : prefix.startsWith("-") || ["create", "archive", "unarchive", "delete"].includes(prefix)
         ? ["ob", "channels", ...options, "--", prefix]
         : ["ob", "channels", prefix, ...options];
   return [...lines, "", `(more not shown: ${argv.map(shellWord).join(" ")})`].join("\n");
@@ -273,6 +276,15 @@ export const formats: Readonly<Record<string, (output: unknown, input: FormatInp
     archiveChannel: (output) => {
       const { channel, archived } = output as OutputOf<typeof archiveChannel>;
       return archived ? `${channel.path} archived` : `${channel.path} is already archived`;
+    },
+    deleteChannel: (output) => {
+      const { path, messages, tasks, schedules } = output as OutputOf<typeof deleteChannel>;
+      const contents = [
+        `${messages} message${messages === 1 ? "" : "s"}`,
+        `${tasks} task${tasks === 1 ? "" : "s"}`,
+        `${schedules} pending schedule${schedules === 1 ? "" : "s"}`,
+      ];
+      return `deleted ${path} (${contents.join(", ")})`;
     },
     unarchiveChannel: (output) => {
       const { channel, unarchived } = output as OutputOf<typeof unarchiveChannel>;

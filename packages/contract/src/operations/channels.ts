@@ -88,3 +88,34 @@ export const unarchiveChannel = defineOperation({
   mcp: { tool: "unarchive_channel" },
   upstream: false,
 });
+
+export const deletedChannelPayload = {
+  path: ChannelPath,
+  messages: Type.Integer({ minimum: 0 }),
+  tasks: Type.Integer({ minimum: 0 }),
+  schedules: Type.Integer({ minimum: 0 }),
+};
+
+export const deleteChannel = defineOperation({
+  name: "deleteChannel",
+  summary: "Delete an exact channel, using force to remove its messages, tasks and pending schedules.",
+  route: { method: "POST", path: "/x/channels/delete" },
+  scope: "board",
+  input: {
+    body: Type.Object({ path: ChannelPath, force: Type.Optional(Type.Boolean()) }, { additionalProperties: false }),
+  },
+  output: Type.Object({ ...deletedChannelPayload, deleted: Type.Boolean() }),
+  errors: [
+    "invalid_request",
+    "forbidden",
+    "channel_not_found",
+    "channel_not_empty",
+    "channel_has_dependents",
+    "grant_lockout",
+  ],
+  access: { permission: "manage", channel: "fromInput" },
+  effects: { readOnly: false, idempotent: false, emits: ["ob.channel.deleted", "ob.grant.revoked"] },
+  cli: { command: ["channels", "delete"], args: ["path"], options: { force: "force" } },
+  mcp: { tool: "delete_channel" },
+  upstream: false,
+});

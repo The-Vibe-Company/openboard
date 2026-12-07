@@ -236,6 +236,18 @@ const writerCases: Cases<BoardWriter> = {
   threadWriters: (a, b) =>
     inWrite(a, async (writer) => expect([...(await writer.threadWriters(b.message))]).toEqual([])),
   channel: (a, b) => inWrite(a, async (writer) => expectNull(await writer.channel(b.channel))),
+  channelWasDeleted: async (a, b) => {
+    expect(await inWrite(b, (writer) => writer.channelWasDeleted("deleted-fixture"))).toBe(true);
+    expect(await inWrite(a, (writer) => writer.channelWasDeleted("deleted-fixture"))).toBe(false);
+  },
+  channelContents: (a, b) =>
+    inWrite(a, async (writer) =>
+      expect(await writer.channelContents(b.channel)).toEqual({ messages: 0, tasks: 0, schedules: 0 }),
+    ),
+  channelDependents: async (a, b) => {
+    expect(await inWrite(b, (writer) => writer.channelDependents(b.channel))).toHaveLength(1);
+    expect(await inWrite(a, (writer) => writer.channelDependents(b.channel))).toEqual([]);
+  },
   replyTarget: (a, b) => inWrite(a, async (writer) => expectNull(await writer.replyTarget(b.message))),
   message: (a, b) => inWrite(a, async (writer) => expectNull(await writer.message(b.message))),
   newerReply: (a, b) => inWrite(a, async (writer) => expectNull(await writer.newerReply(b.message, 0))),

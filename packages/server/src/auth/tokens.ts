@@ -48,7 +48,7 @@ export function reissueToken(agentId: string, random: Uint8Array): { readonly to
  * still works; neither works from the agent's `hardExpiresAt` on. A token past its life answers 401 on every route,
  * refresh included: an agent renews before it expires, then claims anew.
  */
-function holdsToken(record: AgentRecord, hash: string, now: number): boolean {
+export function holdsToken(record: AgentRecord, hash: string, now: number): boolean {
   if (now >= record.hardExpires) return false;
   const presented = Buffer.from(hash, "hex");
   if (timingSafeEqual(presented, Buffer.from(record.tokenHash, "hex"))) return now < record.tokenExpires;

@@ -72,6 +72,8 @@ import backfillTaskRootProjection from "../migrations/0070-backfill-task-root-pr
 import taskActivityIndexes from "../migrations/0071-task-activity-indexes.sql" with { type: "text" };
 import taskRenewalsIndex from "../migrations/0072-task-renewals-index.sql" with { type: "text" };
 import channelArchive from "../migrations/0073-channel-archive.sql" with { type: "text" };
+import channelOrphanAttachments from "../migrations/0074-channel-orphan-attachments.sql" with { type: "text" };
+import channelDeleteIndex from "../migrations/0075-channel-delete-index.sql" with { type: "text" };
 import type { Db, Dialect } from "./db.ts";
 import { checkSchema } from "./readiness.ts";
 import { accountView } from "./views/accounts.ts";
@@ -209,6 +211,8 @@ export const migrations: readonly Migration[] = Object.freeze([
   { version: 71, name: "0071-task-activity-indexes", sql: taskActivityIndexes },
   { version: 72, name: "0072-task-renewals-index", sql: taskRenewalsIndex },
   { version: 73, name: "0073-channel-archive", sql: channelArchive },
+  { version: 74, name: "0074-channel-orphan-attachments", sql: channelOrphanAttachments },
+  { version: 75, name: "0075-channel-delete-index", sql: channelDeleteIndex },
 ]);
 
 /** The store's views over one engine: the driver adds its connection, lock and lifecycle. */

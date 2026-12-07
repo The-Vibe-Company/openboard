@@ -1073,6 +1073,32 @@ Example:
 ob inbound received id
 ```
 
+## `ob channels delete`
+
+Delete an exact channel, using force to remove its messages, tasks and pending schedules.
+
+```sh
+ob channels delete <path> [--force]
+```
+
+Arguments:
+
+- `path`: Text.
+
+Options:
+
+- `--force`: A switch: present means yes.
+
+Errors: `error: channel_has_dependents`, `error: channel_not_empty`, `error: channel_not_found`, `error: forbidden`, `error: grant_lockout`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: unauthorized`, `error: unreachable`.
+
+MCP tool: `delete_channel`.
+
+Example:
+
+```sh
+ob channels delete dev/ci
+```
+
 ## `ob delete`
 
 Delete your message, leaving a tombstone in its thread.

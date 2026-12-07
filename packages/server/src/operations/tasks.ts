@@ -1,4 +1,4 @@
-import { BoardError, type countTasks, type createTask, type InputOf, type listTasks } from "@openboard/contract";
+import { BoardError, type countTasks, createTask, type InputOf, type listTasks } from "@openboard/contract";
 import {
   channelFilter,
   checkNeeds,
@@ -18,6 +18,7 @@ import { canListMentionActors, canReadChannel, unrestrictedLocalOwner, withoutMe
 import { authorOf } from "../auth/author.ts";
 import { resolveAttachments } from "./attachments/index.ts";
 import { activeChannel } from "./channels/archive.ts";
+import { channelWriteContext } from "./channels/write.ts";
 import type { BoardContext, Handler } from "./index.ts";
 import { resolvePostMentions, visibleReplay, writeWithMentionVisibility } from "./messages.ts";
 import { writeNewTask } from "./tasks/claim.ts";
@@ -58,6 +59,7 @@ export const createTaskHandler: Handler<typeof createTask> = async (ctx, input) 
     ctx,
     command.text,
     async (writer, visibility) => {
+      ctx = await channelWriteContext(ctx, writer, channel, createTask, command, visibility.handles.size);
       await activeChannel(writer, channel);
       const landed = id === undefined ? null : await writer.clientPost(id);
       const state = { head: writer.head, actor: writer.actor, landed };
@@ -113,6 +115,7 @@ async function makeTask(ctx: BoardContext, re: string, input: InputOf<typeof cre
   const answer = await ctx.board.write(
     async (writer) => {
       const target = position === null ? null : await writer.message(position);
+      ctx = await channelWriteContext(ctx, writer, undefined, createTask, input);
       await activeChannel(writer, target?.channel);
       const state = { head: writer.head, target, actor: writer.actor };
       const now = ctx.now();

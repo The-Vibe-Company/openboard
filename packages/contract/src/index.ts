@@ -82,6 +82,7 @@ export {
   createTask,
   createTaskBatch,
   deleteBoard,
+  deleteChannel,
   deleteMessage,
   deleteOrg,
   discoverBoard,

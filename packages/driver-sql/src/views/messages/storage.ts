@@ -4,6 +4,7 @@ import type { BoardKeys } from "@openboard/ports";
 import type { Db, Dialect, Row } from "../../db.ts";
 import { query } from "../../sql.ts";
 import type { BoardStorage } from "../boards.ts";
+import { channelDeleteStatements } from "../channels/delete.ts";
 import { messageStatements } from "./statements.ts";
 
 function contentBytes(message: Pick<Message, "text" | "blocks"> | null): number {
@@ -33,6 +34,15 @@ export function messageStorage(
       return boardBytes;
     },
     async account(event: BoardEvent) {
+      if (event.type === "ob.channel.deleted") {
+        // Finished and canceled schedules retain their stored content until channel deletion.
+        const [row] = await query(tx, dialect, channelDeleteStatements.channelBytes, {
+          ...keys,
+          path: event.payload.path,
+        });
+        boardBytes -= Number(row?.bytes ?? 0);
+        return;
+      }
       if (event.type === "ob.schedule.created") {
         const delta = contentBytes({ text: event.payload.schedule.text, blocks: event.payload.blocks });
         if (enforceQuota) checkStoredBytes(boardBytes + storage.otherBytes, delta, storage.limit);
