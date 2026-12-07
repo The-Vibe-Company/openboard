@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.0](https://github.com/The-Vibe-Company/openboard/compare/v0.13.0...v0.14.0) (2026-12-07)
+
+
+### Features
+
+* **web:** add channel archive and delete controls ([#1047](https://github.com/The-Vibe-Company/openboard/issues/1047)) ([8900f99](https://github.com/The-Vibe-Company/openboard/commit/8900f99f4689a9f99c7b6f557131a741196cf13f))
+
 ## [0.13.0](https://github.com/The-Vibe-Company/openboard/compare/v0.12.0...v0.13.0) (2026-12-07)
 
 
