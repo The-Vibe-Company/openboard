@@ -2,6 +2,7 @@ import { type CliSpec, claimNextTask, operations } from "@openboard/contract";
 import { leaseSeconds } from "../duration.ts";
 import { printDerivedResult, taskMentions } from "../format-mentions.ts";
 import { type RegisteredCommand as Command, type CommandContext, Misuse } from "./index.ts";
+import { checkNumericChannel } from "./input/post.ts";
 import { writeText } from "./input/write.ts";
 import { isQualified, profileActor, taskAssignCommand } from "./tasks/assign.ts";
 import { taskNeedsCommand } from "./tasks/needs.ts";
@@ -202,6 +203,10 @@ function derive(operation: Contracted & { cli: CliSpec }): Command {
     fields.set("single", { schema: { type: "boolean" }, required: false });
     flags.set("single", "single");
   }
+  if (post) {
+    fields.set("createChannel", { schema: { type: "boolean" }, required: false });
+    flags.set("create-channel", "createChannel");
+  }
   let usage =
     operation.name === "claimNextTask"
       ? "ob tasks claim (--ready <channel> | [--next] --channel <channel>) [--lease <lease>] [--label <label>]... [--from <principal>]... [--wait <duration>]"
@@ -217,7 +222,7 @@ function derive(operation: Contracted & { cli: CliSpec }): Command {
     ...(operation.name === "listWebhookDeliveries" && { help: operation.summary }),
     ...(post && { help: "Use --attach with a local file of at most 4 MB. Repeat for up to ten files." }),
     usage: post
-      ? `ob post <channel> <text> ${options.filter((option) => !option.startsWith("[--re ")).join(" ")}\nob post <channel> --file <path|->\nob post --re <id> (<text>|- | --file <path|->)\nob post <channel> --attach <file>`
+      ? `ob post <channel> <text> [--create-channel] ${options.filter((option) => !option.startsWith("[--re ")).join(" ")}\nob post <channel> --file <path|->\nob post --re <id> (<text>|- | --file <path|->)\nob post <channel> --attach <file>`
       : createTask
         ? `${usage}\nob tasks create <channel> --file <path|-> [--idempotency-key <id>]\nob tasks create <channel> --file <path|-> (--single | --schema <name@v>)`
         : usage,
@@ -229,12 +234,13 @@ function derive(operation: Contracted & { cli: CliSpec }): Command {
         const { runTaskBatch } = await import("./tasks/batch.ts");
         return runTaskBatch(ctx, parsed);
       }
-      const input = write ? resolveWrite(ctx, parsed, requiredText) : parsed;
+      const { createChannel, ...input } = write ? resolveWrite(ctx, parsed, requiredText) : parsed;
       if (post) {
         if ((typeof input.channel === "string") === (typeof input.re === "string"))
           throw new Misuse("expected a channel or --re with one message ID");
         if (input.attachments === undefined && input.text === undefined)
           throw new Misuse("expected a channel and the message's text");
+        if (createChannel !== true) await checkNumericChannel(ctx, input.channel, input.text);
       }
       if (Array.isArray(input.attachments)) {
         if (createTask && input.re !== undefined) throw new Misuse("--attach requires a new task thread");

@@ -4,7 +4,7 @@ import type { Db, Dialect } from "../../db.ts";
 import { query } from "../../sql.ts";
 import { foldActorSeen } from "../actors.ts";
 import { foldAgentClaimed, foldAgentRefreshed } from "../agents.ts";
-import { foldChannelCreated } from "../channels.ts";
+import { foldChannelCreated, foldChannelDeleted } from "../channels.ts";
 import {
   foldAgentRevoked,
   foldConnectionCreated,
@@ -68,6 +68,7 @@ export async function foldEvent(
   reproject = false,
 ): Promise<void> {
   if (event.type === "channel.created") await foldChannelCreated(tx, dialect, keys, event);
+  else if (event.type === "ob.channel.deleted") await foldChannelDeleted(tx, dialect, keys, event);
   else if (
     event.type === "ob.grant.created" ||
     event.type === "ob.grant.revoked" ||

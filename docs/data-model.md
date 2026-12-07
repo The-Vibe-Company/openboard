@@ -690,6 +690,7 @@ decide and may append several events; folds never append.
 | `message.posted` | insert `messages` (`version = id`); upsert `channels`; on a reply bump the root's `replies`, `last_reply`, `active`, `version`; insert `terms` (labels, `@` mentions outside code, `^` attachments); mark attachments attached |
 | `message.edited` | `text`, `text_lower`, `revision + 1`, `version`; replace `@` terms; recompute blocks in `view` |
 | `message.deleted` | tombstone; root counters |
+| `ob.channel.deleted` | delete the `channels` row; tombstoned `messages` rows stay |
 | `labels.changed` | merge labels; replace label terms; `version` |
 | `task.created` | insert `tasks` (`waiting` or `ready`), `task_needs`, `board.task` label |
 | `task.assigned` | update `tasks.for_actor` and the task root view |

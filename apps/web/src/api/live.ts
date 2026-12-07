@@ -82,7 +82,7 @@ function recordBoardEvent(
   addCached: (key: QueryKey) => void,
   addThreads: (channel: string, headOnly?: boolean) => void,
 ): boolean {
-  if (event.type === "channel.created") {
+  if (event.type === "channel.created" || event.type === "ob.channel.deleted") {
     add(boardKeys.channels(board));
     return true;
   }
@@ -389,7 +389,9 @@ export function useChannelEvents(board: Board, channel: string) {
   useEffect(() => {
     return subscribeBoardEvents(board, (event) => {
       const path =
-        "message" in event ? event.message.channel : event.type === "channel.created" && event.payload.channel;
+        "message" in event
+          ? event.message.channel
+          : (event.type === "channel.created" || event.type === "ob.channel.deleted") && event.payload.channel;
       if (path === channel) setStreamed((events) => [event, ...events].slice(0, 150));
     });
   }, [board, channel]);

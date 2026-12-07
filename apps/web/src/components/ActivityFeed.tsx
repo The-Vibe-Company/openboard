@@ -24,6 +24,10 @@ function eventSummary(event: BoardEvent): { text: string; channel?: string; thre
     const { channel, by } = event.payload;
     return { text: `Created channel #${channel}`, channel, actor: by.actor };
   }
+  if (event.type === "ob.channel.deleted") {
+    const { channel, by } = event.payload;
+    return { text: `Deleted channel #${channel}`, channel, actor: by.actor };
+  }
   if (event.type === "actor.seen") {
     const { name, handle } = event.payload;
     const label = name || handle || "actor";

@@ -78,5 +78,7 @@ export function nonMessageEventLine(event: Exclude<BoardEvent, { message: unknow
       return `actor.seen  ${event.payload.handle || event.payload.actor}`;
     case "channel.created":
       return `channel.created  ${event.payload.channel}`;
+    case "ob.channel.deleted":
+      return `ob.channel.deleted  ${event.payload.channel}`;
   }
 }

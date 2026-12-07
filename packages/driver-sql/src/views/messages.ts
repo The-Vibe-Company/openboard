@@ -7,7 +7,7 @@ import { actorReads, lockBoardAs } from "./actors.ts";
 import { findAgent, findAgentByClaimKey } from "./agents.ts";
 import { attachmentReads } from "./attachments/index.ts";
 import { boardIdentity, repairStoredBytes, setHead } from "./boards.ts";
-import { findChannel } from "./channels.ts";
+import { channelWriter } from "./channels.ts";
 import { connectionNamed, connectionQuota, findConnection, nextGrant, profileHolder } from "./connections.ts";
 import { activeGrant, grantReads, otherGrantIssuers } from "./grants.ts";
 import { inboundWriter } from "./inbound/index.ts";
@@ -162,7 +162,7 @@ function writer(
     get head() {
       return events.head;
     },
-    channel: (path) => findChannel(tx, dialect, keys, path),
+    ...channelWriter(tx, dialect, keys),
     actor: locked.actor,
     async mentionActors(handles) {
       const rows = await query(tx, dialect, messageStatements.mentionActors, {

@@ -1,6 +1,6 @@
 import type { Channel } from "@openboard/contract";
-import type { ChannelCreated } from "@openboard/core";
-import type { BoardKeys, BoardScope, BoardView, ChannelsQuery } from "@openboard/ports";
+import type { ChannelContents, ChannelCreated, ChannelDeleted } from "@openboard/core";
+import type { BoardKeys, BoardScope, BoardView, BoardWriter, ChannelsQuery } from "@openboard/ports";
 import type { Db, Dialect, Row } from "../db.ts";
 import { type Fragment, query, sql } from "../sql.ts";
 
@@ -19,6 +19,14 @@ export const channelStatements = {
     WHERE org_id = ${"orgId"} AND board_id = ${"boardId"} AND path = ${"path"}`,
   insertChannel: sql`INSERT INTO channels (org_id, board_id, path, created_at)
     VALUES (${"orgId"}, ${"boardId"}, ${"path"}, ${"at"})`,
+  deleteChannel: sql`DELETE FROM channels WHERE org_id = ${"orgId"} AND board_id = ${"boardId"} AND path = ${"path"}`,
+  /** Tombstones (`deleted = 1`) do not keep a channel. */
+  liveChannelMessages: sql`SELECT COUNT(*) AS live FROM messages
+    WHERE org_id = ${"orgId"} AND board_id = ${"boardId"} AND channel = ${"path"} AND deleted = 0`,
+  /** `below` is the path and a slash, `belowEnd` the path and "0", the next code point after the slash. */
+  childChannel: sql`SELECT path FROM channels
+    WHERE org_id = ${"orgId"} AND board_id = ${"boardId"} AND path${codePointOrder} >= ${"below"}
+      AND path${codePointOrder} < ${"belowEnd"} LIMIT 1`,
   listChannels: sql`SELECT boards.head, channels.path, channels.last_index, channels.messages, channels.threads
     FROM boards LEFT JOIN channels ON channels.board_id = boards.id AND channels.path${codePointOrder} > ${"after"}
       AND channels.path${codePointOrder} >= ${"prefix"}
@@ -58,6 +66,38 @@ export async function findChannel(tx: Db, dialect: Dialect, keys: BoardKeys, pat
 
 export async function foldChannelCreated(tx: Db, dialect: Dialect, keys: BoardKeys, event: ChannelCreated) {
   await query(tx, dialect, channelStatements.insertChannel, { ...keys, path: event.channel, at: event.at });
+}
+
+export async function foldChannelDeleted(tx: Db, dialect: Dialect, keys: BoardKeys, event: ChannelDeleted) {
+  await query(tx, dialect, channelStatements.deleteChannel, { ...keys, path: event.channel });
+}
+
+/** What keeps a channel from being deleted, read in the caller's transaction. */
+export async function channelContents(
+  tx: Db,
+  dialect: Dialect,
+  keys: BoardKeys,
+  path: string,
+): Promise<ChannelContents> {
+  const [count] = await query(tx, dialect, channelStatements.liveChannelMessages, { ...keys, path });
+  const children = await query(tx, dialect, channelStatements.childChannel, {
+    ...keys,
+    below: `${path}/`,
+    belowEnd: `${path}0`,
+  });
+  return { live: Number(count?.live ?? 0), children: children.length > 0 };
+}
+
+/** The channel reads a board write makes under its lock. */
+export function channelWriter(
+  tx: Db,
+  dialect: Dialect,
+  keys: BoardKeys,
+): Pick<BoardWriter, "channel" | "channelContents"> {
+  return {
+    channel: (path) => findChannel(tx, dialect, keys, path),
+    channelContents: (path) => channelContents(tx, dialect, keys, path),
+  };
 }
 
 /** Read the counts and the board head from the same snapshot, including for an empty board. */

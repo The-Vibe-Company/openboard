@@ -1,5 +1,11 @@
-import { BoardError, type Channel, type createChannel, type listChannels } from "@openboard/contract";
-import { channels, formatId } from "@openboard/core";
+import {
+  BoardError,
+  type Channel,
+  type createChannel,
+  type deleteChannel,
+  type listChannels,
+} from "@openboard/contract";
+import { channels, decideDeleteChannel, formatId } from "@openboard/core";
 import type { BoardView, ChannelsQuery } from "@openboard/ports";
 import { canListMentionActors, canReadChannel, keepInsideCan, unrestrictedLocalOwner } from "../auth/access.ts";
 import { credentialKind, memberOf, type Principal } from "../deps.ts";
@@ -54,6 +60,18 @@ export const createChannelHandler: Handler<typeof createChannel> = async (ctx, {
       await writer.append(events);
     }
     return result;
+  });
+};
+
+/** Removes an empty channel under the board lock; the pipeline already checked manage at the path. */
+export const deleteChannelHandler: Handler<typeof deleteChannel> = async (ctx, { path }) => {
+  ctx.debitWrite();
+  return ctx.board.write(async (writer) => {
+    const existing = await writer.channel(path);
+    const contents = await writer.channelContents(path);
+    const event = decideDeleteChannel({ head: writer.head, existing, contents }, path, { by: ctx.by, now: ctx.now() });
+    await writer.append([event]);
+    return { path };
   });
 };
 

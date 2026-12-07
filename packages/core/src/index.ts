@@ -2,6 +2,7 @@ import type { AgentClaimed, AgentRefreshed } from "./access/agents.ts";
 import type { AgentRevoked, ConnectionCreated, ConnectionRevoked, ConnectionRotated } from "./access/connections.ts";
 import type { GrantCreated, GrantRevoked, GrantUpdated } from "./access/grant-events.ts";
 import type { ChannelCreated } from "./channels/create.ts";
+import type { ChannelDeleted } from "./channels/delete.ts";
 import type { InboundEvent } from "./inbound/events.ts";
 import type { MessageDeleted } from "./messages/delete.ts";
 import type { MessageEdited } from "./messages/edit.ts";
@@ -41,6 +42,7 @@ export { changeGrantPrincipals, grantPrincipals } from "./access/principals.ts";
 export { resolveCan, resolveRankedCan, withinPin } from "./access/resolve.ts";
 export { matchesWorkload, type RepositoryPrincipal } from "./access/workloads.ts";
 export * as channels from "./channels/create.ts";
+export { type ChannelContents, type ChannelDeleted, decideDeleteChannel } from "./channels/delete.ts";
 export type { GrantCreated, GrantRevoked, GrantUpdated };
 
 import type { TaskEvent } from "./tasks/events.ts";
@@ -84,6 +86,7 @@ export type BoardEvent =
   | AgentRefreshed
   | AgentRevoked
   | ChannelCreated
+  | ChannelDeleted
   | ConnectionCreated
   | ConnectionRevoked
   | ConnectionRotated

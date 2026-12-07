@@ -1351,3 +1351,20 @@ first replayed event that references it.
   Keep renewals that pending watcher matches or retained deliveries for
   existing webhooks reference. Keep the last activity event for each agent per board and UTC
   day so a late write cannot count that agent twice.
+
+### D71. Deleting a channel removes its row, not its tombstones (#1041)
+
+- **Context.** A mistyped `ob post <id> "text"` created channels named after
+  message IDs. Deleting their messages left tombstones, and the channels stayed
+  listed with no way to remove them.
+- **Decision.** `POST /x/channels/delete` appends `ob.channel.deleted`
+  (visibility 1) when the caller has `manage` at the path, no message in the
+  channel is live and no channel sits below it. Its fold deletes only the
+  `channels` row. Tombstoned `messages` rows, their tasks and terms stay, so a
+  deleted message keeps its ID and history. The event is served with `all`, as
+  `channel.created` is, so the web sidebar refetches the list. The CLI refuses
+  `ob post <n>` for a numeric channel that does not exist unless
+  `--create-channel` is given.
+- **Consequence.** Replay reproduces the deletion. A later post to the same
+  path recreates the channel with fresh counts. Grants, watchers and schedules
+  naming the path are not changed.

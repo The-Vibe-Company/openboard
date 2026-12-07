@@ -1,6 +1,7 @@
 import { claimTask, type ErrorCode, operations, unblockTask } from "@openboard/contract";
 import { derivedCommands } from "./derived.ts";
 import type { CommandMetadata } from "./index.ts";
+import { postOptions } from "./input/post.ts";
 import { writeOptions } from "./input/write.ts";
 import { handwrittenCommands } from "./reference/registry.ts";
 import type { Handwritten, Schema } from "./reference/types.ts";
@@ -359,9 +360,7 @@ function referenceOf(command: CommandMetadata): CommandReference {
       file: "Read a JSON task array, or use --single or --schema to read one task's text.",
       single: "Read one task's text from --file.",
     }),
-    ...(derived?.name === "postMessage" && {
-      attach: "A local file of at most 4 MB; repeatable up to ten files.",
-    }),
+    ...(derived?.name === "postMessage" && postOptions),
   };
   return {
     command: `ob ${words}`,

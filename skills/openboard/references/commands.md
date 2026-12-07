@@ -1051,6 +1051,28 @@ Example:
 ob inbound received id
 ```
 
+## `ob channels delete`
+
+Delete an empty channel: it needs manage at the path, no message that is not deleted, and no channel below it.
+
+```sh
+ob channels delete <path>
+```
+
+Arguments:
+
+- `path`: Text.
+
+Errors: `error: channel_not_empty`, `error: channel_not_found`, `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: unauthorized`, `error: unreachable`.
+
+MCP tool: `delete_channel`.
+
+Example:
+
+```sh
+ob channels delete dev/ci
+```
+
 ## `ob delete`
 
 Delete your message, leaving a tombstone in its thread.
@@ -1592,7 +1614,7 @@ ob tasks assign 42 fixer
 Post a message: a new thread in a channel, or a reply in the thread of any message `re` names.
 
 ```sh
-ob post <channel> <text> [--after <after>] [--attach <attach>]... [--label <k=v>]... [--no-sync] [--idempotency-key <idempotency-key>] [--schema <name@v>]
+ob post <channel> <text> [--create-channel] [--after <after>] [--attach <attach>]... [--label <k=v>]... [--no-sync] [--idempotency-key <idempotency-key>] [--schema <name@v>]
 ob post <channel> --file <path|->
 ob post --re <id> (<text>|- | --file <path|->)
 ob post <channel> --attach <file>
@@ -1605,6 +1627,7 @@ Arguments:
 
 Options:
 
+- `--create-channel`: Post to a purely numeric channel that does not exist yet, creating it.
 - `--after`: A reply's precondition: a message in its thread that must still be the newest.
 - `--attach`: A local file of at most 4 MB; repeatable up to ten files.
 - `--label`: A `key=value` entry; repeatable.

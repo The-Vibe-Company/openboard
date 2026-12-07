@@ -236,6 +236,10 @@ const writerCases: Cases<BoardWriter> = {
   threadWriters: (a, b) =>
     inWrite(a, async (writer) => expect([...(await writer.threadWriters(b.message))]).toEqual([])),
   channel: (a, b) => inWrite(a, async (writer) => expectNull(await writer.channel(b.channel))),
+  channelContents: (a, b) =>
+    inWrite(a, async (writer) => {
+      expect(await writer.channelContents(b.channel)).toEqual({ live: 0, children: false });
+    }),
   replyTarget: (a, b) => inWrite(a, async (writer) => expectNull(await writer.replyTarget(b.message))),
   message: (a, b) => inWrite(a, async (writer) => expectNull(await writer.message(b.message))),
   newerReply: (a, b) => inWrite(a, async (writer) => expectNull(await writer.newerReply(b.message, 0))),
