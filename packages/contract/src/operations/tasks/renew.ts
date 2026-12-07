@@ -20,7 +20,7 @@ export const renewTask = defineOperation({
     ),
   },
   output: Type.Object({ task: TaskRoot, until: Type.String() }),
-  errors: ["invalid_request", "message_not_found", "not_a_task", "claim_lost"],
+  errors: ["channel_archived", "invalid_request", "message_not_found", "not_a_task", "claim_lost"],
   access: { permission: "read", channel: "fromMessage" },
   effects: { readOnly: false, idempotent: false, emits: ["task.renewed"] },
   cli: { command: ["tasks", "renew"], args: ["id"], implicit: ["epoch", "token"] },

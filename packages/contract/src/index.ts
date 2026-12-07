@@ -60,6 +60,7 @@ export {
   ackInbox,
   ackWatcherMatch,
   approveDeviceSignIn,
+  archiveChannel,
   assignTask,
   blockTask,
   cancelTask,
@@ -158,6 +159,7 @@ export {
   setTaskNeeds,
   showTyping,
   startDeviceSignIn,
+  unarchiveChannel,
   unblockTask,
   updateGrant,
 } from "./operations/index.ts";

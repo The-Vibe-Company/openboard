@@ -68,6 +68,7 @@ async function setup(
 
   return {
     inbound,
+    archive: () => call(app, "POST", "/x/channels/archive", { path: root.channel }),
     send,
     thread: () => board.thread(Number(root.id)),
     seen: (id = delivery) => board.write((writer) => writer.inboundSeen(inbound.id, id)),
@@ -178,5 +179,15 @@ test("rejects a reply whose template value is too deeply nested to serialize", (
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ error: { code: "invalid_request" } });
     expect(await events()).toEqual(before);
+    expect(await seen()).toBeNull();
+  }));
+
+test("a signed action on an archived thread returns a conflict without recording the delivery", () =>
+  withEndpoint(async ({ send, thread, seen, archive }) => {
+    expect((await archive()).status).toBe(200);
+    const response = await send();
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: "channel_archived" } });
+    expect(await thread()).toMatchObject({ replies: [] });
     expect(await seen()).toBeNull();
   }));

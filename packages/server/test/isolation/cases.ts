@@ -52,6 +52,8 @@ const SAMPLES: Readonly<Record<string, (tenant: Tenant) => { params?: Fields; qu
   reactToMessage: () => ({ body: { emoji: "eyes" } }),
   labelMessage: () => ({ body: { set: { state: "seen" } } }),
   changeMemberRole: () => ({ body: { role: "admin" } }),
+  archiveChannel: () => ({ body: { path: "dev" } }),
+  unarchiveChannel: () => ({ body: { path: "dev" } }),
   createChannel: (tenant) => ({ body: { path: `${tenant.org}/new` } }),
   createInbound: (tenant) => ({
     body: {

@@ -274,3 +274,21 @@ test("canceling the only scheduled send clears every runner's future wakeup", as
     await app.close();
   }
 });
+
+test("a due schedule is canceled if its channel is archived", async () => {
+  const { app, advance, waitArmed, errors } = fixture();
+  try {
+    const id = await root(app);
+    await schedule(app, { re: id, text: "do not send" });
+    expect((await call(app, "POST", "/x/channels/archive", { path: "dev" })).status).toBe(200);
+    await waitArmed();
+    await advance(due);
+    expect(await replies(app, id)).toEqual([]);
+    expect(await schedules(app)).toMatchObject([
+      { state: "canceled", sent: 0, next: null, canceled: { reason: "channel_archived" } },
+    ]);
+    expect(errors).toEqual([]);
+  } finally {
+    await app.close();
+  }
+});

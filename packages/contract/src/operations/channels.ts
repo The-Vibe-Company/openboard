@@ -15,6 +15,11 @@ export const listChannels = defineOperation({
   input: {
     query: Type.Object(
       {
+        archived: Type.Optional(
+          Type.Union([Type.Literal("exclude"), Type.Literal("include"), Type.Literal("only")], {
+            description: "Filter archived channels. Defaults to exclude.",
+          }),
+        ),
         prefix: Type.Optional(Type.String({ minLength: 1, maxLength: 501 })),
         after: Type.Optional(Type.String({ minLength: 1, maxLength: CHANNEL_PATH_MAX })),
         limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 500, default: CHANNELS_PAGE_DEFAULT })),
@@ -46,10 +51,40 @@ export const createChannel = defineOperation({
   },
   output: Type.Object({ channel: Channel, created: Type.Boolean() }),
   status: { createdWhen: "created" },
-  errors: ["invalid_request", "forbidden", "channel_granted"],
+  errors: ["invalid_request", "forbidden", "channel_granted", "channel_archived"],
   access: { permission: "post", channel: "fromInput" },
   effects: { readOnly: false, idempotent: true, emits: ["channel.created", "ob.grant.created"] },
   cli: { command: ["channels", "create"], args: ["path"], options: { private: "private" } },
   mcp: { tool: "create_channel" },
   upstream: true,
+});
+
+export const archiveChannel = defineOperation({
+  name: "archiveChannel",
+  summary: "Archive a channel and make its history read-only.",
+  route: { method: "POST", path: "/x/channels/archive" },
+  scope: "board",
+  input: { body: Type.Object({ path: ChannelPath }, { additionalProperties: false }) },
+  output: Type.Object({ channel: Channel, archived: Type.Boolean() }),
+  errors: ["invalid_request", "forbidden", "channel_not_found"],
+  access: { permission: "manage", channel: "fromInput" },
+  effects: { readOnly: false, idempotent: true, emits: ["ob.channel.archived"] },
+  cli: { command: ["channels", "archive"], args: ["path"] },
+  mcp: { tool: "archive_channel" },
+  upstream: false,
+});
+
+export const unarchiveChannel = defineOperation({
+  name: "unarchiveChannel",
+  summary: "Restore write access to an archived channel.",
+  route: { method: "POST", path: "/x/channels/unarchive" },
+  scope: "board",
+  input: { body: Type.Object({ path: ChannelPath }, { additionalProperties: false }) },
+  output: Type.Object({ channel: Channel, unarchived: Type.Boolean() }),
+  errors: ["invalid_request", "forbidden", "channel_not_found"],
+  access: { permission: "manage", channel: "fromInput" },
+  effects: { readOnly: false, idempotent: true, emits: ["ob.channel.unarchived"] },
+  cli: { command: ["channels", "unarchive"], args: ["path"] },
+  mcp: { tool: "unarchive_channel" },
+  upstream: false,
 });

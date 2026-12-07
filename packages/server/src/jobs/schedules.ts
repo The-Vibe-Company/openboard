@@ -80,6 +80,10 @@ export const scheduleSendJob: JobHandler = async (writer, { id, n }, now) => {
   const post = await writer.scheduledPost(position);
   if (!post || post.schedule.sent !== n || post.nextAt > now) return false;
 
+  if ((await writer.channel(post.schedule.channel))?.archivedAt !== undefined) {
+    return cancel(writer, post, now, "channel_archived");
+  }
+
   const expired = decideScheduleExpiry(post, writer.head, now);
   if (expired) {
     await writer.append([expired]);

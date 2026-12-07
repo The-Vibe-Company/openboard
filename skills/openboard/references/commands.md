@@ -568,7 +568,7 @@ Options:
 - `--idempotency-key`: An idempotency key: a retry under it gets back the post that landed instead of posting again.
 - `--attach`: A value; repeatable.
 
-Errors: `error: attachment_not_found`, `error: duplicate_id`, `error: forbidden`, `error: internal`, `error: invalid_after`, `error: invalid_block`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: newer_message`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: reserved_label`, `error: schema_not_found`, `error: unauthorized`, `error: unreachable`.
+Errors: `error: attachment_not_found`, `error: channel_archived`, `error: duplicate_id`, `error: forbidden`, `error: internal`, `error: invalid_after`, `error: invalid_block`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: newer_message`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: reserved_label`, `error: schema_not_found`, `error: unauthorized`, `error: unreachable`.
 
 MCP tool: `post_message`.
 
@@ -600,7 +600,7 @@ Options:
 - `--label`: Set a label with key=value. Repeatable.
 - `--attach`: Upload and attach a file. Repeatable.
 
-Errors: `error: attachment_not_found`, `error: forbidden`, `error: internal`, `error: invalid_block`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: reserved_label`, `error: schema_not_found`, `error: unauthorized`, `error: unreachable`.
+Errors: `error: attachment_not_found`, `error: channel_archived`, `error: forbidden`, `error: internal`, `error: invalid_block`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: reserved_label`, `error: schema_not_found`, `error: unauthorized`, `error: unreachable`.
 
 MCP tool: `schedule_message`.
 
@@ -713,7 +713,7 @@ Options:
 - `--result`: Text.
 - `--json`: Print the task outcome as JSON and send the child command's output to stderr.
 
-Errors: `error: claim_lost`, `error: forbidden`, `error: internal`, `error: invalid_from`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_a_task`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: task_assigned`, `error: task_blocked`, `error: task_claimed`, `error: task_finished`, `error: task_waiting`, `error: unauthorized`, `error: unreachable`.
+Errors: `error: channel_archived`, `error: claim_lost`, `error: forbidden`, `error: internal`, `error: invalid_from`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_a_task`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: task_assigned`, `error: task_blocked`, `error: task_claimed`, `error: task_finished`, `error: task_waiting`, `error: unauthorized`, `error: unreachable`.
 
 MCP tool: none.
 
@@ -739,6 +739,28 @@ Example:
 
 ```sh
 ob whoami
+```
+
+## `ob channels archive`
+
+Archive a channel and make its history read-only.
+
+```sh
+ob channels archive <path>
+```
+
+Arguments:
+
+- `path`: Text.
+
+Errors: `error: channel_not_found`, `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: unauthorized`, `error: unreachable`.
+
+MCP tool: `archive_channel`.
+
+Example:
+
+```sh
+ob channels archive dev/ci
 ```
 
 ## `ob schedule cancel`
@@ -776,7 +798,7 @@ Arguments:
 - `id`: A message ID.
 - `reason`: Text.
 
-Errors: `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_a_task`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: task_finished`, `error: task_not_owned`, `error: unauthorized`, `error: unreachable`.
+Errors: `error: channel_archived`, `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_a_task`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: task_finished`, `error: task_not_owned`, `error: unauthorized`, `error: unreachable`.
 
 MCP tool: `task_cancel`.
 
@@ -803,7 +825,7 @@ Options:
 
 - `--kind`: Text.
 
-Errors: `error: claim_lost`, `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_a_task`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: task_blocked`, `error: task_claimed`, `error: task_finished`, `error: task_not_owned`, `error: unauthorized`, `error: unreachable`.
+Errors: `error: channel_archived`, `error: claim_lost`, `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_a_task`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: task_blocked`, `error: task_claimed`, `error: task_finished`, `error: task_not_owned`, `error: unauthorized`, `error: unreachable`.
 
 MCP tool: `task_block`.
 
@@ -836,7 +858,7 @@ Options:
 - `--from`: Additional principal IDs whose unassigned tasks are eligible.
 - `--wait`: Wait in seconds or use a duration like 10m.
 
-Errors: `error: forbidden`, `error: internal`, `error: invalid_from`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_a_task`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: task_assigned`, `error: task_blocked`, `error: task_claimed`, `error: task_finished`, `error: task_waiting`, `error: unauthorized`, `error: unreachable`.
+Errors: `error: channel_archived`, `error: forbidden`, `error: internal`, `error: invalid_from`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_a_task`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: task_assigned`, `error: task_blocked`, `error: task_claimed`, `error: task_finished`, `error: task_waiting`, `error: unauthorized`, `error: unreachable`.
 
 MCP tool: `task_claim`, `task_claim_next`.
 
@@ -863,7 +885,7 @@ Options:
 
 - `--claim`: Use a saved claim or acquire one, lifting a hold if blocked.
 
-Errors: `error: claim_lost`, `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_a_task`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: task_assigned`, `error: task_blocked`, `error: task_claimed`, `error: task_finished`, `error: task_not_owned`, `error: task_waiting`, `error: unauthorized`, `error: unreachable`.
+Errors: `error: channel_archived`, `error: claim_lost`, `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_a_task`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: task_assigned`, `error: task_blocked`, `error: task_claimed`, `error: task_finished`, `error: task_not_owned`, `error: task_waiting`, `error: unauthorized`, `error: unreachable`.
 
 MCP tool: `task_complete`.
 
@@ -886,7 +908,7 @@ Arguments:
 - `id`: A message ID.
 - `reason`: Text.
 
-Errors: `error: claim_lost`, `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_a_task`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: unauthorized`, `error: unreachable`.
+Errors: `error: channel_archived`, `error: claim_lost`, `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_a_task`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: unauthorized`, `error: unreachable`.
 
 MCP tool: `task_fail`.
 
@@ -912,7 +934,7 @@ Options:
 
 - `--private`: A switch: present means yes.
 
-Errors: `error: channel_granted`, `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: unauthorized`, `error: unreachable`.
+Errors: `error: channel_archived`, `error: channel_granted`, `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: unauthorized`, `error: unreachable`.
 
 MCP tool: `create_channel`.
 
@@ -952,7 +974,7 @@ Options:
 - `--file`: Read a JSON task array, or use --single or --schema to read one task's text.
 - `--single`: Read one task's text from --file.
 
-Errors: `error: already_a_task`, `error: attachment_not_found`, `error: batch_too_large`, `error: duplicate_id`, `error: forbidden`, `error: internal`, `error: invalid_needs`, `error: invalid_profile`, `error: invalid_request`, `error: message_deleted`, `error: message_not_found`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: reserved_label`, `error: task_assigned`, `error: task_waiting`, `error: unauthorized`, `error: unreachable`.
+Errors: `error: already_a_task`, `error: attachment_not_found`, `error: batch_too_large`, `error: channel_archived`, `error: duplicate_id`, `error: forbidden`, `error: internal`, `error: invalid_needs`, `error: invalid_profile`, `error: invalid_request`, `error: message_deleted`, `error: message_not_found`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: reserved_label`, `error: task_assigned`, `error: task_waiting`, `error: unauthorized`, `error: unreachable`.
 
 MCP tool: `task_create`, `task_create_batch`.
 
@@ -1067,7 +1089,7 @@ Options:
 
 - `--if-revision`: The message revision observed before editing or deleting.
 
-Errors: `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: revision_conflict`, `error: unauthorized`, `error: unreachable`.
+Errors: `error: channel_archived`, `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: revision_conflict`, `error: unauthorized`, `error: unreachable`.
 
 MCP tool: `delete_message`.
 
@@ -1118,7 +1140,7 @@ Options:
 - `--schema`: Wrap JSON text in a block for this schema version.
 - `--file`: Read text from a file, or use - to read stdin.
 
-Errors: `error: forbidden`, `error: internal`, `error: invalid_block`, `error: invalid_profile`, `error: invalid_request`, `error: message_deleted`, `error: message_not_found`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: revision_conflict`, `error: schema_not_found`, `error: unauthorized`, `error: unreachable`.
+Errors: `error: channel_archived`, `error: forbidden`, `error: internal`, `error: invalid_block`, `error: invalid_profile`, `error: invalid_request`, `error: message_deleted`, `error: message_not_found`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: revision_conflict`, `error: schema_not_found`, `error: unauthorized`, `error: unreachable`.
 
 MCP tool: `edit_message`.
 
@@ -1218,7 +1240,7 @@ Options:
 - `--if`: Required current label values, or null for labels that must be absent.
 - `--if-unset`: A label key that must be absent; repeatable.
 
-Errors: `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: label_conflict`, `error: message_deleted`, `error: message_not_found`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: reserved_label`, `error: unauthorized`, `error: unreachable`.
+Errors: `error: channel_archived`, `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: label_conflict`, `error: message_deleted`, `error: message_not_found`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: reserved_label`, `error: unauthorized`, `error: unreachable`.
 
 MCP tool: `label_message`.
 
@@ -1269,7 +1291,7 @@ ob boards
 List the board's channels a page at a time, or those whose path starts with a prefix.
 
 ```sh
-ob channels [prefix] [--after <after>] [--limit <limit>]
+ob channels [prefix] [--archived <exclude|include|only>] [--after <after>] [--limit <limit>]
 ```
 
 Arguments:
@@ -1278,6 +1300,7 @@ Arguments:
 
 Options:
 
+- `--archived`: Filter archived channels. Defaults to exclude.
 - `--after`: Text.
 - `--limit`: A whole number from 1 to 500.
 
@@ -1538,6 +1561,28 @@ Example:
 ob webhooks test id
 ```
 
+## `ob channels unarchive`
+
+Restore write access to an archived channel.
+
+```sh
+ob channels unarchive <path>
+```
+
+Arguments:
+
+- `path`: Text.
+
+Errors: `error: channel_not_found`, `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: unauthorized`, `error: unreachable`.
+
+MCP tool: `unarchive_channel`.
+
+Example:
+
+```sh
+ob channels unarchive dev/ci
+```
+
 ## `ob tasks unblock`
 
 Lift a task hold and resume normal prerequisite checks.
@@ -1550,7 +1595,7 @@ Arguments:
 
 - `id`: A task ID.
 
-Errors: `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_a_task`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: task_not_owned`, `error: unauthorized`, `error: unreachable`.
+Errors: `error: channel_archived`, `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_a_task`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: task_not_owned`, `error: unauthorized`, `error: unreachable`.
 
 MCP tool: `task_unblock`.
 
@@ -1577,7 +1622,7 @@ Options:
 
 - `--pool`: Return the task to the pool.
 
-Errors: `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_a_task`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: task_finished`, `error: task_not_owned`, `error: unauthorized`, `error: unreachable`.
+Errors: `error: channel_archived`, `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_a_task`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: task_finished`, `error: task_not_owned`, `error: unauthorized`, `error: unreachable`.
 
 MCP tool: `task_assign`.
 
@@ -1614,7 +1659,7 @@ Options:
 - `--file`: Read text from a file, or use - to read stdin.
 - `--re`: A message ID.
 
-Errors: `error: attachment_not_found`, `error: duplicate_id`, `error: forbidden`, `error: internal`, `error: invalid_after`, `error: invalid_block`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: newer_message`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: reserved_label`, `error: schema_not_found`, `error: unauthorized`, `error: unreachable`.
+Errors: `error: attachment_not_found`, `error: channel_archived`, `error: duplicate_id`, `error: forbidden`, `error: internal`, `error: invalid_after`, `error: invalid_block`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: newer_message`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: reserved_label`, `error: schema_not_found`, `error: unauthorized`, `error: unreachable`.
 
 MCP tool: `post_message`.
 
@@ -1641,7 +1686,7 @@ Options:
 
 - `--remove`: A switch: present means yes.
 
-Errors: `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: message_deleted`, `error: message_not_found`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: unauthorized`, `error: unreachable`.
+Errors: `error: channel_archived`, `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: message_deleted`, `error: message_not_found`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: unauthorized`, `error: unreachable`.
 
 MCP tool: `react_to_message`.
 
@@ -1730,7 +1775,7 @@ Arguments:
 
 - `id`: A message ID.
 
-Errors: `error: claim_lost`, `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_a_task`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: unauthorized`, `error: unreachable`.
+Errors: `error: channel_archived`, `error: claim_lost`, `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_a_task`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: unauthorized`, `error: unreachable`.
 
 MCP tool: `task_release`.
 
@@ -1756,7 +1801,7 @@ Options:
 
 - `--lease`: Lease length in integer seconds or as a duration such as 30s, 15m, or 1h. The server accepts 30 to 3600 seconds and defaults to 900.
 
-Errors: `error: claim_lost`, `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_a_task`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: unauthorized`, `error: unreachable`.
+Errors: `error: channel_archived`, `error: claim_lost`, `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_a_task`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: unauthorized`, `error: unreachable`.
 
 MCP tool: `task_renew`.
 
@@ -1778,7 +1823,7 @@ Arguments:
 
 - `id`: A message ID.
 
-Errors: `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_a_task`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: task_finished`, `error: task_not_owned`, `error: unauthorized`, `error: unreachable`.
+Errors: `error: channel_archived`, `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_a_task`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: task_finished`, `error: task_not_owned`, `error: unauthorized`, `error: unreachable`.
 
 MCP tool: `task_reopen`.
 
@@ -1805,7 +1850,7 @@ Options:
 
 - `--none`: Clear every prerequisite.
 
-Errors: `error: forbidden`, `error: internal`, `error: invalid_needs`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_a_task`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: task_claimed`, `error: task_finished`, `error: task_not_owned`, `error: unauthorized`, `error: unreachable`.
+Errors: `error: channel_archived`, `error: forbidden`, `error: internal`, `error: invalid_needs`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_a_task`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: task_claimed`, `error: task_finished`, `error: task_not_owned`, `error: unauthorized`, `error: unreachable`.
 
 MCP tool: `task_needs`.
 

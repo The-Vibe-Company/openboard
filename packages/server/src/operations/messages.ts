@@ -28,6 +28,7 @@ import type { BoardWriter, MentionEvidence } from "@openboard/ports";
 import { canListMentionActors, canReadChannel, withoutMentionDetails } from "../auth/access.ts";
 import { authorOf } from "../auth/author.ts";
 import { resolveAttachments } from "./attachments/index.ts";
+import { activeChannel, checkChannelArchive } from "./channels/archive.ts";
 import type { BoardContext, Handler } from "./index.ts";
 
 /**
@@ -45,6 +46,8 @@ export const postMessageHandler: Handler<typeof postMessage> = async (ctx, reque
     async (writer, mentions) => {
       const re = input.re === undefined ? null : parseId(input.re);
       const target = re === null ? null : await writer.replyTarget(re);
+      if (target) checkChannelArchive(target.channel, target.archivedAt);
+      else await activeChannel(writer, input.channel);
       const after = input.after === undefined ? null : await afterState(writer, input.after);
       const landed = input.id === undefined ? null : await writer.clientPost(input.id);
       const state = { head: writer.head, target, actor: writer.actor, landed, after };
@@ -66,6 +69,7 @@ export const postMessageHandler: Handler<typeof postMessage> = async (ctx, reque
       return { message: decided.message, replay: false };
     },
     ctx.by.actor,
+    input.channel,
   );
   return postAnswer(replay ? await visibleReplay(ctx, message) : message);
 };
@@ -117,11 +121,12 @@ export async function writeWithMentionVisibility<T>(
   text: string | ReadonlySet<string>,
   decide: (writer: BoardWriter, visibility: MentionVisibility) => Promise<T>,
   actor?: string,
+  channel?: string,
 ): Promise<T> {
   const handles = typeof text === "string" ? messages.mentionedHandles(text) : text;
   const restricted = handles.size > 0 && !canListMentionActors(ctx.by);
   const scoped = restricted ? await visibleEvidence(ctx, handles) : null;
-  return ctx.board.write((writer) => decide(writer, { handles, scoped }), actor);
+  return ctx.board.write((writer) => decide(writer, { handles, scoped }), actor, channel);
 }
 
 /** A post-only author can recover their original keyed write, free of later changes such as adoption. */
@@ -223,6 +228,7 @@ export const editMessageHandler: Handler<typeof editMessage> = async (ctx, input
   const position = parseId(input.id);
   return writeWithMentionVisibility(ctx, input.text, async (writer, mentions) => {
     const target = position === null ? null : await writer.message(position);
+    await activeChannel(writer, target?.channel);
     const settled = await resolvePostMentions(
       writer,
       ctx,
@@ -245,6 +251,7 @@ export const deleteMessageHandler: Handler<typeof deleteMessage> = async (ctx, i
   const position = parseId(input.id);
   await ctx.board.write(async (writer) => {
     const target = position === null ? null : await writer.message(position);
+    await activeChannel(writer, target?.channel);
     const events = decideDelete({ head: writer.head, target }, input, { by: ctx.by, now: ctx.now() });
     ctx.debitWrite();
     if (events.length > 0) await writer.append(events);
@@ -258,6 +265,7 @@ export const reactToMessageHandler: Handler<typeof reactToMessage> = async (ctx,
   ctx.debitWrite();
   await ctx.board.write(async (writer) => {
     const target = position === null ? null : await writer.message(position);
+    await activeChannel(writer, target?.channel);
     const state = { head: writer.head, target, actor: writer.actor };
     const events = decideReaction(state, input, { by: ctx.by, author: authorOf(ctx.by), now: ctx.now() });
     if (events.length > 0) await writer.append(events);
@@ -271,6 +279,7 @@ export const labelMessageHandler: Handler<typeof labelMessage> = async (ctx, inp
   const position = parseId(input.id);
   await ctx.board.write(async (writer) => {
     const target = position === null ? null : await writer.message(position);
+    await activeChannel(writer, target?.channel);
     const state = { head: writer.head, target, actor: writer.actor };
     await writer.append(decideLabels(state, input, { by: ctx.by, author: authorOf(ctx.by), now: ctx.now() }));
   }, ctx.by.actor);

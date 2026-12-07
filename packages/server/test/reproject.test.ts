@@ -48,21 +48,21 @@ async function seedOtherBoard() {
   return keys;
 }
 
-function holdNextHttpWrite() {
+function holdNextHttpWrite(backing = fixtures) {
   const pending = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const dispatched = Promise.withResolvers<void>();
   let armed = false;
   const store = {
-    ...fixtures,
+    ...backing,
     board(scope: BoardScope) {
-      const board = fixtures.board(scope);
-      const write: typeof board.write = async (fn, as, taskId) => {
-        if (!armed) return board.write(fn, as, taskId);
+      const board = backing.board(scope);
+      const write: typeof board.write = async (fn, as, target) => {
+        if (!armed) return board.write(fn, as, target);
         armed = false;
         pending.resolve();
         await release.promise;
-        const result = board.write(fn, as, taskId);
+        const result = board.write(fn, as, target);
         dispatched.resolve();
         return result;
       };
@@ -73,9 +73,9 @@ function holdNextHttpWrite() {
     store,
     release: release.resolve,
     dispatched: dispatched.promise,
-    async start(app: App) {
+    async start(app: App, channel = "dev") {
       armed = true;
-      const reply = call(app, "POST", "/messages", { channel: "dev", text: "after rebuild" });
+      const reply = call(app, "POST", "/messages", { channel, text: "after rebuild" });
       await Promise.race([
         pending.promise,
         reply.then(() => {
@@ -140,6 +140,26 @@ test("reprojection preserves stored views and serializes a concurrent HTTP write
     for (const table of Object.keys(before).filter((table) => !["channels", "events", "messages"].includes(table))) {
       expect(JSON.stringify(after[table]) === JSON.stringify(before[table]), table).toBe(true);
     }
+  } finally {
+    paused.release();
+    await app.close();
+  }
+});
+
+test("a post checks archive state after obtaining the board write lock", async () => {
+  const paused = holdNextHttpWrite(openSnapshotStore(() => NOW));
+  const app = makeApp({ store: paused.store });
+  const path = "archive-race";
+  try {
+    const [writer, manager = writer] = app.instances;
+    if (!writer || !manager) throw new Error("Missing HTTP instance");
+    expect((await call(writer, "POST", "/channels", { path })).status).toBe(201);
+    const { reply } = await paused.start(writer, path);
+    expect((await call(manager, "POST", "/x/channels/archive", { path })).status).toBe(200);
+    paused.release();
+    const response = await reply;
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: "channel_archived" } });
   } finally {
     paused.release();
     await app.close();

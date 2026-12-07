@@ -17,7 +17,7 @@ export const assignTask = defineOperation({
     body: Type.Object({ for: TaskAssignee }, { additionalProperties: false }),
   },
   output: Type.Object({ task: TaskRoot }),
-  errors: ["invalid_request", "message_not_found", "not_a_task", "task_not_owned", "task_finished"],
+  errors: ["channel_archived", "invalid_request", "message_not_found", "not_a_task", "task_not_owned", "task_finished"],
   access: { permission: "read", channel: "fromMessage" },
   effects: { readOnly: false, idempotent: true, emits: ["task.expired", "task.assigned"] },
   cli: { command: ["tasks", "assign"], args: ["id", "for"] },

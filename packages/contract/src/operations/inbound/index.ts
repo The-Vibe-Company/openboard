@@ -104,6 +104,7 @@ export const receiveInboundEvent = defineOperation({
     results: Type.Array(InboundActionResult),
   }),
   errors: [
+    "channel_archived",
     "invalid_request",
     "invalid_rule",
     "bad_signature",

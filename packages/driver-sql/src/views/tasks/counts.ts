@@ -5,6 +5,8 @@ import { type Fragment, query, sql } from "../../sql.ts";
 import { splice } from "../threads.ts";
 import { taskAssignee, taskOwner } from "./actors.ts";
 import {
+  ACTIVE_CHANNEL,
+  activeTaskChannel,
   deletedTerminalRoot,
   everyChannel,
   expiredTaskClaim,
@@ -39,26 +41,34 @@ function taskCounts(channels: TaskChannels, filters: TaskCountQuery = {}) {
     filters.for === undefined ? empty : taskAssignee,
   );
   const grouped = splice(
-    sql`SELECT t.state AS effective_state, COUNT(*) AS total
-    FROM tasks AS t WHERE t.board_id = ${"boardId"} AND ${CHANNELS} AND ${ROOT} ${STATE} ${FILTERS}
+    splice(
+      sql`SELECT t.state AS effective_state, COUNT(*) AS total
+    FROM tasks AS t WHERE t.board_id = ${"boardId"} AND ${CHANNELS} AND ${ACTIVE_CHANNEL} AND ${ROOT} ${STATE} ${FILTERS}
     GROUP BY t.state`,
-    FILTERS,
-    predicates,
+      FILTERS,
+      predicates,
+    ),
+    ACTIVE_CHANNEL,
+    activeTaskChannel,
   );
   const stored = splice(splice(grouped, ROOT, liveTaskRoot), STATE, sql`AND t.state <> 'claimed'`);
   const deleted = splice(splice(grouped, ROOT, deletedTerminalRoot), STATE, sql``);
   const claims = splice(
     splice(
-      sql`SELECT CASE WHEN ${EXPIRY}
+      splice(
+        sql`SELECT CASE WHEN ${EXPIRY}
       THEN CASE WHEN t.blocked_reason IS NULL THEN 'ready' ELSE 'blocked' END
       ELSE t.state END AS effective_state, COUNT(*) AS total
-    FROM tasks AS t WHERE t.board_id = ${"boardId"} AND ${CHANNELS} AND t.root_deleted = 0 AND t.state = 'claimed' ${FILTERS}
+    FROM tasks AS t WHERE t.board_id = ${"boardId"} AND ${CHANNELS} AND ${ACTIVE_CHANNEL} AND t.root_deleted = 0 AND t.state = 'claimed' ${FILTERS}
     GROUP BY effective_state`,
-      FILTERS,
-      predicates,
+        FILTERS,
+        predicates,
+      ),
+      EXPIRY,
+      expiredTaskClaim,
     ),
-    EXPIRY,
-    expiredTaskClaim,
+    ACTIVE_CHANNEL,
+    activeTaskChannel,
   );
   // Separate the prefix from exact equality so Postgres can count both via index-only scans.
   const live =

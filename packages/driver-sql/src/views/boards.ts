@@ -84,6 +84,7 @@ export const boardStatements = {
     ) END AS event_count,
     actors.id, actors.kind, actors.handle, actors.name, actors.avatar, actors.via,
     target.view, tasks.claim_token, tasks.claim_until,
+    channel.path, channel.last_index, channel.messages, channel.threads, channel.archived_at,
     EXISTS (SELECT 1 FROM task_needs n WHERE n.org_id = ${"orgId"}
       AND n.board_id = ${"boardId"} AND n.needs = tasks.id) AS has_dependants,
     CASE WHEN boards.stored_bytes_head = boards.head THEN boards.stored_bytes ELSE (
@@ -109,6 +110,8 @@ export const boardStatements = {
     CROSS JOIN (SELECT CAST(${"day"} AS BIGINT) AS day, CAST(${"nextDay"} AS BIGINT) AS next_day) quota_clock
     LEFT JOIN actors ON actors.org_id = boards.org_id AND actors.board_id = boards.id AND actors.id = ${"actor"}
     LEFT JOIN messages target ON target.org_id = boards.org_id AND target.board_id = boards.id AND target.id = ${"taskId"}
+    LEFT JOIN channels channel ON channel.org_id = boards.org_id AND channel.board_id = boards.id
+      AND channel.path = COALESCE(${"path"}, target.channel)
     LEFT JOIN tasks ON tasks.org_id = target.org_id AND tasks.board_id = target.board_id AND tasks.id = target.id
     WHERE boards.org_id = ${"orgId"} AND boards.id = ${"boardId"}${boardLock}`,
   setHead: sql`UPDATE boards SET head = ${"head"}, timeline = ${serverTimeline},
@@ -182,13 +185,14 @@ export async function lockBoard(
   window: { readonly day: number; readonly nextDay: number },
   taskId: number | null,
   restoring = false,
+  path: string | null = null,
 ) {
-  const params = { ...keys, ...window, taskId };
+  const params = { ...keys, ...window, taskId, path };
   let actorLoaded = dialect.name === "sqlite" || taskId !== null;
   const acquire = () => query(tx, dialect, boardStatements.lockBoard, { ...params, actor: actorLoaded ? actor : null });
   let [row] = await (tx.measureBoardLock ? tx.measureBoardLock(acquire) : acquire());
   // A waiting Postgres statement refreshes only the locked row. If another transaction updated it, get a
-  // fresh snapshot of sibling usage, the legacy own-board fallback, the actor and the task target together.
+  // fresh snapshot of sibling usage, the legacy own-board fallback, the actor, task target and channel together.
   if (row && row.snapshot_revision !== row.board_revision) {
     [row] = await query(tx, dialect, boardStatements.lockBoard, { ...params, actor });
     actorLoaded = true;

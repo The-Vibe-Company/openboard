@@ -34,6 +34,7 @@ export const createSchedule = defineOperation({
   output: Type.Object({ schedule: ScheduleView, mentions: Type.Optional(Type.Array(Mention)) }),
   status: 201,
   errors: [
+    "channel_archived",
     "invalid_request",
     "invalid_block",
     "schema_not_found",

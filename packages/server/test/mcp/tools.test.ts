@@ -187,3 +187,38 @@ test("MCP rejects a scalar params value as an invalid request", async () => {
     await app.close();
   }
 });
+
+test("MCP archives and unarchives channels with the same authorization as REST", async () => {
+  const app = makeApp();
+  const headers = bearer(OWNER.token);
+  const args = { path: "dev" };
+  const callTool = async (name: string, auth: Record<string, string>) => {
+    const response = await request(
+      app,
+      local,
+      {
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: { name, arguments: args },
+      },
+      auth,
+    );
+    return (await response.json()) as { result: { content: { text: string }[] } };
+  };
+  try {
+    expect((await request(app, "/api/local/main/channels", args, headers)).status).toBe(201);
+    const { token } = await claimed(app, "/api/local/main", headers);
+    const denied = await callTool("archive_channel", bearer(token));
+    expect(denied.result.content[0]?.text).toContain("forbidden");
+    const archived = await callTool("archive_channel", headers);
+    expect(JSON.parse(archived.result.content[0]?.text ?? "")).toMatchObject({
+      archived: true,
+      channel: { path: args.path, archivedAt: expect.any(String) },
+    });
+    const restored = await callTool("unarchive_channel", headers);
+    expect(JSON.parse(restored.result.content[0]?.text ?? "")).toMatchObject({ unarchived: true });
+  } finally {
+    await app.close();
+  }
+});

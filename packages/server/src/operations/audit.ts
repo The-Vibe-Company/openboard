@@ -35,6 +35,9 @@ function auditEntry(event: AuditRecord): AuditEvent {
     principal: event.principal,
   };
   switch (event.type) {
+    case "ob.channel.archived":
+    case "ob.channel.unarchived":
+      return { ...common, type: event.type, payload: { path: event.payload.path } };
     case "ob.inbound.created":
       return {
         ...common,

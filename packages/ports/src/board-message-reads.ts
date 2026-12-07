@@ -66,6 +66,7 @@ export interface BoardMessageReads {
 }
 
 export interface ChannelsQuery {
+  readonly archived?: "exclude" | "include" | "only";
   /** Only the channels whose path starts with it. */
   readonly prefix?: string;
   /** Only the channels whose path sorts after it. */

@@ -4,6 +4,7 @@ import { canReadChannel, keepInsideCan } from "../../auth/access.ts";
 import { authorOf } from "../../auth/author.ts";
 import { hashToken } from "../../auth/secrets.ts";
 import { loadAttachments } from "../attachments/index.ts";
+import { activeChannel } from "../channels/archive.ts";
 import type { BoardContext, Handler } from "../index.ts";
 import { loadBatchMentions, visibleReplay, writeWithMentionVisibility } from "../messages.ts";
 
@@ -61,6 +62,7 @@ export const createTaskBatchHandler: Handler<typeof createTaskBatch> = async (ct
     ctx,
     handles,
     async (writer, visibility) => {
+      await activeChannel(writer, channel);
       const landed = key && (await writer.taskBatch(ctx.by.principal, key.id));
       if (landed) {
         for (const task of tasks) taskAssignee(ctx.by.principal, task.for);

@@ -1,5 +1,6 @@
 import process from "node:process";
 import type {
+  archiveChannel,
   createChannel,
   getConnection,
   getWebhook,
@@ -16,6 +17,7 @@ import type {
   retryWebhookDelivery,
   revokeGrant,
   testWebhook,
+  unarchiveChannel,
   unblockTask,
   Webhook,
 } from "@openboard/contract";
@@ -67,7 +69,14 @@ function shellArg(arg: string): string {
 }
 
 /** The codes whose `next` the CLI prints: the board's way out of a bad input, or of a reply someone answered first. */
-const GUIDED = new Set(["invalid_request", "newer_message", "grant_lockout", "too_large", "task_claimed"]);
+const GUIDED = new Set([
+  "invalid_request",
+  "newer_message",
+  "grant_lockout",
+  "too_large",
+  "task_claimed",
+  "channel_archived",
+]);
 
 export const setupHint =
   "Set BOARD_URL to a board URL, or run ob login <origin> or ob connect <board-url> --as <name>.";
@@ -142,22 +151,32 @@ export function messageLine(message: Written): string {
 export const shellWord = (word: string) =>
   /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
 
-type ChannelsInput = { readonly prefix?: string; readonly limit?: number };
+type ChannelsInput = {
+  readonly prefix?: string;
+  readonly limit?: number;
+  readonly archived?: string;
+};
 
 /** One line per channel with its counts, then the command for the next page when there is one. */
 function channelsText(output: unknown, input: Readonly<Record<string, unknown>>): string {
   const { channels, next } = output as OutputOf<typeof listChannels>;
-  const lines = channels.map(({ path, messages, threads }) => {
-    if (messages === undefined || threads === undefined) return path;
-    return `${path}  ${threads} ${threads === 1 ? "thread" : "threads"} · ${messages} ${messages === 1 ? "message" : "messages"}`;
+  const lines = channels.map(({ path, messages, threads, archivedAt }) => {
+    const title = archivedAt === undefined ? path : `${path} [archived]`;
+    if (messages === undefined || threads === undefined) return title;
+    return `${title}  ${threads} ${threads === 1 ? "thread" : "threads"} · ${messages} ${messages === 1 ? "message" : "messages"}`;
   });
   if (next === null) return lines.join("\n");
-  const { prefix, limit } = input as ChannelsInput;
-  const options = [...(limit === undefined ? [] : ["--limit", String(limit)]), "--after", next];
+  const { prefix, limit, archived } = input as ChannelsInput;
+  const options = [
+    ...(archived === undefined ? [] : ["--archived", archived]),
+    ...(limit === undefined ? [] : ["--limit", String(limit)]),
+    "--after",
+    next,
+  ];
   const argv =
     prefix === undefined
       ? ["ob", "channels", ...options]
-      : prefix.startsWith("-") || prefix === "create"
+      : prefix.startsWith("-") || ["create", "archive", "unarchive"].includes(prefix)
         ? ["ob", "channels", ...options, "--", prefix]
         : ["ob", "channels", prefix, ...options];
   return [...lines, "", `(more not shown: ${argv.map(shellWord).join(" ")})`].join("\n");
@@ -250,6 +269,14 @@ export const formats: Readonly<Record<string, (output: unknown, input: FormatInp
     createChannel: (output) => {
       const { channel, created } = output as OutputOf<typeof createChannel>;
       return created ? `created ${channel.path}` : `${channel.path} already exists`;
+    },
+    archiveChannel: (output) => {
+      const { channel, archived } = output as OutputOf<typeof archiveChannel>;
+      return archived ? `${channel.path} archived` : `${channel.path} is already archived`;
+    },
+    unarchiveChannel: (output) => {
+      const { channel, unarchived } = output as OutputOf<typeof unarchiveChannel>;
+      return unarchived ? `${channel.path} unarchived` : `${channel.path} is already active`;
     },
     getConnection: (output) => connectionText((output as OutputOf<typeof getConnection>).connection),
     listBoards: (output) =>

@@ -19,7 +19,7 @@ export const releaseTask = defineOperation({
     ),
   },
   output: Type.Object({ task: TaskRoot }),
-  errors: ["invalid_request", "message_not_found", "not_a_task", "claim_lost"],
+  errors: ["channel_archived", "invalid_request", "message_not_found", "not_a_task", "claim_lost"],
   access: { permission: "read", channel: "fromMessage" },
   effects: { readOnly: false, idempotent: false, emits: ["task.released"] },
   cli: { command: ["tasks", "release"], args: ["id"], implicit: ["epoch", "token"] },

@@ -53,6 +53,7 @@ export const createTaskBatch = defineOperation({
     message: "A batch can contain at most 100 tasks.",
   },
   errors: [
+    "channel_archived",
     "invalid_request",
     "attachment_not_found",
     "batch_too_large",

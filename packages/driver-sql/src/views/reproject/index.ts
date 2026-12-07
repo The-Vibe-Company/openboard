@@ -70,6 +70,8 @@ export function isImportedFold(event: BoardEvent): boolean {
   return (
     event.type === "actor.seen" ||
     event.type === "channel.created" ||
+    event.type === "ob.channel.archived" ||
+    event.type === "ob.channel.unarchived" ||
     event.type === "labels.changed" ||
     event.type === "ob.schema.registered" ||
     event.type.startsWith("message.") ||

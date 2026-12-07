@@ -4,7 +4,7 @@ import { ChannelPath, Labels, MESSAGE_TEXT_MAX } from "../../entities/messages.t
 import { defineOperation, Ref } from "../../operation.ts";
 
 import { TaskAssignee } from "./assign.ts";
-import { TaskClaim, taskClaimToken, TaskLease, TaskRoot } from "./claim.ts";
+import { TaskClaim, TaskLease, TaskRoot, taskClaimToken } from "./claim.ts";
 
 export const createTask = defineOperation({
   name: "createTask",
@@ -38,6 +38,7 @@ export const createTask = defineOperation({
   output: Type.Object({ task: TaskRoot, claim: Type.Optional(TaskClaim) }),
   status: 201,
   errors: [
+    "channel_archived",
     "quota_exceeded",
     "invalid_request",
     "attachment_not_found",

@@ -235,7 +235,7 @@ export interface BoardWriter
   /** The exact channel path and counts as seen under this write lock. */
   channel(path: string): Promise<Channel | null>;
   /** The message at log position `id`, read under the lock, or null when no message has that ID. */
-  replyTarget(id: number): Promise<messages.ReplyTarget | null>;
+  replyTarget(id: number): Promise<(messages.ReplyTarget & Pick<Channel, "archivedAt">) | null>;
   /** The message view at log position `id`, read under the write lock. */
   message(id: number): Promise<Message | null>;
   /** The first reply in the thread of root `thread` after log position `after`, deleted or not, read under the lock. */
@@ -356,10 +356,10 @@ export interface BoardView
   schemas(): Promise<SchemaView[]>;
   /**
    * Locks the board, runs `fn`, and commits what it appended, or rolls everything back if it throws. With `actor`,
-   * the board's record of that actor is read under the lock. With `taskId`, the initial message and claim proof
-   * for that position can be loaded with the lock and reused by the writer's read methods.
+   * the board's record of that actor is read under the lock. A channel path or task position lets the writer reuse
+   * the channel record, and for a task, its message and claim proof, from the locked snapshot.
    */
-  write<T>(fn: (writer: BoardWriter) => Promise<T>, actor?: string, taskId?: number | null): Promise<T>;
+  write<T>(fn: (writer: BoardWriter) => Promise<T>, actor?: string, target?: string | number | null): Promise<T>;
   /** Candidate authors, reactors and possible prose references, from one snapshot outside the write lock. */
   mentionEvidence(handles: ReadonlySet<string>): Promise<MentionEvidence[]>;
   /** Actor candidates for one feed's author and mention filters, using the board's current names. */

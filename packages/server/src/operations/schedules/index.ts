@@ -13,6 +13,7 @@ import { canReadChannel, unrestrictedLocalOwner } from "../../auth/access.ts";
 import { authorOf } from "../../auth/author.ts";
 import { agentOf, callerCan, credentialKind, personalPin, requestScope, workloadOf } from "../../deps.ts";
 import { resolveAttachments } from "../attachments/index.ts";
+import { activeChannel } from "../channels/archive.ts";
 import type { Handler } from "../index.ts";
 import { resolvePostMentions, validateBlocks, writeWithMentionVisibility } from "../messages.ts";
 
@@ -28,6 +29,7 @@ export const createScheduleHandler: Handler<typeof createSchedule> = async (ctx,
       re !== null && reply && !reply.deleted ? { id: re, thread: Number(reply.thread), channel: reply.channel } : null;
     const channel = input.channel ?? target?.channel;
     if (channel === undefined) throw new BoardError("message_not_found", `Couldn't find message #${input.re}.`);
+    await activeChannel(writer, channel);
     const settled = await resolvePostMentions(writer, ctx, input.text, channel, target?.thread, visibility);
     const blocks = await validateBlocks(writer, settled?.text ?? input.text);
     const attachments = input.attachments?.length ? await resolveAttachments(writer, ctx.by, input.attachments) : [];

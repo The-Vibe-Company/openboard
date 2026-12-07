@@ -304,3 +304,47 @@ test("ob label combines repeatable --if and --if-unset flags into the if map", a
     { set: { owner: "me" }, if: { state: "", owner: null, ready: "yes" } },
   ]);
 });
+
+test("ob channels shows archive state and retains the filter when resuming a page", async () => {
+  const board = fakeBoard(200, {
+    channels: [{ path: "archive", archivedAt: "2026-01-01T00:00:00.000Z" }],
+    cursor: "2",
+    next: "archive",
+  });
+  const { lines, output } = capture();
+  expect(await runCli(["channels", "--archived", "only", "--", "archive"], env, { fetch: board.fetch, output })).toBe(
+    0,
+  );
+  expect(board.seen[0]?.url).toBe(`${env.BOARD_URL}/channels?archived=only&prefix=archive`);
+  expect(lines.out).toEqual([
+    "archive [archived]\n\n(more not shown: ob channels --archived only --after archive -- archive)",
+  ]);
+});
+
+test.each([
+  ["archive", { archived: true }, "dev archived"],
+  ["unarchive", { unarchived: false }, "dev is already active"],
+])("ob channels %s prints the result", async (action, change, line) => {
+  const board = fakeBoard(200, { channel: { path: "dev" }, ...change });
+  const { lines, output } = capture();
+  expect(await runCli(["channels", action, "dev"], env, { fetch: board.fetch, output })).toBe(0);
+  expect(board.seen[0]).toEqual({
+    method: "POST",
+    url: `${env.BOARD_URL}/x/channels/${action}`,
+    body: '{"path":"dev"}',
+  });
+  expect(lines.out).toEqual([line]);
+});
+
+test("channel_archived prints the server's recovery command", async () => {
+  const board = fakeBoard(409, {
+    error: {
+      code: "channel_archived",
+      message: "Channel dev is archived.",
+      next: [{ kind: "run", argv: ["ob", "channels", "unarchive", "dev"] }],
+    },
+  });
+  const { lines, output } = capture();
+  expect(await runCli(["post", "dev", "hello"], env, { fetch: board.fetch, output })).toBe(1);
+  expect(lines.err).toEqual(["error: channel_archived: Channel dev is archived.", "next: ob channels unarchive dev"]);
+});

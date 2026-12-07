@@ -233,6 +233,10 @@ test("an open board stream skips private creation and posts and follows public a
       expect(await frame()).toMatch(/^id: \d+\n\n$/);
       expect((await call(app, "POST", "/messages", { channel: "general", text: "public text" })).status).toBe(201);
       expect(await frame()).toContain("public text");
+      for (const action of ["archive", "unarchive"]) {
+        expect((await call(app, "POST", `/x/channels/${action}`, { path: "general" })).status).toBe(200);
+        expect(await frame()).toMatch(/^id: \d+\n\n$/);
+      }
 
       const replay = await member.send("GET", "/events?after=0&all=true");
       expect(replay.status).toBe(200);
@@ -255,6 +259,20 @@ test("an open board stream skips private creation and posts and follows public a
     } finally {
       await reader.cancel();
     }
+  } finally {
+    await app.close();
+  }
+});
+
+test("a direct connection can archive only where it can manage", async () => {
+  const app = makeApp();
+  try {
+    const manager = await direct(app, "manager", { dev: ["manage"] });
+    expect((await call(app, "POST", "/channels", { path: "dev" })).status).toBe(201);
+    const archive = "/x/channels/archive";
+    await expectError(await manager.send("POST", archive, { path: "dev/child" }), 403, "forbidden");
+    expect((await manager.send("POST", archive, { path: "dev" })).status).toBe(200);
+    expect((await manager.send("POST", "/x/channels/unarchive", { path: "dev" })).status).toBe(200);
   } finally {
     await app.close();
   }
