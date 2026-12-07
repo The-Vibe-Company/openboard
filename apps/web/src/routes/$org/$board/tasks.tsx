@@ -2,7 +2,7 @@ import { type QueryClient, type QueryKey, useInfiniteQuery, useQuery, useQueryCl
 import { createFileRoute } from "@tanstack/react-router";
 import type { BoardEvent } from "@the-vibe-company/openboard";
 import { useEffect, useMemo, useState } from "react";
-import { channelsQuery, type ThreadSummary } from "../../../api/board.ts";
+import { archivedChannelsQuery, channelsQuery, type ThreadSummary } from "../../../api/board.ts";
 import { boardKeys } from "../../../api/board-keys.ts";
 import {
   affectedTaskStates,
@@ -336,6 +336,9 @@ function BoardTasksPage() {
     owner,
     for: assignee,
   } = Route.useSearch({ structuralSharing: true });
+  const { data: archived } = useQuery(archivedChannelsQuery(board));
+  const defaultChannel = channelFilter.replace(/\/$/, "") || channels[0]?.path || "general";
+  const canCreate = !!session?.signedIn && !!archived && !archived.some(({ path }) => path === defaultChannel);
   const facets = useMemo(() => ({ label, owner, for: assignee }), [label, owner, assignee]);
   const navigate = Route.useNavigate();
   const layout = state ? "list" : "board";
@@ -353,16 +356,16 @@ function BoardTasksPage() {
         channelFilter={channelFilter}
         channels={channels}
         layout={layout}
-        signedIn={Boolean(session?.signedIn)}
+        signedIn={canCreate}
         onChannel={(channel) => updateSearch({ channel: channel || undefined })}
         onLayout={(next) => setState(next === "list" ? (state ?? "open") : undefined)}
         onToggleNew={() => setCreating((c) => !c)}
       />
       <TaskFacetForm facets={facets} onApply={updateSearch} />
-      {creating && (
+      {creating && canCreate && (
         <NewTaskForm
           board={board}
-          defaultChannel={channelFilter.replace(/\/$/, "") || channels[0]?.path || "general"}
+          defaultChannel={defaultChannel}
           onCancel={() => setCreating(false)}
           onCreated={async () => {
             setCreating(false);

@@ -16,7 +16,7 @@ import {
 import { boardErrorText, boardKeys, channelsQuery } from "../../../api/board.ts";
 import { browserClient } from "../../../api/client.ts";
 import { sessionQuery } from "../../../api/session.ts";
-import { ChannelList, useChannelLive } from "../../../components/ChannelList.tsx";
+import { ChannelList, useChannelLive, useChannelSelection } from "../../../components/ChannelList.tsx";
 import { CommandPalette } from "../../../components/CommandPalette.tsx";
 import { ConnectionBanner } from "../../../components/ConnectionBanner.tsx";
 import { useMentionNotificationNavigation } from "../../../lib/notifications.tsx";
@@ -50,12 +50,6 @@ export const SelectedChannel = createContext("");
 
 export function useSelectedChannel() {
   return useContext(SelectedChannel);
-}
-
-function useChannelFromUrl(channels: readonly { path: string }[]) {
-  const requested = useLocation({ select: ({ searchStr }) => new URLSearchParams(searchStr).get("channel") });
-  const parsed = Route.useSearch().channel;
-  return channels.find(({ path }) => path === requested || path === parsed)?.path ?? channels[0]?.path ?? "";
 }
 
 type NewChannelProps = Pick<BoardSidebarProps, "params"> & {
@@ -175,6 +169,7 @@ interface BoardSidebarProps {
   sidebarOpen: boolean;
   params: { org: string; board: string };
   channels: readonly Channel[];
+  archived: readonly Channel[];
   selected: string;
   onOpenPalette: () => void;
   onCloseSidebar: () => void;
@@ -186,6 +181,7 @@ function BoardSidebar({
   sidebarOpen,
   params,
   channels,
+  archived,
   selected,
   onOpenPalette,
   onCloseSidebar,
@@ -248,7 +244,7 @@ function BoardSidebar({
       </nav>
       <ChannelList
         key={`${params.org}/${params.board}`}
-        {...{ params, channels, selected, onNavigate: onCloseSidebar, visible: !mobile || sidebarOpen }}
+        {...{ params, channels, archived, selected, onNavigate: onCloseSidebar, visible: !mobile || sidebarOpen }}
       />
       {session?.signedIn && (
         <NewChannelControl params={params} csrf={session.csrf ?? undefined} onCreated={onCreatedChannel} />
@@ -335,7 +331,7 @@ function BoardLayout() {
   const fatalError = channels.isLoadingError || denied ? error : null;
   useMentionNotificationNavigation();
   const reconnecting = useChannelLive(params, channels.data !== undefined && !fatalError);
-  const selected = useChannelFromUrl(channels.data ?? []);
+  const { selected, active, archived, pending } = useChannelSelection(params, channels.data, Route.useSearch().channel);
   const isChannelRoute = useIsChannelRoute(params);
   useBoardShortcuts(() => setPaletteOpen((c) => !c), closeSidebar);
   if (fatalError)
@@ -373,7 +369,8 @@ function BoardLayout() {
         sidebarId={sidebarId}
         sidebarOpen={sidebarOpen}
         params={params}
-        channels={channels.data}
+        channels={active}
+        archived={archived}
         selected={isChannelRoute ? selected : ""}
         onOpenPalette={() => setPaletteOpen(true)}
         onCloseSidebar={closeSidebar}
@@ -385,16 +382,11 @@ function BoardLayout() {
       <section className="shell-content">
         <ConnectionBanner reconnecting={reconnecting} />
         <SelectedChannel.Provider value={selected}>
-          <Outlet />
+          {pending && isChannelRoute ? <p role="status">Loading channel…</p> : <Outlet />}
         </SelectedChannel.Provider>
       </section>
       <MobileBottomNav params={params} selected={selected} isChannelRoute={isChannelRoute} />
-      <CommandPalette
-        open={paletteOpen}
-        onClose={() => setPaletteOpen(false)}
-        board={params}
-        channels={channels.data}
-      />
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} board={params} channels={active} />
     </main>
   );
 }

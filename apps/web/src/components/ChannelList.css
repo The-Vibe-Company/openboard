@@ -49,7 +49,8 @@
 
 @media (max-width: 48rem), (pointer: coarse) {
   .shell-channels a,
-  .shell-channel-group {
+  .shell-channel-group,
+  .shell-archived-channels summary {
     min-block-size: 44px;
     align-content: center;
   }
@@ -102,4 +103,16 @@
   margin-inline: var(--space);
   border-radius: 50%;
   background: var(--text);
+}
+
+.shell-archived-channels {
+  margin-block-start: calc(2 * var(--space));
+  border-block-start: var(--stroke) solid var(--border);
+}
+
+.shell-archived-channels summary {
+  padding: calc(2 * var(--space)) 10px;
+  color: var(--muted);
+  font-size: var(--type-small);
+  cursor: pointer;
 }

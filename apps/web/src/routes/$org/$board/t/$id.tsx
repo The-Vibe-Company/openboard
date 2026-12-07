@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { BoardError } from "@the-vibe-company/openboard";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { boardErrorText, boardKeys, threadsQuery } from "../../../../api/board.ts";
+import { archivedChannelsQuery, boardErrorText, boardKeys, threadsQuery } from "../../../../api/board.ts";
 import { browserClient } from "../../../../api/client.ts";
 import { sessionQuery } from "../../../../api/session.ts";
 import { tasksQuery } from "../../../../api/tasks.ts";
@@ -87,9 +87,8 @@ function ThreadDetail({ params }: { params: { org: string; board: string; id: st
     initialDataUpdatedAt: showHistory ? 0 : undefined,
   });
   const { data } = thread;
-  const { data: session } = useQuery(sessionQuery);
-  const { csrf, person } = session ?? {};
   const root = data?.message;
+  const { person, writeCsrf } = useThreadWriteAccess(board, root?.channel);
   const { title, heading } = useThreadHeading(root, id, thread.isError ? thread.error : null);
   if (title === null) return <p role="status">Loading thread…</p>;
 
@@ -105,18 +104,18 @@ function ThreadDetail({ params }: { params: { org: string; board: string; id: st
       </h1>
       {data && (
         <>
-          <ThreadTask board={board} message={data.message} csrf={csrf} />
+          <ThreadTask board={board} message={data.message} csrf={writeCsrf} />
           <ThreadMessages
             root={data.message}
             replies={data.replies}
             board={board}
             principal={person?.principal}
-            csrf={session?.signedIn ? (csrf ?? undefined) : undefined}
+            csrf={writeCsrf}
             loadOlder={data.hasOlder ? () => (showHistory ? void thread.refetch() : setShowHistory(true)) : undefined}
             loading={showHistory && thread.isFetching}
           />
           {thread.isRefetchError && <p role="alert">{threadErrorText(thread.error)}</p>}
-          {person && csrf && (
+          {person && writeCsrf && (
             <Composer
               key={person.principal}
               board={params}
@@ -132,7 +131,7 @@ function ThreadDetail({ params }: { params: { org: string; board: string; id: st
                   draft,
                   data.message,
                   data.replies.at(-1)?.id ?? data.message.id,
-                  csrf,
+                  writeCsrf,
                 )
               }
             />
@@ -141,7 +140,7 @@ function ThreadDetail({ params }: { params: { org: string; board: string; id: st
             key={JSON.stringify([params.org, params.board, params.id])}
             params={params}
             schedules={data.schedules}
-            csrf={csrf ?? undefined}
+            csrf={writeCsrf}
             onCanceled={async () => {
               await Promise.all([
                 queryClient.invalidateQueries({ queryKey: options.queryKey, exact: true }),
@@ -153,6 +152,16 @@ function ThreadDetail({ params }: { params: { org: string; board: string; id: st
       )}
     </section>
   );
+}
+
+function useThreadWriteAccess(board: { org: string; board: string }, channel?: string) {
+  const { data: session } = useQuery(sessionQuery);
+  const { data: archived } = useQuery(archivedChannelsQuery(board));
+  const canWrite = archived && !archived.some(({ path }) => path === channel);
+  return {
+    person: session?.person,
+    writeCsrf: canWrite && session?.signedIn ? (session.csrf ?? undefined) : undefined,
+  };
 }
 
 function ThreadTask({
@@ -170,7 +179,7 @@ function ThreadTask({
     <TaskState
       key={message.id}
       board={board}
-      taskId={message.id}
+      taskId={csrf ? message.id : undefined}
       channel={message.channel}
       task={message.task}
       recordedState={message.labels["board.task"]}
