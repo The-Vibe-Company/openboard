@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.13.0](https://github.com/The-Vibe-Company/openboard/compare/v0.12.0...v0.13.0) (2026-12-07)
+
+
+### Features
+
+* **channels:** add archive and unarchive ([#1043](https://github.com/The-Vibe-Company/openboard/issues/1043)) ([6036ae6](https://github.com/The-Vibe-Company/openboard/commit/6036ae64c25bd2b2a76812cc1ef2b94c8c3fbd46))
+* **channels:** add guarded channel deletion ([#1046](https://github.com/The-Vibe-Company/openboard/issues/1046)) ([845d082](https://github.com/The-Vibe-Company/openboard/commit/845d0828ed2e308d9bcf487b1645e73a56afb523))
+
+
+### Bug Fixes
+
+* **cli:** prevent accidental numeric channel creation ([#1045](https://github.com/The-Vibe-Company/openboard/issues/1045)) ([a1b7acc](https://github.com/The-Vibe-Company/openboard/commit/a1b7acc65922d957fdd5e322af8bf5223c2f4fd2))
+
 ## [0.12.0](https://github.com/The-Vibe-Company/openboard/compare/v0.11.0...v0.12.0) (2026-12-05)
 
 
