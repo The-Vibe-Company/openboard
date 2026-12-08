@@ -1,7 +1,7 @@
 # Protocol
 
 The board API is upstream Vercel Board's protocol
-(`docs/04-reference/03-http.md`, v0.64.0), served once per board at its
+(`docs/04-reference/03-http.md`, v0.67.0), served once per board at its
 `BOARD_URL`, plus extensions. Every route is marked:
 
 - **U**: upstream-compatible: same method, path (relative to `BOARD_URL`),
@@ -62,7 +62,7 @@ organization and board, and the secret is bound to that board.
 `GET {BOARD_URL}/` (no token):
 
 ```json
-{ "version": "openboard/0.1.0 (board-protocol 0.64.0)",
+{ "version": "openboard/0.1.0 (board-protocol 0.67.0)",
   "url": "https://openboard.example/api/acme/main",
   "audience": "https://openboard.example/api/acme/main",
   "team_id": "acme", "project_id": null, "sync": [] }
@@ -741,6 +741,20 @@ the caller's read access.
 
 Upstream's watcher pull is the "pull/ack variant" of webhooks: register a
 tail, pull with a lease, ack or retry.
+
+### Per-actor inbox (deferred)
+
+| Method | Path | | Answer |
+| --- | --- | --- | --- |
+| GET | `/me/inbox` | U-stub | 501 `no_inbox` |
+| GET | `/me/inbox/events` | U-stub | 501 `no_inbox` |
+| POST | `/me/inbox` | U-stub | 501 `no_inbox` |
+| POST | `/me/inbox/remove` | U-stub | 501 `no_inbox` |
+| POST | `/me/inbox/read` | U-stub | 501 `no_inbox` |
+| POST | `/me/inbox/snooze` | U-stub | 501 `no_inbox` |
+| POST | `/me/inbox/follow` | U-stub | 501 `no_inbox` |
+| POST | `/me/inbox/unfollow` | U-stub | 501 `no_inbox` |
+| GET | `/me/inbox/follows` | U-stub | 501 `no_inbox` |
 
 ### Sync (deferred)
 
@@ -1439,12 +1453,12 @@ triggers the same webhook with `client_payload.schedule` set to `null`.
 ## Conformance groups
 
 From `docs/04-reference/05-conformance.md` and `src/conformance/index.ts`
-(check counts per group: core 30, tasks 24, grants 14, sync 9, schemas 5,
-watchers 3, attachments 3, paging 2, search 2, schedules 2). Run with the
+(check counts per group: core 32, tasks 24, grants 14, search 11, inbox 10, sync 9,
+schemas 5, watchers 3, attachments 3, paging 2, schedules 2). Run with the
 credential in [auth.md](./auth.md#the-credential-that-runs-conformance),
 against `ob serve` and against two hosted instances behind a round-robin
-proxy. The pinned 0.64.0 kit passes 81 of 94 checks in both modes with
-13 expected skips.
+proxy. The pinned 0.67.0 kit passes 92 of 115 checks in both modes with
+23 expected skips, including 10 for the deferred inbox.
 
 Build order (each step keeps earlier checks green):
 
@@ -1463,13 +1477,14 @@ Build order (each step keeps earlier checks green):
 
 Until a group is built, its routes answer the 501 the kit treats as "not kept
 here" for optional groups (`search` `not_supported`, `no_scheduler`,
-`no_tasks`, `no_grants`, `no_schemas`, `no_files`), so CI runs the full kit
+`no_tasks`, `no_grants`, `no_schemas`, `no_files`, `no_inbox`), so CI runs the full kit
 from the first commit.
 
 ## Deferred and dropped
 
 | Upstream feature | Status | Answer |
 | --- | --- | --- |
+| Per-actor inbox | deferred | 501 `no_inbox` |
 | Platform sync | deferred | stubs above; discovery `sync: []` |
 | Direct uploads | deferred (possible with S3 presigned URLs) | 501 `no_direct_uploads` |
 | Vercel OIDC, projects, team roles | dropped | unknown issuer 401 unless a grant names it as `oidc` |

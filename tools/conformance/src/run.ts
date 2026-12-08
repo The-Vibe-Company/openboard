@@ -24,6 +24,7 @@ const groups: readonly CheckGroup[] = [
   "attachments",
   "watchers",
   "sync",
+  "inbox",
 ];
 
 function printTable(checks: readonly CheckResult[]) {
