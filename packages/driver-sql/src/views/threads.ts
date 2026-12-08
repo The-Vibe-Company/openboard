@@ -27,13 +27,19 @@ const readablePaths: Fragment = {
   fragment: ({ name }) =>
     name === "sqlite" ? "json_each(allowed.data)" : "jsonb_array_elements_text(allowed.data::jsonb)",
 };
-const readableChannels = sql`AND (CAST(${"readableChannels"} AS TEXT) IS NULL OR root.channel IN (
+const readableChannels = sql`AND root.channel IN (
   SELECT c.path FROM (SELECT CAST(${"readableChannels"} AS TEXT) AS data) AS allowed
     CROSS JOIN ${readablePaths} AS paths JOIN channels AS c ON c.path = paths.value
     WHERE c.board_id = ${"boardId"} AND c.org_id = ${"orgId"}
-))`;
+)`;
 const ROOTS: Fragment = { fragment: () => "" };
 const allRoots = sql`messages`;
+const ROOT_INDEX: Fragment = { fragment: () => "" };
+// For a narrowed reader, seek the readable channels instead of walking hidden activity.
+const readableChannelIndex: Fragment = {
+  fragment: ({ name }) => (name === "sqlite" ? "INDEXED BY threads_channel_active" : ""),
+};
+const indexedReadableRoots = sql`${readableChannelIndex}`;
 const subtreeRoots = sql`(
   SELECT * FROM messages WHERE board_id = ${"boardId"} AND re IS NULL AND deleted = 0
     AND (channel = ${"channel"} OR channel LIKE ${"under"} ESCAPE '\\')
@@ -208,7 +214,7 @@ const referencedRoot = sql`AND root.id = ${"root"}
  */
 function threadList(
   order: "ASC" | "DESC",
-  channels: "one" | "subtree" | "board" | "reference",
+  channels: "one" | "subtree" | "board" | "readable" | "reference",
   filtered = false,
   searchText = false,
 ) {
@@ -217,7 +223,7 @@ function threadList(
   const list = sql`WITH ${FILTER_CTES} ${TEXT_CTES}
     recent AS (
       SELECT root.board_id, root.id, root.active, root.view, root.replies, root.last_reply
-      FROM ${ROOTS} AS root
+      FROM ${ROOTS} AS root ${ROOT_INDEX}
       WHERE root.board_id = ${"boardId"} AND root.re IS NULL ${CHANNELS}
         AND (root.active, root.id) < (CAST(${"beforeActive"} AS BIGINT), CAST(${"beforeRoot"} AS BIGINT))
         AND root.active > CAST(${"after"} AS BIGINT)
@@ -233,10 +239,12 @@ function threadList(
   const channelMatch = {
     one: oneChannel,
     reference: referencedRoot,
-    board: readableChannels,
+    board: empty,
+    readable: readableChannels,
     subtree: empty,
   }[channels];
-  const byChannel = splice(roots, CHANNELS, channelMatch);
+  const indexed = splice(roots, ROOT_INDEX, channels === "readable" ? indexedReadableRoots : empty);
+  const byChannel = splice(indexed, CHANNELS, channelMatch);
   const withCtes = splice(byChannel, FILTER_CTES, filtered ? filterCtes : empty);
   const withTextCtes = splice(withCtes, TEXT_CTES, searchText ? textCtes : empty);
   const withText = splice(withTextCtes, TEXT_ROOTS, searchText ? liveTextRoots : empty);
@@ -263,6 +271,12 @@ export const threadStatements = {
   listFilteredBoardThreadsAfter: threadList("ASC", "board", true),
   listTextBoardThreads: threadList("DESC", "board", true, true),
   listTextBoardThreadsAfter: threadList("ASC", "board", true, true),
+  listReadableThreads: threadList("DESC", "readable"),
+  listReadableThreadsAfter: threadList("ASC", "readable"),
+  listFilteredReadableThreads: threadList("DESC", "readable", true),
+  listFilteredReadableThreadsAfter: threadList("ASC", "readable", true),
+  listTextReadableThreads: threadList("DESC", "readable", true, true),
+  listTextReadableThreadsAfter: threadList("ASC", "readable", true, true),
   // A reference can return at most one thread, so the same statement serves both directions.
   listReferencedThread: threadList("ASC", "reference", true),
   ...threadPageStatements,
@@ -290,6 +304,12 @@ const boardLists = {
   text: [threadStatements.listTextBoardThreads, threadStatements.listTextBoardThreadsAfter],
 } as const;
 
+const readableLists = {
+  plain: [threadStatements.listReadableThreads, threadStatements.listReadableThreadsAfter],
+  filtered: [threadStatements.listFilteredReadableThreads, threadStatements.listFilteredReadableThreadsAfter],
+  text: [threadStatements.listTextReadableThreads, threadStatements.listTextReadableThreadsAfter],
+} as const;
+
 async function listThreads(
   db: Db,
   dialect: Dialect,
@@ -308,7 +328,9 @@ async function listThreads(
   const subtreeChannelLists = searchText ? textSubtreeLists : filtered ? filteredSubtreeLists : subtreeLists;
   const lists =
     channel === undefined
-      ? boardLists[searchText ? "text" : filtered ? "filtered" : "plain"]
+      ? (readableChannels === undefined ? boardLists : readableLists)[
+          searchText ? "text" : filtered ? "filtered" : "plain"
+        ]
       : under === undefined
         ? channelLists
         : subtreeChannelLists;

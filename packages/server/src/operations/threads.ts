@@ -124,7 +124,10 @@ async function listPage(ctx: BoardContext, input: ListInput) {
             re,
           });
     checkDiscoveryRead(ctx);
-    if (unrestrictedLocalOwner(by) && page) return { page, by, before, after };
+    // Explicit channel reads without re keep their single-snapshot path.
+    if (page && ((channels && input.re === undefined) || unrestrictedLocalOwner(by))) {
+      return { page, by, before, after };
+    }
     const current = await ctx.reauthorize();
     if (
       page &&
