@@ -76,7 +76,7 @@ const SAMPLES: Readonly<Record<string, (tenant: Tenant) => { params?: Fields; qu
   listMessages: () => ({ query: { channel: "dev" } }),
   explainGrants: () => ({ query: { channel: "dev" } }),
   getConnectionPolicy: () => ({ query: { profile: "builder", can: "dev=read" } }),
-  listThreads: () => ({ query: { channel: "dev" } }),
+  listThreads: (tenant) => ({ query: { channel: "dev", re: tenant.ids.message } }),
   approveDeviceSignIn: (tenant) => ({ body: { userCode: tenant.userCode, org: tenant.org } }),
   previewDeviceSignIn: (tenant) => ({ params: { userCode: tenant.userCode } }),
   acceptInvitation: (tenant) => ({ body: { token: tenant.invitationToken } }),

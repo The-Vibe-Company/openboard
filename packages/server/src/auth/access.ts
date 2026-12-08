@@ -37,7 +37,7 @@ type Permission = NonNullable<Operation["access"]>["permission"] | "label";
 type Access = { readonly permission: Permission; readonly channel: NonNullable<Operation["access"]>["channel"] };
 
 // These discovery handlers filter the returned records using the caller's effective read permissions.
-const filteredReads = ["listChannels", "readEvents", "listTasks", "countTasks"] as const;
+const filteredReads = ["listChannels", "readEvents", "listThreads", "listTasks", "countTasks"] as const;
 
 /** A write that sets labels, a post or a task with `labels`, also needs `label` where it lands (upstream `03-http.md` "Access"). */
 function permissionsFor(permission: Permission, input: unknown): Permission[] {
@@ -108,7 +108,9 @@ export async function keepInsideCan(
   // A call naming `re` may need another permission there, as making a task of a thread needs `label` (upstream).
   const named = (input as { re?: unknown }).re !== undefined ? (access.re ?? access.permission) : access.permission;
   const filtered =
-    filteredReads.some((name) => name === operation.name) && (input as { channel?: string }).channel === undefined;
+    filteredReads.some((name) => name === operation.name) &&
+    (input as { channel?: string; re?: string }).channel === undefined &&
+    (operation.name !== "listThreads" || (input as { re?: string }).re === undefined);
   for (const permission of permissionsFor(named, input)) {
     await checkPermission(by, can, { channel: filtered ? "some" : access.channel, permission }, input, board);
   }

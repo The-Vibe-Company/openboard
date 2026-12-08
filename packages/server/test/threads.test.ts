@@ -377,3 +377,83 @@ test("GET /threads pages filtered subtree matches by activity and treats undersc
   expect((await call(app, "POST", `/messages/${reply}/delete`, {})).status).toBe(200);
   expect(await page()).toEqual({ ids: [olderRoot], older: null });
 });
+
+async function postForListing(body: object) {
+  const response = await call(app, "POST", "/messages", body);
+  expect(response.status).toBe(201);
+  return ((await response.json()) as { message: { id: string } }).message.id;
+}
+
+async function listForTest(query: string, can?: string) {
+  const response = await app.fetch(
+    new Request(`${BOARD_URL}/threads?${query}`, {
+      headers: { authorization: `Bearer ${OWNER.token}`, ...(can === undefined ? {} : { "x-board-can": can }) },
+    }),
+  );
+  expect(response.status).toBe(200);
+  const { threads, ...page } = (await response.json()) as {
+    threads: { message: { id: string; mentions?: unknown }; last: { mentions?: unknown } | null }[];
+    older?: string | null;
+    cursor: string;
+  };
+  return { ...page, ids: threads.map(({ message }) => message.id), threads };
+}
+
+test("board-wide pages count only readable threads and keep their activity order", async () => {
+  app = makeApp();
+  const first = await postForListing({ channel: "dev", text: "first" });
+  await postForListing({ channel: "hidden", text: "hidden before both visible activities" });
+  const second = await postForListing({ channel: "ops", text: "second" });
+  expect((await call(app, "POST", "/x/channels/archive", { path: "ops" })).status).toBe(200);
+  const activity = await postForListing({ re: first, text: "reply to @local-test" });
+  const newest = await postForListing({ channel: "hidden", text: "hidden latest" });
+  const can = "dev=read;ops=read";
+  expect((await listForTest("")).ids).toHaveLength(4);
+  const latest = await listForTest("limit=1", can);
+  expect(latest).toMatchObject({ ids: [first], older: `${activity}.${first}`, cursor: newest });
+  expect(latest.threads[0]?.last).not.toHaveProperty("mentions");
+  expect(await listForTest(`limit=1&before=${latest.older}`, can)).toMatchObject({ ids: [second], older: null });
+  const forward = await listForTest(`limit=1&after=${first}`, can);
+  expect(forward.ids).toEqual([second]);
+  expect(forward).not.toHaveProperty("older");
+  expect((await listForTest(`limit=1&after=${second}`, can)).ids).toEqual([first]);
+  expect((await listForTest(`limit=1&after=${activity}`, can)).ids).toEqual([]);
+  expect((await listForTest("limit=2", can)).ids).toEqual([second, first]);
+});
+
+test("re and from match the selected hit while keeping the full thread summary", async () => {
+  app = makeApp();
+  const root = await postForListing({ channel: "dev", text: "root", labels: { state: "open" } });
+  const reply = await postForListing({ re: root, text: "XY" });
+  const latest = await postForListing({ re: root, text: "a sibling" });
+  const other = await postForListing({ channel: "ops", text: "XY" });
+  expect((await listForTest("from=board&text=xy")).ids).toEqual([root, other]);
+  expect((await listForTest("from=elsewhere")).ids).toEqual([]);
+  expect((await listForTest(`re=${root}&text=sibling&from=board`)).ids).toEqual([root]);
+  const selected = await listForTest(`re=${reply}&from=board&label=state=open&text=xy`);
+  expect(selected.threads).toMatchObject([{ message: { id: root }, replies: 2, last: { id: latest } }]);
+  expect((await listForTest(`re=${reply}&text=sibling`)).ids).toEqual([]);
+  expect((await listForTest(`re=${reply}&text=root`)).ids).toEqual([]);
+  expect((await listForTest(`re=${reply}&channel=ops`)).ids).toEqual([]);
+  expect((await listForTest(`re=${reply}&channel=dev`, "dev=read")).ids).toEqual([root]);
+});
+
+test("re hides missing and unreadable messages and channel independently requires read", async () => {
+  app = makeApp();
+  const visible = await postForListing({ channel: "dev", text: "visible" });
+  const hidden = await postForListing({ channel: "hidden", text: "hidden" });
+  const reply = await postForListing({ re: hidden, text: "hidden reply" });
+  const read = (query: string, can = "dev=read") =>
+    app.fetch(
+      new Request(`${BOARD_URL}/threads?${query}`, {
+        headers: { authorization: `Bearer ${OWNER.token}`, "x-board-can": can },
+      }),
+    );
+  for (const query of [`re=${hidden}`, `re=${reply}&channel=dev`, "re=bogus", "re=9999"]) {
+    const response = await read(query);
+    expect(response.status).toBe(404);
+    expect(await response.json()).toMatchObject({ error: { code: "message_not_found" } });
+  }
+  expect((await read(`re=${visible}&channel=hidden`)).status).toBe(403);
+  expect((await read("", "dev=post")).status).toBe(403);
+});

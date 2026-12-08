@@ -365,3 +365,42 @@ test("channel delete reports dependencies without revealing IDs in an unreadable
     await app.close();
   }
 });
+
+test("a board-wide thread read rechecks wildcard access after private channel creation", async () => {
+  const backing = openStore(() => NOW);
+  let beforeRead: (() => Promise<void>) | undefined;
+  const app = makeApp({
+    store: {
+      ...backing,
+      board(scope: BoardScope) {
+        const board = backing.board(scope);
+        const read: typeof board.listThreads = async (...args) => {
+          const hook = beforeRead;
+          beforeRead = undefined;
+          await hook?.();
+          return board.listThreads(...args);
+        };
+        return new Proxy(board, {
+          get: (target, method) => (method === "listThreads" ? read : Reflect.get(target, method)),
+        });
+      },
+    },
+  });
+  try {
+    const reader = await direct(app, "reader", { "*": ["read"] });
+    await call(app, "POST", "/messages", { channel: "dev", text: "public" });
+    beforeRead = async () => {
+      expect((await call(app, "POST", "/channels", { path: "private", private: true })).status).toBe(201);
+      expect((await call(app, "POST", "/messages", { channel: "private", text: "private" })).status).toBe(201);
+    };
+    const response = await reader.send("GET", "/threads?limit=1");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      threads: [{ message: expect.objectContaining({ channel: "dev", text: "public" }), last: null, replies: 0 }],
+      cursor: expect.any(String),
+      older: null,
+    });
+  } finally {
+    await app.close();
+  }
+});

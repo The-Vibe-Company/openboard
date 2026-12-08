@@ -26648,16 +26648,38 @@
     "/threads": {
       "get": {
         "operationId": "threads",
-        "summary": "List a channel's, or a subtree's (`dev/`), latest threads by activity, oldest first, with reply counts and latest replies.",
+        "summary": "List the latest threads by activity, oldest first, across readable channels or within a channel or subtree.",
         "parameters": [
           {
             "name": "channel",
             "in": "query",
-            "required": true,
+            "required": false,
             "schema": {
               "maxLength": 2049,
               "pattern": "^[a-z0-9][a-z0-9_-]*(?:/[a-z0-9][a-z0-9_-]*)*/?$",
               "description": "A channel by its whole name, or `dev/` for `dev` and every channel under it.",
+              "type": "string"
+            }
+          },
+          {
+            "name": "re",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "maxLength": 128,
+              "description": "A root ID matches its whole thread. A reply ID matches only that reply.",
+              "x-ref": "message",
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "pattern": "^[^\\u0000]+$",
+              "description": "Matching message source, such as board.",
               "type": "string"
             }
           },
@@ -26742,14 +26764,23 @@
         "x-query-schema": {
           "additionalProperties": false,
           "type": "object",
-          "required": [
-            "channel"
-          ],
           "properties": {
             "channel": {
               "maxLength": 2049,
               "pattern": "^[a-z0-9][a-z0-9_-]*(?:/[a-z0-9][a-z0-9_-]*)*/?$",
               "description": "A channel by its whole name, or `dev/` for `dev` and every channel under it.",
+              "type": "string"
+            },
+            "re": {
+              "minLength": 1,
+              "maxLength": 128,
+              "description": "A root ID matches its whole thread. A reply ID matches only that reply.",
+              "x-ref": "message",
+              "type": "string"
+            },
+            "from": {
+              "pattern": "^[^\\u0000]+$",
+              "description": "Matching message source, such as board.",
               "type": "string"
             },
             "by": {
@@ -27842,7 +27873,7 @@
             }
           },
           "404": {
-            "description": "not_found",
+            "description": "message_not_found, not_found",
             "content": {
               "application/json": {
                 "schema": {
@@ -27871,6 +27902,16 @@
           },
           "500": {
             "description": "internal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "unavailable",
             "content": {
               "application/json": {
                 "schema": {

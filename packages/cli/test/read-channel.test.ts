@@ -61,7 +61,7 @@ test("ob read <channel> --text sends the text and keeps it in the command for ol
   expect(lines.out.at(-1)).toBe("older: ob read dev --text 'deploy failed' --before 2.2 --limit 1");
 });
 
-test("ob read <id> --text exits 2 without calling the board, since only a channel is searched", async () => {
+test("ob read <id> --text exits 2 without calling the board, when a message ID is supplied", async () => {
   const { code, urls } = run(["read", "2", "--text", "deploy"], {});
   expect(await code).toBe(2);
   expect(urls).toEqual([]);
@@ -87,4 +87,29 @@ test("ob read --mentions me keeps the filter and the explicit actor profile when
   expect(await code).toBe(0);
   expect(urls).toEqual([`${env.BOARD_URL}/threads?channel=dev&mentions=me&limit=1`]);
   expect(lines.out.at(-1)).toBe("older: ob --as bot read dev --mentions me --before 2.2 --limit 1");
+});
+
+test("ob read without a channel preserves source and re in both pagination hints", async () => {
+  const { code, lines, urls } = run(["read", "--from", "board", "--re", "2", "--limit", "1"], {
+    threads: [{ message: message("2", "matched"), replies: 0, last: null }],
+    cursor: "5",
+    older: "2.2",
+  });
+  expect(await code).toBe(0);
+  expect(urls).toHaveLength(1);
+  expect(Object.fromEntries(new URL(urls[0] ?? "").searchParams)).toEqual({ from: "board", re: "2", limit: "1" });
+  expect(lines.out.slice(-2)).toEqual([
+    "new since then: ob read --from board --re 2 --after 5 --limit 1",
+    "older: ob read --from board --re 2 --before 2.2 --limit 1",
+  ]);
+});
+
+test("ob read --json forwards board-wide filters and prints an empty page without a channel warning", async () => {
+  const page = { threads: [], cursor: "5" };
+  const { code, lines, urls } = run(["read", "--json", "--from", "external", "--re", "2", "--after", "3"], page);
+  expect(await code).toBe(0);
+  expect(urls).toHaveLength(1);
+  expect(Object.fromEntries(new URL(urls[0] ?? "").searchParams)).toEqual({ from: "external", re: "2", after: "3" });
+  expect(JSON.parse(lines.out.join("\n"))).toEqual(page);
+  expect(lines.err).toEqual([]);
 });
