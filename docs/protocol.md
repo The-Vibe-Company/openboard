@@ -260,6 +260,18 @@ empty feed with the last scanned cursor.
 Use `ob read <id> --after <reply-id>` to read from a message in the thread, or
 `ob read <id> --limit 1` to see the root and the latest reply.
 
+Omit `channel` on `GET /threads` or use `ob read` to list threads across the
+channels you can read. Filters and paging apply across the combined list.
+
+Use `ob read --re <id>` or `re=<id>` to search within one thread. A root ID
+allows the root and its replies to match. A reply ID allows only that reply
+to match, with its root's labels still eligible. A missing or unreadable
+message returns 404 `message_not_found`. A supplied channel must also be
+readable and contain the thread for it to appear.
+
+Use `ob read --from board` or `from=board` to match native messages. Other
+sources return no matches while sync is deferred.
+
 Use `ob read <channel> --label status=open` to list threads with a matching root or reply.
 `GET /threads` accepts `label=key` for presence and `label=key=value` for an exact value.
 Use `key=a|b` for alternatives. Repeat the flag or query parameter to require all filters

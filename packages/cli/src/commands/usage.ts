@@ -191,15 +191,15 @@ const HANDWRITTEN: Readonly<Record<string, Handwritten>> = {
     },
   },
   read: {
-    summary: "List a channel's threads by activity and show its cursor, or print the full thread by message ID.",
+    summary: "List board or channel threads by activity, or print a thread by message ID.",
     operations: ["listThreads", "readThread"],
     example: "ob read dev --label status=open --limit 20",
     options: {
       label:
         "Match a label key or key=value. Repeat to require every filter. With an ID, keep replies that match themselves or through the root.",
       after:
-        "With a channel, a decimal cursor or message ID: the threads active after it. With an ID, the replies after this message.",
-      limit: "With a channel, the maximum threads, 50 by default. With an ID, the maximum replies.",
+        "For thread listings, a decimal cursor or message ID: the threads active after it. With an ID, the replies after this message.",
+      limit: "For thread listings, the maximum threads, 50 by default. With an ID, the maximum replies.",
     },
   },
   messages: {

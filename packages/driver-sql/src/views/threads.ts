@@ -108,7 +108,13 @@ const filterCtes = sql`filters AS (SELECT CAST(${"labels"} AS TEXT) AS data),
     LIMIT ${searchProbeBound}
   ),`;
 
+const hitSource: Fragment = {
+  fragment: ({ name }) => (name === "sqlite" ? "hit.view ->> 'from'" : "hit.view::jsonb ->> 'from'"),
+};
+
 const hitMatch = sql`
+  AND (CAST(${"reply"} AS BIGINT) IS NULL OR hit.id = ${"reply"})
+  AND (CAST(${"from"} AS TEXT) IS NULL OR COALESCE(${hitSource}, 'board') = ${"from"})
   AND (CAST(${"authorActor"} AS TEXT) IS NULL OR hit.actor = ${"authorActor"})
   AND (CAST(${"authorQuery"} AS TEXT) IS NULL OR EXISTS (
     SELECT 1 FROM authors WHERE authors.board_id = ${"boardId"}
@@ -163,7 +169,7 @@ const filterProbes = sql`AND (CAST(${"mentionId"} AS TEXT) IS NULL OR ${MENTION_
   SELECT 1 FROM messages AS hit WHERE hit.board_id = ${"boardId"} AND hit.id = root.id ${HIT_MATCH}
   UNION ALL
   SELECT 1 FROM messages AS hit ${replyIndex} WHERE hit.board_id = ${"boardId"} AND hit.re = root.id
-    AND (hit.deleted = 0 OR CAST(${"authorQuery"} AS TEXT) IS NOT NULL OR CAST(${"authorActor"} AS TEXT) IS NOT NULL)
+    AND (hit.deleted = 0 OR CAST(${"reply"} AS BIGINT) IS NOT NULL OR CAST(${"authorQuery"} AS TEXT) IS NOT NULL OR CAST(${"authorActor"} AS TEXT) IS NOT NULL)
     ${HIT_MATCH}
 )`;
 const sameHit = splice(splice(filterProbes, HIT_MATCH, hitMatch), HIT_MATCH, hitMatch);
@@ -182,12 +188,19 @@ const liveTextRoots = sql`AND (
 )`;
 const TEXT_CTES: Fragment = { fragment: () => "" };
 const TEXT_ROOTS: Fragment = { fragment: () => "" };
+const ROOT_MATCH: Fragment = { fragment: () => "" };
+const matchRoot = sql`AND (CAST(${"root"} AS BIGINT) IS NULL OR root.id = ${"root"})`;
 
 /**
  * A channel's threads by activity between two bounds: the latest of them (`DESC`), or the first (`ASC`). A subtree's
  * adds every channel `under` matches.
  */
-function threadList(order: "ASC" | "DESC", subtree = false, filtered = false, searchText = false) {
+function threadList(
+  order: "ASC" | "DESC",
+  channels: "one" | "subtree" | "board",
+  filtered = false,
+  searchText = false,
+) {
   const direction: Fragment = { fragment: () => order };
 
   const list = sql`WITH ${FILTER_CTES} ${TEXT_CTES}
@@ -197,7 +210,7 @@ function threadList(order: "ASC" | "DESC", subtree = false, filtered = false, se
       WHERE root.board_id = ${"boardId"} AND root.re IS NULL ${CHANNELS}
         AND (root.active, root.id) < (CAST(${"beforeActive"} AS BIGINT), CAST(${"beforeRoot"} AS BIGINT))
         AND root.active > CAST(${"after"} AS BIGINT)
-        ${TEXT_ROOTS} ${FILTER_MATCH}
+        ${ROOT_MATCH} ${TEXT_ROOTS} ${FILTER_MATCH}
       ORDER BY root.active ${direction}, root.id ${direction} LIMIT CAST(${"limit"} AS BIGINT)
     )
     SELECT boards.head, recent.active, recent.id, recent.view, recent.replies, reply.view AS last_view
@@ -205,27 +218,34 @@ function threadList(order: "ASC" | "DESC", subtree = false, filtered = false, se
     LEFT JOIN messages AS reply ON reply.board_id = boards.id AND reply.id = recent.last_reply
     WHERE boards.id = ${"boardId"} AND boards.org_id = ${"orgId"}
     ORDER BY recent.active, recent.id`;
-  const roots = splice(list, ROOTS, subtree ? subtreeRoots : allRoots);
-  const byChannel = splice(roots, CHANNELS, subtree ? empty : oneChannel);
+  const roots = splice(list, ROOTS, channels === "subtree" ? subtreeRoots : allRoots);
+  const byChannel = splice(roots, CHANNELS, channels === "one" ? oneChannel : empty);
   const withCtes = splice(byChannel, FILTER_CTES, filtered ? filterCtes : empty);
   const withTextCtes = splice(withCtes, TEXT_CTES, searchText ? textCtes : empty);
   const withText = splice(withTextCtes, TEXT_ROOTS, searchText ? liveTextRoots : empty);
-  return splice(withText, FILTER_MATCH, filtered ? filterMatch : empty);
+  const byRoot = splice(withText, ROOT_MATCH, filtered ? matchRoot : empty);
+  return splice(byRoot, FILTER_MATCH, filtered ? filterMatch : empty);
 }
 
 export const threadStatements = {
-  listThreads: threadList("DESC"),
-  listThreadsAfter: threadList("ASC"),
-  listSubtreeThreads: threadList("DESC", true),
-  listSubtreeThreadsAfter: threadList("ASC", true),
-  listFilteredThreads: threadList("DESC", false, true),
-  listFilteredThreadsAfter: threadList("ASC", false, true),
-  listFilteredSubtreeThreads: threadList("DESC", true, true),
-  listFilteredSubtreeThreadsAfter: threadList("ASC", true, true),
-  listTextThreads: threadList("DESC", false, true, true),
-  listTextThreadsAfter: threadList("ASC", false, true, true),
-  listTextSubtreeThreads: threadList("DESC", true, true, true),
-  listTextSubtreeThreadsAfter: threadList("ASC", true, true, true),
+  listThreads: threadList("DESC", "one"),
+  listThreadsAfter: threadList("ASC", "one"),
+  listSubtreeThreads: threadList("DESC", "subtree"),
+  listSubtreeThreadsAfter: threadList("ASC", "subtree"),
+  listFilteredThreads: threadList("DESC", "one", true),
+  listFilteredThreadsAfter: threadList("ASC", "one", true),
+  listFilteredSubtreeThreads: threadList("DESC", "subtree", true),
+  listFilteredSubtreeThreadsAfter: threadList("ASC", "subtree", true),
+  listTextThreads: threadList("DESC", "one", true, true),
+  listTextThreadsAfter: threadList("ASC", "one", true, true),
+  listTextSubtreeThreads: threadList("DESC", "subtree", true, true),
+  listTextSubtreeThreadsAfter: threadList("ASC", "subtree", true, true),
+  listBoardThreads: threadList("DESC", "board"),
+  listBoardThreadsAfter: threadList("ASC", "board"),
+  listFilteredBoardThreads: threadList("DESC", "board", true),
+  listFilteredBoardThreadsAfter: threadList("ASC", "board", true),
+  listTextBoardThreads: threadList("DESC", "board", true, true),
+  listTextBoardThreadsAfter: threadList("ASC", "board", true, true),
   thread: threadPage("DESC"),
   threadAfter: threadPage("ASC"),
 };
@@ -246,55 +266,85 @@ const textSubtreeLists = [
   threadStatements.listTextSubtreeThreadsAfter,
 ] as const;
 
+const boardLists = {
+  plain: [threadStatements.listBoardThreads, threadStatements.listBoardThreadsAfter],
+  filtered: [threadStatements.listFilteredBoardThreads, threadStatements.listFilteredBoardThreadsAfter],
+  text: [threadStatements.listTextBoardThreads, threadStatements.listTextBoardThreadsAfter],
+} as const;
+
+async function listThreads(
+  db: Db,
+  dialect: Dialect,
+  scope: BoardScope,
+  ...[channel, labels = [], { author, before, after, limit = 50, mentions, text, under, from, re } = {}]: Parameters<
+    BoardView["listThreads"]
+  >
+) {
+  const filtered =
+    labels.length > 0 ||
+    text !== undefined ||
+    author !== undefined ||
+    mentions !== undefined ||
+    from !== undefined ||
+    re !== undefined;
+  // Only add a trigram probe for patterns with an interior trigram. The other path also handles tombstones.
+  const searchText = dialect.name === "postgres" && text !== undefined && /[\p{L}\p{N}]{3}/u.test(text);
+  const channelLists = searchText ? textChannelLists : filtered ? filteredChannelLists : oneChannelLists;
+  const subtreeChannelLists = searchText ? textSubtreeLists : filtered ? filteredSubtreeLists : subtreeLists;
+  const lists =
+    channel === undefined
+      ? boardLists[searchText ? "text" : filtered ? "filtered" : "plain"]
+      : under === undefined
+        ? channelLists
+        : subtreeChannelLists;
+  const statement = lists[after === undefined ? 0 : 1];
+  const authorQuery = author && "query" in author ? author.query : null;
+  const labelSeed =
+    labels.find(([, values]) => values?.length === 1) ?? labels.find(([, values]) => !values) ?? labels[0];
+  const rows = await query(db, dialect, statement, {
+    authorQuery,
+    authorHandle: authorQuery?.toLowerCase() ?? null,
+    authorActor: author && "actor" in author ? author.actor : null,
+    mentionId: mentions?.id ?? null,
+    mentionHandle: mentions?.handle ?? null,
+    mentionResolve: mentions?.resolve ? 1 : 0,
+    boardId: scope.boardId,
+    orgId: scope.orgId,
+    channel: channel ?? null,
+    from: from ?? null,
+    root: re?.root ?? null,
+    reply: re?.reply ?? null,
+    under: under ?? null,
+    labels: JSON.stringify(labels),
+    labelKey: labelSeed?.[0] ?? null,
+    labelValue: labelSeed?.[1]?.length === 1 ? (labelSeed[1][0] ?? null) : null,
+    text: text ?? null,
+    // Past every log position, so the first page reads through the same index range as the older ones.
+    beforeActive: before?.active ?? Number.MAX_SAFE_INTEGER,
+    beforeRoot: before?.root ?? Number.MAX_SAFE_INTEGER,
+    // Every thread is active at a position past zero, the lowest cursor.
+    after: after ?? 0,
+    // One row past the latest page says whether an older thread exists without a second read.
+    limit: after === undefined ? limit + 1 : limit,
+  });
+  const head = Number(rows[0]?.head ?? 0);
+  const listed = rows.filter((row) => row.view != null);
+  const extra = after === undefined && listed.length > limit;
+  const page = extra ? listed.slice(1) : listed;
+  const oldest = page[0];
+  const older = extra && oldest ? { active: Number(oldest.active), root: Number(oldest.id) } : null;
+  const threads = page.map((row) => ({
+    message: JSON.parse(String(row.view)) as Message,
+    replies: Number(row.replies),
+    last: row.last_view == null ? null : (JSON.parse(String(row.last_view)) as Message),
+  }));
+  return { threads, head, older };
+}
+
 /** The thread reads of one board's view: one statement reads the message and its replies together. */
 export function threadReads(db: Db, dialect: Dialect, scope: BoardScope): Pick<BoardView, "thread" | "listThreads"> {
   return {
-    async listThreads(channel, labels = [], { author, before, after, limit = 50, mentions, text, under } = {}) {
-      const filtered = labels.length > 0 || text !== undefined || author !== undefined || mentions !== undefined;
-      // Only add a trigram probe for patterns with an interior trigram. The other path also handles tombstones.
-      const searchText = dialect.name === "postgres" && text !== undefined && /[\p{L}\p{N}]{3}/u.test(text);
-      const channelLists = searchText ? textChannelLists : filtered ? filteredChannelLists : oneChannelLists;
-      const subtreeChannelLists = searchText ? textSubtreeLists : filtered ? filteredSubtreeLists : subtreeLists;
-      const statement = (under === undefined ? channelLists : subtreeChannelLists)[after === undefined ? 0 : 1];
-      const authorQuery = author && "query" in author ? author.query : null;
-      const labelSeed =
-        labels.find(([, values]) => values?.length === 1) ?? labels.find(([, values]) => !values) ?? labels[0];
-      const rows = await query(db, dialect, statement, {
-        authorQuery,
-        authorHandle: authorQuery?.toLowerCase() ?? null,
-        authorActor: author && "actor" in author ? author.actor : null,
-        mentionId: mentions?.id ?? null,
-        mentionHandle: mentions?.handle ?? null,
-        mentionResolve: mentions?.resolve ? 1 : 0,
-        boardId: scope.boardId,
-        orgId: scope.orgId,
-        channel,
-        under: under ?? null,
-        labels: JSON.stringify(labels),
-        labelKey: labelSeed?.[0] ?? null,
-        labelValue: labelSeed?.[1]?.length === 1 ? (labelSeed[1][0] ?? null) : null,
-        text: text ?? null,
-        // Past every log position, so the first page reads through the same index range as the older ones.
-        beforeActive: before?.active ?? Number.MAX_SAFE_INTEGER,
-        beforeRoot: before?.root ?? Number.MAX_SAFE_INTEGER,
-        // Every thread is active at a position past zero, the lowest cursor.
-        after: after ?? 0,
-        // One row past the latest page says whether an older thread exists without a second read.
-        limit: after === undefined ? limit + 1 : limit,
-      });
-      const head = Number(rows[0]?.head ?? 0);
-      const listed = rows.filter((row) => row.view != null);
-      const extra = after === undefined && listed.length > limit;
-      const page = extra ? listed.slice(1) : listed;
-      const oldest = page[0];
-      const older = extra && oldest ? { active: Number(oldest.active), root: Number(oldest.id) } : null;
-      const threads = page.map((row) => ({
-        message: JSON.parse(String(row.view)) as Message,
-        replies: Number(row.replies),
-        last: row.last_view == null ? null : (JSON.parse(String(row.last_view)) as Message),
-      }));
-      return { threads, head, older };
-    },
+    listThreads: (...args) => listThreads(db, dialect, scope, ...args),
     async thread(id, { after, limit } = {}) {
       const statement = after === undefined ? threadStatements.thread : threadStatements.threadAfter;
       const [root, ...replies] = await query(db, dialect, statement, {

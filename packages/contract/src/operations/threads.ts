@@ -43,13 +43,19 @@ export const listThreads = defineOperation({
   name: "listThreads",
   operationId: "threads",
   summary:
-    "List a channel's, or a subtree's (`dev/`), latest threads by activity, oldest first, with reply counts and latest replies.",
+    "List the latest threads by activity, oldest first, across readable channels or within a channel or subtree.",
   route: { method: "GET", path: "/threads" },
   scope: "board",
   input: {
     query: Type.Object(
       {
-        channel: ChannelFilter,
+        channel: Type.Optional(ChannelFilter),
+        re: Type.Optional(
+          Ref("message", { description: "A root ID matches its whole thread. A reply ID matches only that reply." }),
+        ),
+        from: Type.Optional(
+          Type.String({ pattern: "^[^\\u0000]+$", description: "Matching message source, such as board." }),
+        ),
         ...messageFilters,
         after: Type.Optional(
           Type.String({
@@ -87,7 +93,7 @@ export const listThreads = defineOperation({
       }),
     ),
   }),
-  errors: ["invalid_request", "invalid_cursor"],
+  errors: ["invalid_request", "invalid_cursor", "message_not_found"],
   access: { permission: "read", channel: "fromInput" },
   effects: { readOnly: true, idempotent: true, emits: [] },
   cli: false,

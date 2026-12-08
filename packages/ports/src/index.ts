@@ -35,6 +35,7 @@ export type {
   BoardWriter,
   ChannelMessagesQuery,
   ChannelsQuery,
+  ThreadPosition,
   ConnectionRecord,
   CreateOrgRecord,
   DatabaseDump,

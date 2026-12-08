@@ -6,7 +6,17 @@ import { closest } from "./utility/suggest.ts";
 
 /** A decimal argument names a message, as upstream's `read` takes it; anything else names a channel. */
 const MESSAGE_ID = /^\d+$/;
-const OPTIONS = new Set(["--label", "--by", "--mentions", "--text", "--after", "--before", "--limit"]);
+const OPTIONS = new Set([
+  "--label",
+  "--by",
+  "--mentions",
+  "--text",
+  "--after",
+  "--before",
+  "--limit",
+  "--from",
+  "--re",
+]);
 
 /** The thread of message `id`: the message, then each reply indented under it. */
 async function readThread(
@@ -38,7 +48,7 @@ type ChannelInput = Parameters<CommandContext["client"]["listThreads"]>[0];
 
 /** Keep the channel, filters and limit in the next read. */
 function channelReadCommand(
-  { channel, label = [], by, mentions, text, limit }: ChannelInput,
+  { channel, label = [], by, mentions, text, from, re, limit }: ChannelInput,
   { profile, urlOverride }: CommandContext,
   boundary: "--before" | "--after",
   cursor: string,
@@ -55,11 +65,13 @@ function channelReadCommand(
     ...as,
     ...board,
     "read",
-    channel,
+    ...(channel === undefined ? [] : [channel]),
     ...labels,
     ...author,
     ...mentioned,
     ...search,
+    ...(from === undefined ? [] : ["--from", from]),
+    ...(re === undefined ? [] : ["--re", re]),
     boundary,
     cursor,
     ...pageSize,
@@ -97,7 +109,7 @@ async function channelExists(client: CommandContext["client"], target: string): 
 async function readChannel(ctx: CommandContext, input: ChannelInput): Promise<void> {
   const page = await ctx.client.listThreads(input);
   if (ctx.json) return ctx.output.out(JSON.stringify(page, null, 2));
-  if (page.threads.length === 0 && !(await channelExists(ctx.client, input.channel))) {
+  if (input.channel !== undefined && page.threads.length === 0 && !(await channelExists(ctx.client, input.channel))) {
     const directory = await ctx.client.listChannels({ limit: 500 }).catch(() => undefined);
     const match = closest(input.channel.replace(/\/$/, ""), directory?.channels.map(({ path }) => path) ?? []);
     const suggestion = match ? `. Did you mean ${match}?` : "";
@@ -136,6 +148,8 @@ export const readCommand: Command = {
     let by: string | undefined;
     let mentions: string | undefined;
     let text: string | undefined;
+    let from: string | undefined;
+    let re: string | undefined;
     let after: string | undefined;
     let before: string | undefined;
     let limit: number | undefined;
@@ -151,6 +165,8 @@ export const readCommand: Command = {
         else if (word === "--by") by = value;
         else if (word === "--mentions") mentions = value;
         else if (word === "--text") text = value;
+        else if (word === "--from") from = value;
+        else if (word === "--re") re = value;
         else if (word === "--after") after = value;
         else if (word === "--before") before = value;
         else if (/^[1-9]\d{0,2}$/.test(value) && Number(value) <= 500) limit = Number(value);
@@ -161,17 +177,24 @@ export const readCommand: Command = {
       }
     }
     const [target] = positional;
-    if (target === undefined || positional.length !== 1) throw new Misuse("expected one channel or message ID");
-    if (MESSAGE_ID.test(target)) {
-      if (by !== undefined || mentions !== undefined || text !== undefined || before !== undefined) {
-        throw new Misuse("--by, --mentions, --text and --before require a channel");
+    if (positional.length > 1) throw new Misuse("expected one channel or message ID");
+    if (target !== undefined && MESSAGE_ID.test(target)) {
+      if (
+        by !== undefined ||
+        mentions !== undefined ||
+        text !== undefined ||
+        before !== undefined ||
+        from !== undefined ||
+        re !== undefined
+      ) {
+        throw new Misuse("--by, --mentions, --text, --before, --from and --re are only for thread listings");
       }
       if (labels.some((label) => !/^[a-z0-9][a-z0-9_.-]*(=.*)?$/.test(label))) {
         throw new Misuse("--label takes a key or key=value");
       }
       await readThread(ctx, { id: target, after, limit }, labels);
     } else {
-      await readChannel(ctx, { channel: target, label: labels, by, mentions, text, before, after, limit });
+      await readChannel(ctx, { channel: target, label: labels, by, mentions, text, from, re, before, after, limit });
     }
     return 0;
   },

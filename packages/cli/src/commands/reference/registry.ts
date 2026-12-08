@@ -74,7 +74,7 @@ export const handwrittenCommands: readonly (RegisteredCommand | StandaloneComman
     import("../rotate.ts").then((m) => m.rotateConnectionCommand),
   ),
   board(
-    "ob read <channel> [--label <key[=value]>]... [--by <handle>] [--mentions <handle>] [--text <text>] [--before <older> | --after <cursor>] [--limit <limit>] | ob read <id> [--label <key[=value]>]... [--after <id>] [--limit <limit>]",
+    "ob read [<channel>] [--from <source>] [--re <id>] [--label <key[=value]>]... [--by <handle>] [--mentions <handle>] [--text <text>] [--before <older> | --after <cursor>] [--limit <limit>] | ob read <id> [--label <key[=value]>]... [--after <id>] [--limit <limit>]",
     () => import("../read.ts").then((m) => m.readCommand),
   ),
   board("ob messages <channel> [--after <cursor>] [--limit <limit>]", () =>
