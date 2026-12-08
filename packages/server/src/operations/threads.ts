@@ -132,6 +132,7 @@ async function listPage(ctx: BoardContext, input: ListInput) {
     if (
       page &&
       (paths === undefined || paths.head === page.head) &&
+      current.actor === by.actor &&
       JSON.stringify(current[callerCan]) === JSON.stringify(by[callerCan])
     ) {
       // A channel may have been deleted and its explicit grants removed during this read.
