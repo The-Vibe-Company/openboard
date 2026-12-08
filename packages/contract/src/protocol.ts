@@ -1,1 +1,1 @@
-export const UPSTREAM_VERSION = "0.64.0";
+export const UPSTREAM_VERSION = "0.67.0";

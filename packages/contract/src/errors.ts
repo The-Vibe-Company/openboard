@@ -114,6 +114,7 @@ const CODES = {
     "no_wake_by_url",
     "no_grants",
     "no_managed_sync",
+    "no_inbox",
   ],
   502: ["no_client", "list_failed", "unreachable", "remote_error"],
   503: ["unavailable"],
