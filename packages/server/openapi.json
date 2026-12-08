@@ -618,9 +618,15 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": true,
                 "type": "object",
-                "properties": {}
+                "properties": {
+                  "id": {
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "x-ref": "message",
+                    "type": "string"
+                  }
+                }
               }
             }
           }
@@ -719,10 +725,84 @@
       "get": {
         "operationId": "listInboxItems",
         "summary": "List items in the caller's inbox. This board returns 501.",
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "unread",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "read",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "snoozed",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "label",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
         "x-query-schema": {
-          "additionalProperties": true,
           "type": "object",
-          "properties": {}
+          "properties": {
+            "before": {
+              "type": "string"
+            },
+            "limit": {
+              "type": "integer"
+            },
+            "unread": {
+              "type": "boolean"
+            },
+            "read": {
+              "type": "boolean"
+            },
+            "snoozed": {
+              "type": "boolean"
+            },
+            "label": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
         },
         "responses": {
           "200": {
@@ -21288,9 +21368,18 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": true,
                 "type": "object",
-                "properties": {}
+                "properties": {
+                  "channel": {
+                    "type": "string"
+                  },
+                  "thread": {
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "x-ref": "thread",
+                    "type": "string"
+                  }
+                }
               }
             }
           }
@@ -24138,10 +24227,34 @@
       "get": {
         "operationId": "listInboxEvents",
         "summary": "Read changes to the caller's inbox. This board returns 501.",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "wait",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
         "x-query-schema": {
-          "additionalProperties": true,
           "type": "object",
-          "properties": {}
+          "properties": {
+            "after": {
+              "type": "string"
+            },
+            "wait": {
+              "type": "number"
+            }
+          }
         },
         "responses": {
           "200": {
@@ -24239,10 +24352,34 @@
       "get": {
         "operationId": "listInboxFollows",
         "summary": "List what the caller follows in their inbox. This board returns 501.",
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
         "x-query-schema": {
-          "additionalProperties": true,
           "type": "object",
-          "properties": {}
+          "properties": {
+            "before": {
+              "type": "string"
+            },
+            "limit": {
+              "type": "integer"
+            }
+          }
         },
         "responses": {
           "200": {
@@ -54716,9 +54853,18 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": true,
                 "type": "object",
-                "properties": {}
+                "properties": {
+                  "id": {
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "x-ref": "message",
+                    "type": "string"
+                  },
+                  "unread": {
+                    "type": "boolean"
+                  }
+                }
               }
             }
           }
@@ -59329,9 +59475,15 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": true,
                 "type": "object",
-                "properties": {}
+                "properties": {
+                  "id": {
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "x-ref": "message",
+                    "type": "string"
+                  }
+                }
               }
             }
           }
@@ -62719,9 +62871,25 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": true,
                 "type": "object",
-                "properties": {}
+                "properties": {
+                  "id": {
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "x-ref": "message",
+                    "type": "string"
+                  },
+                  "until": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
               }
             }
           }
@@ -63091,9 +63259,18 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": true,
                 "type": "object",
-                "properties": {}
+                "properties": {
+                  "channel": {
+                    "type": "string"
+                  },
+                  "thread": {
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "x-ref": "thread",
+                    "type": "string"
+                  }
+                }
               }
             }
           }
