@@ -404,6 +404,7 @@ test("board-wide pages count only readable threads and keep their activity order
   const first = await postForListing({ channel: "dev", text: "first" });
   await postForListing({ channel: "hidden", text: "hidden before both visible activities" });
   const second = await postForListing({ channel: "ops", text: "second" });
+  expect((await call(app, "POST", "/x/channels/archive", { path: "ops" })).status).toBe(200);
   const activity = await postForListing({ re: first, text: "reply to @local-test" });
   const newest = await postForListing({ channel: "hidden", text: "hidden latest" });
   const can = "dev=read;ops=read";

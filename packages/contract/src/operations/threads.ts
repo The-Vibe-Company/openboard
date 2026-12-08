@@ -93,7 +93,7 @@ export const listThreads = defineOperation({
       }),
     ),
   }),
-  errors: ["invalid_request", "invalid_cursor", "message_not_found"],
+  errors: ["invalid_request", "invalid_cursor", "message_not_found", "unavailable"],
   access: { permission: "read", channel: "fromInput" },
   effects: { readOnly: true, idempotent: true, emits: [] },
   cli: false,

@@ -1,8 +1,9 @@
-import { BoardError, type Message } from "@openboard/contract";
+import type { Message } from "@openboard/contract";
 import type { BoardScope, BoardView } from "@openboard/ports";
 import type { Db, Dialect } from "../db.ts";
 import { type Fragment, query, type Statement, sql } from "../sql.ts";
 import { mentionedActorBucket, position, searchBucket } from "./messages/search-terms.ts";
+import { readThread, threadPageStatements } from "./threads/page.ts";
 
 const filterRows: Fragment = {
   fragment: ({ name }) => (name === "sqlite" ? "json_each(filters.data)" : "jsonb_array_elements(filters.data::jsonb)"),
@@ -19,32 +20,18 @@ const filterValues: Fragment = {
     name === "sqlite" ? "json_each(filter.value -> 1)" : "jsonb_array_elements_text(filter.value -> 1)",
 };
 
-function threadPage(order: "ASC" | "DESC") {
-  const direction: Fragment = { fragment: () => order };
-  return sql`WITH root AS (
-      SELECT root.board_id, root.id, root.view,
-        (SELECT head FROM boards WHERE org_id = ${"orgId"} AND id = ${"boardId"}) AS head,
-        (CAST(${"after"} AS BIGINT) IS NULL OR EXISTS (
-          SELECT 1 FROM messages AS anchor WHERE anchor.board_id = ${"boardId"} AND anchor.id = ${"after"}
-            AND COALESCE(anchor.re, anchor.id) = root.id
-        )) AS valid_after
-      FROM messages AS target JOIN messages AS root ON root.board_id = target.board_id
-        AND root.id = COALESCE(target.re, target.id)
-      WHERE target.board_id = ${"boardId"} AND target.id = ${"id"}
-    ), page AS (
-      SELECT board_id, id, view FROM messages WHERE board_id = ${"boardId"}
-        AND re = (SELECT id FROM root WHERE board_id = ${"boardId"} AND valid_after)
-        AND id > COALESCE(CAST(${"after"} AS BIGINT), 0)
-      ORDER BY id ${direction} LIMIT COALESCE(CAST(${"limit"} AS BIGINT), 9223372036854775807)
-    )
-    SELECT id, view, valid_after, head FROM root WHERE board_id = ${"boardId"}
-    UNION ALL SELECT id, view, NULL, NULL FROM page WHERE board_id = ${"boardId"}
-    ORDER BY id`;
-}
-
 /** Where a thread list names its channels; `splice` puts one of the predicates below in its place. */
 const CHANNELS: Fragment = { fragment: () => "" };
 const oneChannel = sql`AND root.channel = ${"channel"}`;
+const readablePaths: Fragment = {
+  fragment: ({ name }) =>
+    name === "sqlite" ? "json_each(allowed.data)" : "jsonb_array_elements_text(allowed.data::jsonb)",
+};
+const readableChannels = sql`AND (CAST(${"readableChannels"} AS TEXT) IS NULL OR root.channel IN (
+  SELECT c.path FROM (SELECT CAST(${"readableChannels"} AS TEXT) AS data) AS allowed
+    CROSS JOIN ${readablePaths} AS paths JOIN channels AS c ON c.path = paths.value
+    WHERE c.board_id = ${"boardId"} AND c.org_id = ${"orgId"}
+))`;
 const ROOTS: Fragment = { fragment: () => "" };
 const allRoots = sql`messages`;
 const subtreeRoots = sql`(
@@ -113,7 +100,6 @@ const hitSource: Fragment = {
 };
 
 const hitMatch = sql`
-  AND (CAST(${"reply"} AS BIGINT) IS NULL OR hit.id = ${"reply"})
   AND (CAST(${"from"} AS TEXT) IS NULL OR COALESCE(${hitSource}, 'board') = ${"from"})
   AND (CAST(${"authorActor"} AS TEXT) IS NULL OR hit.actor = ${"authorActor"})
   AND (CAST(${"authorQuery"} AS TEXT) IS NULL OR EXISTS (
@@ -162,18 +148,43 @@ function termRootProbe(name: "mention_postings" | "label_postings") {
 const MENTION_ROOTS: Fragment = { fragment: () => "" };
 const LABEL_ROOTS: Fragment = { fragment: () => "" };
 
-// Independent branches let each correlated lookup use both columns of its respective index.
-const filterProbes = sql`AND (CAST(${"mentionId"} AS TEXT) IS NULL OR ${MENTION_ROOTS})
-  AND (CAST(${"labelKey"} AS TEXT) IS NULL OR ${LABEL_ROOTS})
-  AND EXISTS (
-  SELECT 1 FROM messages AS hit WHERE hit.board_id = ${"boardId"} AND hit.id = root.id ${HIT_MATCH}
+const ROOT_HIT: Fragment = { fragment: () => "" };
+const REPLY_HIT: Fragment = { fragment: () => "" };
+const LIVE_OR_AUTHORED: Fragment = { fragment: () => "" };
+const ANY_HIT: Fragment = { fragment: () => "" };
+
+// The root and reply branches can seek independently into their respective indexes.
+const messageHits = sql`AND EXISTS (
+  SELECT 1 FROM messages AS hit WHERE hit.board_id = ${"boardId"} AND hit.id = root.id ${ROOT_HIT} ${HIT_MATCH}
   UNION ALL
   SELECT 1 FROM messages AS hit ${replyIndex} WHERE hit.board_id = ${"boardId"} AND hit.re = root.id
-    AND (hit.deleted = 0 OR CAST(${"reply"} AS BIGINT) IS NOT NULL OR CAST(${"authorQuery"} AS TEXT) IS NOT NULL OR CAST(${"authorActor"} AS TEXT) IS NOT NULL)
-    ${HIT_MATCH}
+    ${REPLY_HIT} ${HIT_MATCH}
 )`;
-const sameHit = splice(splice(filterProbes, HIT_MATCH, hitMatch), HIT_MATCH, hitMatch);
-const withMentionRoots = splice(sameHit, MENTION_ROOTS, termRootProbe("mention_postings"));
+const sameHit = splice(splice(messageHits, HIT_MATCH, hitMatch), HIT_MATCH, hitMatch);
+const liveOrAuthored = sql`hit.deleted = 0 OR CAST(${"authorQuery"} AS TEXT) IS NOT NULL OR CAST(${"authorActor"} AS TEXT) IS NOT NULL`;
+const anyHit = splice(
+  splice(sameHit, ROOT_HIT, empty),
+  REPLY_HIT,
+  splice(sql`AND (${LIVE_OR_AUTHORED})`, LIVE_OR_AUTHORED, liveOrAuthored),
+);
+const referenceHit = splice(
+  splice(sameHit, ROOT_HIT, sql`AND CAST(${"reply"} AS BIGINT) IS NULL`),
+  REPLY_HIT,
+  splice(
+    sql`AND hit.id BETWEEN COALESCE(CAST(${"reply"} AS BIGINT), 0)
+      AND COALESCE(CAST(${"reply"} AS BIGINT), 9223372036854775807)
+      AND (CAST(${"reply"} AS BIGINT) IS NOT NULL OR ${LIVE_OR_AUTHORED})`,
+    LIVE_OR_AUTHORED,
+    liveOrAuthored,
+  ),
+);
+const probes = splice(
+  sql`AND (CAST(${"mentionId"} AS TEXT) IS NULL OR ${MENTION_ROOTS})
+    AND (CAST(${"labelKey"} AS TEXT) IS NULL OR ${LABEL_ROOTS}) ${ANY_HIT}`,
+  ANY_HIT,
+  anyHit,
+);
+const withMentionRoots = splice(probes, MENTION_ROOTS, termRootProbe("mention_postings"));
 const filterMatch = splice(withMentionRoots, LABEL_ROOTS, termRootProbe("label_postings"));
 
 // Search live text with the partial trigram index before checking the other predicates on each hit.
@@ -188,8 +199,8 @@ const liveTextRoots = sql`AND (
 )`;
 const TEXT_CTES: Fragment = { fragment: () => "" };
 const TEXT_ROOTS: Fragment = { fragment: () => "" };
-const ROOT_MATCH: Fragment = { fragment: () => "" };
-const matchRoot = sql`AND (CAST(${"root"} AS BIGINT) IS NULL OR root.id = ${"root"})`;
+const referencedRoot = sql`AND root.id = ${"root"}
+  AND (CAST(${"channel"} AS TEXT) IS NULL OR root.channel = ${"channel"} OR root.channel LIKE ${"under"} ESCAPE '\\')`;
 
 /**
  * A channel's threads by activity between two bounds: the latest of them (`DESC`), or the first (`ASC`). A subtree's
@@ -197,7 +208,7 @@ const matchRoot = sql`AND (CAST(${"root"} AS BIGINT) IS NULL OR root.id = ${"roo
  */
 function threadList(
   order: "ASC" | "DESC",
-  channels: "one" | "subtree" | "board",
+  channels: "one" | "subtree" | "board" | "reference",
   filtered = false,
   searchText = false,
 ) {
@@ -210,7 +221,7 @@ function threadList(
       WHERE root.board_id = ${"boardId"} AND root.re IS NULL ${CHANNELS}
         AND (root.active, root.id) < (CAST(${"beforeActive"} AS BIGINT), CAST(${"beforeRoot"} AS BIGINT))
         AND root.active > CAST(${"after"} AS BIGINT)
-        ${ROOT_MATCH} ${TEXT_ROOTS} ${FILTER_MATCH}
+        ${TEXT_ROOTS} ${FILTER_MATCH}
       ORDER BY root.active ${direction}, root.id ${direction} LIMIT CAST(${"limit"} AS BIGINT)
     )
     SELECT boards.head, recent.active, recent.id, recent.view, recent.replies, reply.view AS last_view
@@ -219,12 +230,18 @@ function threadList(
     WHERE boards.id = ${"boardId"} AND boards.org_id = ${"orgId"}
     ORDER BY recent.active, recent.id`;
   const roots = splice(list, ROOTS, channels === "subtree" ? subtreeRoots : allRoots);
-  const byChannel = splice(roots, CHANNELS, channels === "one" ? oneChannel : empty);
+  const channelMatch = {
+    one: oneChannel,
+    reference: referencedRoot,
+    board: readableChannels,
+    subtree: empty,
+  }[channels];
+  const byChannel = splice(roots, CHANNELS, channelMatch);
   const withCtes = splice(byChannel, FILTER_CTES, filtered ? filterCtes : empty);
   const withTextCtes = splice(withCtes, TEXT_CTES, searchText ? textCtes : empty);
   const withText = splice(withTextCtes, TEXT_ROOTS, searchText ? liveTextRoots : empty);
-  const byRoot = splice(withText, ROOT_MATCH, filtered ? matchRoot : empty);
-  return splice(byRoot, FILTER_MATCH, filtered ? filterMatch : empty);
+  const hits = channels === "reference" ? referenceHit : filterMatch;
+  return splice(withText, FILTER_MATCH, filtered ? hits : empty);
 }
 
 export const threadStatements = {
@@ -246,8 +263,9 @@ export const threadStatements = {
   listFilteredBoardThreadsAfter: threadList("ASC", "board", true),
   listTextBoardThreads: threadList("DESC", "board", true, true),
   listTextBoardThreadsAfter: threadList("ASC", "board", true, true),
-  thread: threadPage("DESC"),
-  threadAfter: threadPage("ASC"),
+  // A reference can return at most one thread, so the same statement serves both directions.
+  listReferencedThread: threadList("ASC", "reference", true),
+  ...threadPageStatements,
 };
 
 /** The latest threads, then those after a cursor: of one channel, and of a subtree. */
@@ -276,17 +294,14 @@ async function listThreads(
   db: Db,
   dialect: Dialect,
   scope: BoardScope,
-  ...[channel, labels = [], { author, before, after, limit = 50, mentions, text, under, from, re } = {}]: Parameters<
-    BoardView["listThreads"]
-  >
+  ...[
+    channel,
+    labels = [],
+    { author, before, after, limit = 50, mentions, text, under, from, re, readableChannels } = {},
+  ]: Parameters<BoardView["listThreads"]>
 ) {
   const filtered =
-    labels.length > 0 ||
-    text !== undefined ||
-    author !== undefined ||
-    mentions !== undefined ||
-    from !== undefined ||
-    re !== undefined;
+    labels.length > 0 || text !== undefined || author !== undefined || mentions !== undefined || from !== undefined;
   // Only add a trigram probe for patterns with an interior trigram. The other path also handles tombstones.
   const searchText = dialect.name === "postgres" && text !== undefined && /[\p{L}\p{N}]{3}/u.test(text);
   const channelLists = searchText ? textChannelLists : filtered ? filteredChannelLists : oneChannelLists;
@@ -297,7 +312,7 @@ async function listThreads(
       : under === undefined
         ? channelLists
         : subtreeChannelLists;
-  const statement = lists[after === undefined ? 0 : 1];
+  const statement = re ? threadStatements.listReferencedThread : lists[after === undefined ? 0 : 1];
   const authorQuery = author && "query" in author ? author.query : null;
   const labelSeed =
     labels.find(([, values]) => values?.length === 1) ?? labels.find(([, values]) => !values) ?? labels[0];
@@ -311,6 +326,7 @@ async function listThreads(
     boardId: scope.boardId,
     orgId: scope.orgId,
     channel: channel ?? null,
+    readableChannels: readableChannels === undefined ? null : JSON.stringify(readableChannels),
     from: from ?? null,
     root: re?.root ?? null,
     reply: re?.reply ?? null,
@@ -345,26 +361,6 @@ async function listThreads(
 export function threadReads(db: Db, dialect: Dialect, scope: BoardScope): Pick<BoardView, "thread" | "listThreads"> {
   return {
     listThreads: (...args) => listThreads(db, dialect, scope, ...args),
-    async thread(id, { after, limit } = {}) {
-      const statement = after === undefined ? threadStatements.thread : threadStatements.threadAfter;
-      const [root, ...replies] = await query(db, dialect, statement, {
-        boardId: scope.boardId,
-        orgId: scope.orgId,
-        id,
-        after: after ?? null,
-        limit: limit ?? null,
-      });
-      if (!root) return null;
-      if (!root.valid_after) {
-        throw new BoardError("invalid_request", "after: that ID isn't a message of this thread", {
-          hint: "Pass the thread root ID or a reply ID from this thread (not the board-wide cursor).",
-        });
-      }
-      return {
-        cursor: String(root.head),
-        message: JSON.parse(String(root.view)) as Message,
-        replies: replies.map(({ view }) => JSON.parse(String(view)) as Message),
-      };
-    },
+    thread: (...args) => readThread(db, dialect, scope, ...args),
   };
 }

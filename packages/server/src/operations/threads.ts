@@ -8,8 +8,7 @@ import {
   parseId,
   textPattern,
 } from "@openboard/core";
-import type { BoardView, ThreadPosition } from "@openboard/ports";
-import { canListMentionActors, canReadChannel, keepInsideCan, withoutMentionDetails } from "../auth/access.ts";
+import { canListMentionActors, canReadChannel, unrestrictedLocalOwner, withoutMentionDetails } from "../auth/access.ts";
 import { callerCan } from "../deps.ts";
 import { checkDiscoveryRead } from "./channels.ts";
 import type { BoardContext, Handler } from "./index.ts";
@@ -41,50 +40,26 @@ function parseOlder(text: string): { active: number; root: number } | null {
 }
 
 type ListInput = Parameters<Handler<typeof listThreads>>[1];
-type PageReader = (page: {
-  before?: ThreadPosition;
-  after?: number;
-  limit: number;
-}) => ReturnType<BoardView["listThreads"]>;
-
-function position({ message, last }: Awaited<ReturnType<PageReader>>["threads"][number]): ThreadPosition {
-  return { active: Number((last ?? message).id), root: Number(message.id) };
-}
-
-async function scanReadable(
-  ctx: BoardContext,
-  by: BoardContext["by"],
-  read: PageReader,
-  bounds: { before?: ThreadPosition; after?: number; limit: number },
-) {
-  const { limit } = bounds;
-  const forward = bounds.after !== undefined;
-  const wanted = forward ? limit : limit + 1;
-  const visible: Awaited<ReturnType<PageReader>>["threads"] = [];
-  let page = bounds;
+/** Resolve readable paths at one board head before applying the thread limit in SQL. */
+async function readablePaths(ctx: BoardContext, by: BoardContext["by"]) {
+  const limit = 500;
+  const channels: string[] = [];
+  let after: string | undefined;
   let head: number | undefined;
   while (true) {
     checkDiscoveryRead(ctx);
-    const fetched = await read(page);
-    if (head !== undefined && fetched.head !== head) return undefined;
-    head = fetched.head;
-    const readable = fetched.threads.filter(({ message }) => canReadChannel(by, message.channel));
-    visible.push(...(forward ? readable : readable.reverse()));
-    const last = fetched.threads.at(-1);
-    if (visible.length >= wanted || !last || (forward ? fetched.threads.length < page.limit : !fetched.older)) {
-      const threads = visible.slice(0, limit);
-      if (!forward) threads.reverse();
-      const first = threads[0];
-      return { threads, head, older: first && visible.length > limit ? position(first) : null };
+    const page = await ctx.board.listChannels({ after, archived: "include", limit });
+    if (head !== undefined && page.head !== head) return undefined;
+    head = page.head;
+    for (const { path } of page.channels) {
+      if (canReadChannel(by, path)) channels.push(path);
     }
-    const batch = Math.max(100, wanted - visible.length);
-    page = forward
-      ? { after: position(last).active, limit: batch }
-      : { before: fetched.older ?? undefined, limit: batch };
+    after = page.channels.at(-1)?.path;
+    if (page.channels.length < limit || after === undefined) return { channels, head };
   }
 }
 
-async function resolveThreadFilter({ board, by }: BoardContext, re: string | undefined) {
+async function resolveThreadFilter(board: BoardContext["board"], by: BoardContext["by"], re: string | undefined) {
   if (re === undefined) return undefined;
   const id = parseId(re);
   const target = id === null ? null : await board.thread(id, { limit: 0 });
@@ -130,26 +105,37 @@ async function listPage(ctx: BoardContext, input: ListInput) {
   let by = ctx.by;
   const bounds = { before, after, limit };
   for (let attempt = 0; attempt < 5; attempt++) {
-    const re = await resolveThreadFilter({ ...ctx, by }, input.re);
+    const re = await resolveThreadFilter(ctx.board, by, input.re);
     const everywhere = canListMentionActors(by);
-    const read: PageReader = (page) =>
-      ctx.board.listThreads(channels?.channel, labels, {
-        ...page,
-        author: input.by === "me" ? { actor: by.actor } : input.by === undefined ? undefined : { query: input.by },
-        mentions: input.mentions === undefined ? undefined : mentionFilter(input.mentions, by.actor, everywhere),
-        text: text === undefined ? undefined : textPattern(text),
-        under: channels?.under,
-        from: input.from,
-        re,
-      });
-    if (channels || re || everywhere) return { page: await read(bounds), by, before, after };
-    const page = await scanReadable(ctx, by, read, bounds);
+    const restricted = channels === undefined && re === undefined && !everywhere;
+    const paths = restricted ? await readablePaths(ctx, by) : undefined;
     checkDiscoveryRead(ctx);
+    const page =
+      restricted && paths === undefined
+        ? undefined
+        : await ctx.board.listThreads(channels?.channel, labels, {
+            ...bounds,
+            readableChannels: paths?.channels,
+            author: input.by === "me" ? { actor: by.actor } : input.by === undefined ? undefined : { query: input.by },
+            mentions: input.mentions === undefined ? undefined : mentionFilter(input.mentions, by.actor, everywhere),
+            text: text === undefined ? undefined : textPattern(text),
+            under: channels?.under,
+            from: input.from,
+            re,
+          });
+    checkDiscoveryRead(ctx);
+    if (unrestrictedLocalOwner(by) && page) return { page, by, before, after };
     const current = await ctx.reauthorize();
-    if (page && JSON.stringify(current[callerCan]) === JSON.stringify(by[callerCan])) {
-      return { page, by: current, before, after };
+    if (
+      page &&
+      (paths === undefined || paths.head === page.head) &&
+      JSON.stringify(current[callerCan]) === JSON.stringify(by[callerCan])
+    ) {
+      // A channel may have been deleted and its explicit grants removed during this read.
+      const { head } = await ctx.board.listChannels({ limit: 1 });
+      checkDiscoveryRead(ctx);
+      if (head === page.head) return { page, by: current, before, after };
     }
-    await keepInsideCan(listThreads, input, current, ctx.board);
     by = current;
   }
   throw new BoardError("unavailable", "thread discovery could not obtain a stable snapshot");

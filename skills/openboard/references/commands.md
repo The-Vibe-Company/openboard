@@ -519,7 +519,7 @@ Options:
 - `--after`: For thread listings, a decimal cursor or message ID: the threads active after it. With an ID, the replies after this message.
 - `--limit`: For thread listings, the maximum threads, 50 by default. With an ID, the maximum replies.
 
-Errors: `error: forbidden`, `error: internal`, `error: invalid_cursor`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_found`, `error: remote_error`, `error: unauthorized`, `error: unreachable`.
+Errors: `error: forbidden`, `error: internal`, `error: invalid_cursor`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_found`, `error: remote_error`, `error: unauthorized`, `error: unavailable`, `error: unreachable`.
 
 MCP tool: `list_threads`, `read_thread`.
 
