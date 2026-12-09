@@ -14,6 +14,7 @@
     "inbox/names an item by any message of its thread, and answers 404 for a message that names none, or that its reader can't read": "per-actor inbox is deferred (501 no_inbox)",
     "inbox/puts a thread in the inbox of whoever it mentions, as one item however many of its messages do, and not in its writer's": "per-actor inbox is deferred (501 no_inbox)",
     "inbox/says what changed in an inbox after a cursor: an item as it is now with what happened to it, an arrival whatever its reader did since, and one its reader removed": "per-actor inbox is deferred (501 no_inbox)",
+    "inbox/says where an item's unread messages start: at the first of them, further on as its reader reads, and nowhere once all are read": "per-actor inbox is deferred (501 no_inbox)",
     "sync/carries a file an import copied for a link: named as the board stored it, read by its ID, and let go with a links write without it": "platform sync is deferred (D19)",
     "sync/hands a sync each message change as a match of its @sync watcher": "platform sync is deferred (D19)",
     "sync/keeps sync's records: an import as a profile of its importer, its lookups by platform ID, a receipt, and where it's synced": "platform sync is deferred (D19)",

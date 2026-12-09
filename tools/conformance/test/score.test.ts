@@ -72,9 +72,9 @@ test.each(["skipped", "passed", "failed", "missing"] as const)("reports an expec
   ).toEqual([{ name, reason, status }]);
 });
 
-test.each(["local", "hosted"] as const)("accounts for all 115 pinned checks exactly once in %s", async (mode) => {
+test.each(["local", "hosted"] as const)("accounts for all 116 pinned checks exactly once in %s", async (mode) => {
   const score = (await Bun.file(new URL("../score.json", import.meta.url)).json()) as Score;
   const names = [...score[mode], ...Object.keys(score.expectedSkips)];
-  expect(names).toHaveLength(115);
+  expect(names).toHaveLength(116);
   expect(new Set(names).size).toBe(names.length);
 });
