@@ -87,6 +87,7 @@
 }
 
 .composer-attachment-chip {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: calc(1.5 * var(--space));
@@ -97,6 +98,29 @@
   background: var(--surface);
   font-family: var(--font-mono);
   font-size: var(--type-small);
+}
+
+.composer-attachment-chip[data-uploading="true"] {
+  color: var(--muted);
+}
+
+.composer-attachment-chip[data-uploading="true"]::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-end: 0;
+  inline-size: var(--upload-progress, 0%);
+  block-size: 2px;
+  border-end-start-radius: calc(var(--radius-control) - var(--stroke));
+  background: var(--accent);
+  pointer-events: none;
+  transition: inline-size 120ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-attachment-chip[data-uploading="true"]::after {
+    transition: none;
+  }
 }
 
 .composer-attachment-chip span {
