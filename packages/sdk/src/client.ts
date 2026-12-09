@@ -15,12 +15,11 @@ import { readCache } from "./cache.ts";
 import { BoardError, ResponseError } from "./errors.ts";
 import { addFacades } from "./facades.ts";
 import { canReplay, isTransient, type RetryDeps, retryDelayMs, sleep } from "./retry.ts";
+import { type UploadBytes, type UploadOptions, uploadWithXhr, waitForUpload } from "./upload.ts";
 import { boardRoot, checkWebPagePrefix, mediaTypeOf, startsWithHtml, WebPageError } from "./web-page.ts";
 
 type Contracted = (typeof operations)[number];
 
-type UploadBytes = Uint8Array<ArrayBuffer> | ArrayBuffer | Blob;
-type UploadOptions = { readonly name: string; readonly type?: string };
 type PostInput = InputOf<typeof postMessage> & ({ text: string } | { attachments: [string, ...string[]] });
 export type CallOptions = { readonly signal?: AbortSignal; readonly retry?: false };
 type SignedCallOptions = CallOptions & {
@@ -269,13 +268,24 @@ export function createClient({ url, token, csrf, profile, fetch: fetcher, retry 
     if ("binary" in operation.input)
       return [
         operation.name,
-        async (bytes: UploadBytes, request: UploadOptions & CallOptions) => {
-          const response = await reach(
-            send,
-            requestOf(operation, {}, options, request.signal, undefined, { bytes, ...request }),
-          );
-          return ((await answerOf(response, root, undefined, options.retry?.now)) as { attachment: Attachment })
-            .attachment;
+        async (bytes: UploadBytes, upload: UploadOptions & CallOptions) => {
+          const { signal, onProgress } = upload;
+          signal?.throwIfAborted();
+          // Follow the caller's signal privately so its listeners cannot suppress cancellation.
+          const source = signal && typeof AbortSignal.any === "function" ? AbortSignal.any([signal]) : signal;
+          const request = requestOf(operation, {}, options, source, undefined, { bytes, ...upload });
+          const requestSignal = signal && request.signal;
+          const total = bytes instanceof Blob ? bytes.size : bytes.byteLength;
+          const { attachment } = await waitForUpload(requestSignal, async () => {
+            const response =
+              onProgress && !fetcher && typeof XMLHttpRequest !== "undefined"
+                ? await uploadWithXhr(request, bytes, total, onProgress, requestSignal)
+                : await reach(send, request);
+            return (await answerOf(response, root, undefined, options.retry?.now)) as { attachment: Attachment };
+          });
+          signal?.throwIfAborted();
+          onProgress?.({ loaded: total, total });
+          return attachment;
         },
       ];
     if (operation.responseType === "application/octet-stream")
