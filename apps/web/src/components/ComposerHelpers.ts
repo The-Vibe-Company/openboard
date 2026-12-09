@@ -4,12 +4,21 @@ import type { ChangeEvent, ClipboardEvent, DragEvent, KeyboardEvent, RefObject }
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { channelsQuery } from "../api/board.ts";
-import { browserClient } from "../api/client.ts";
+import { browserUploadClient } from "../api/client.ts";
+import {
+  abortAllUploads,
+  abortUpload,
+  type ComposerAttachment,
+  hasUploadingAttachments,
+  readyAttachments,
+  removeAttachment,
+  startComposerUploads,
+  type Uploaded,
+} from "./composer-uploads.ts";
 
 export type Board = { org: string; board: string };
-export type Uploaded = { id: string; name: string; size: number };
+export type { ComposerAttachment, Uploaded };
 
-const MAX_BYTES = 4 * 1024 * 1024;
 const IMG_EXT: Record<string, string> = { png: "png", jpeg: "jpg", webp: "webp", gif: "gif" };
 const MARKERS: Record<string, string> = { b: "**", i: "_", e: "`" };
 
@@ -80,34 +89,57 @@ export function dropComposerFiles(
   if (!pending) void upload(Array.from(event.dataTransfer.files));
 }
 
+function buildUploadCallbacks(
+  state: { controllers: Map<string, AbortController>; seq: number; mounted: boolean },
+  setAttachments: (fn: (cur: readonly ComposerAttachment[]) => ComposerAttachment[]) => void,
+  clientId: RefObject<string | null>,
+  setError: (e: Error | null) => void,
+) {
+  return {
+    isActive: () => state.mounted,
+    controllers: state.controllers,
+    nextKey: () => `upload-${++state.seq}`,
+    update: setAttachments,
+    onUploaded: () => {
+      clientId.current = null;
+    },
+    onError: setError,
+  };
+}
+
+function useUploadLifecycle(boardKey: string, setAttachments: (next: ComposerAttachment[]) => void) {
+  const uploads = useRef({ controllers: new Map<string, AbortController>(), seq: 0, mounted: true, boardKey: "" });
+  useEffect(() => {
+    const state = uploads.current;
+    state.mounted = true;
+    if (state.boardKey && state.boardKey !== boardKey) setAttachments([]);
+    state.boardKey = boardKey;
+    return () => {
+      state.mounted = false;
+      abortAllUploads(state.controllers);
+    };
+  }, [boardKey, setAttachments]);
+  return uploads;
+}
+
 export function useComposerFiles(
   board: (Board & { csrf: string }) | undefined,
   clientId: RefObject<string | null>,
   setError: (e: Error | null) => void,
   pending: boolean,
 ) {
-  const [files, setFiles] = useState<Uploaded[]>([]);
-  const [count, setCount] = useState(0);
+  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [dragging, setDragging] = useState(false);
   const depth = useRef(0);
+  const uploads = useUploadLifecycle(board ? `${board.org}/${board.board}` : "", setAttachments);
   async function upload(selected: File[]) {
-    if (!board || !selected.length) return;
-    setCount((n) => n + 1);
-    setError(null);
-    try {
-      const big = selected.find((f) => f.size > MAX_BYTES);
-      if (big) throw new Error(`"${big.name}" exceeds the 4 MB upload limit.`);
-      const c = browserClient(window.location.origin, board);
-      const added = await Promise.all(
-        selected.map((f) => c.upload(f, { name: f.name, type: f.type || "application/octet-stream" })),
-      );
-      setFiles((cur) => [...cur, ...added]);
-      clientId.current = null;
-    } catch (cause) {
-      setError(cause instanceof Error ? cause : new Error("Could not upload attachment."));
-    } finally {
-      setCount((n) => Math.max(0, n - 1));
-    }
+    if (!board || pending || !selected.length) return;
+    const c = browserUploadClient(window.location.origin, board);
+    await startComposerUploads(
+      selected,
+      (f, o) => c.upload(f, o),
+      buildUploadCallbacks(uploads.current, setAttachments, clientId, setError),
+    );
   }
   const onDrag = (e: DragEvent<HTMLFormElement>) => {
     if (!board || (!Array.from(e.dataTransfer.types).includes("Files") && !e.dataTransfer.files.length)) return;
@@ -122,12 +154,17 @@ export function useComposerFiles(
     } else e.dataTransfer.dropEffect = "copy";
   };
   return {
-    files,
-    setFiles,
+    attachments,
+    files: readyAttachments(attachments),
+    clearFiles: () => {
+      abortAllUploads(uploads.current.controllers);
+      setAttachments([]);
+    },
     dragging: dragging && !pending,
-    uploading: count > 0,
-    removeFile: (id: string) => {
-      setFiles((cur) => cur.filter((f) => f.id !== id));
+    uploading: hasUploadingAttachments(attachments),
+    removeFile: (key: string) => {
+      abortUpload(uploads.current.controllers, key);
+      setAttachments((cur) => removeAttachment(cur, key));
       clientId.current = null;
     },
     onFilesSelected: async (e: ChangeEvent<HTMLInputElement>) => {

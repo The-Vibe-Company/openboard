@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import * as H from "../src/components/ComposerHelpers.ts";
+import * as U from "../src/components/composer-uploads.ts";
 import { buildScheduleTiming, localDatetimeToIso, updateScheduleTiming } from "../src/components/SendLaterPopover.tsx";
 
 describe("composer draft interactions", () => {
@@ -86,5 +87,151 @@ describe("composer helpers", () => {
     expect(t("15m", "", " ", "invalid")).toEqual({ in: "15m" });
     expect(() => t("15m", "", "1h", "0")).toThrow("positive");
     expect(() => t("")).toThrow("Enter a delay");
+  });
+});
+
+function createUploadHarness() {
+  const s = { list: [] as U.ComposerAttachment[], active: true, seq: 0, uploaded: 0, errors: [] as (Error | null)[] };
+  const controllers = new Map<string, AbortController>();
+  const callbacks: U.UploadBatchCallbacks = {
+    isActive: () => s.active,
+    controllers,
+    nextKey: () => `upload-${++s.seq}`,
+    update: (fn) => {
+      s.list = fn(s.list);
+    },
+    onUploaded: () => {
+      s.uploaded += 1;
+    },
+    onError: (err) => {
+      s.errors.push(err);
+    },
+  };
+  return {
+    s,
+    callbacks,
+    controllers,
+    unmount() {
+      s.active = false;
+      U.abortAllUploads(controllers);
+    },
+  };
+}
+
+describe("composer upload progress", () => {
+  test("preserves D39 4 MB limit, 0-byte safety, and monotonic progress", () => {
+    expect(U.MAX_BYTES).toBe(4 * 1024 * 1024);
+    const exact = new File([new Uint8Array(U.MAX_BYTES)], "exact.bin");
+    const over = new File([new Uint8Array(U.MAX_BYTES + 1)], "huge.bin");
+    expect(U.partitionUploadFiles([exact, over])).toEqual({
+      valid: [exact],
+      error: new Error('"huge.bin" exceeds the 4 MB upload limit.'),
+    });
+    expect([
+      U.uploadPercent(0, 0),
+      U.uploadPercent(50, 200),
+      U.uploadPercent(300, 200),
+      U.uploadPercent(Number.NaN, 100),
+    ]).toEqual([0, 25, 100, 0]);
+    let list: U.ComposerAttachment[] = [
+      U.createUploadingAttachment("k1", { name: "a.bin", size: 100 }),
+      U.createUploadingAttachment("k2", { name: "empty.txt", size: 0 }),
+    ];
+    list = U.applyUploadProgress(list, "k1", { loaded: 40, total: 100 });
+    list = U.applyUploadProgress(list, "k1", { loaded: 20, total: 100 });
+    list = U.applyUploadProgress(list, "k2", { loaded: 0, total: 0 });
+    expect(list[0]).toMatchObject({ key: "k1", uploading: true, loaded: 40, total: 100 });
+    expect(list[1]).toMatchObject({ key: "k2", uploading: true, loaded: 0, total: 0 });
+  });
+
+  test("tracks per-file progress, preserves order, and transitions on completion", async () => {
+    const { s, callbacks } = createUploadHarness();
+    const first = Promise.withResolvers<U.Uploaded>();
+    const second = Promise.withResolvers<U.Uploaded>();
+    const progress = new Map<string, (p: { loaded: number; total: number }) => void>();
+    const run: U.UploadRunner = (file, opts) => {
+      progress.set(file.name, opts.onProgress);
+      return file.name === "a.txt" ? first.promise : second.promise;
+    };
+    const done = U.startComposerUploads(
+      [new File(["hello world"], "a.txt"), new File([], "empty.txt")],
+      run,
+      callbacks,
+    );
+    expect(U.hasUploadingAttachments(s.list)).toBe(true);
+    expect(s.list.map((x) => `${x.key}:${x.name}:${x.uploading}`)).toEqual([
+      "upload-1:a.txt:true",
+      "upload-2:empty.txt:true",
+    ]);
+    progress.get("a.txt")?.({ loaded: 5, total: 11 });
+    expect(s.list[0]).toMatchObject({ uploading: true, loaded: 5, total: 11 });
+    second.resolve({ id: "att_2", name: "empty.txt", size: 0 });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(U.hasUploadingAttachments(s.list)).toBe(true);
+    expect(s.list.map((x) => `${x.key}:${x.uploading}`)).toEqual(["upload-1:true", "upload-2:false"]);
+    first.resolve({ id: "att_1", name: "a.txt", size: 11 });
+    await done;
+    expect(U.hasUploadingAttachments(s.list)).toBe(false);
+    expect(U.readyAttachments(s.list).map((x) => x.id)).toEqual(["att_1", "att_2"]);
+    expect([s.uploaded, s.errors]).toEqual([2, [null]]);
+  });
+});
+
+describe("composer upload cancellation and errors", () => {
+  test("cancelling one in-flight upload aborts it without error and keeps siblings", async () => {
+    const { s, callbacks, controllers } = createUploadHarness();
+    const second = Promise.withResolvers<U.Uploaded>();
+    let firstSignal: AbortSignal | undefined;
+    const run: U.UploadRunner = (file, opts) => {
+      if (file.name !== "cancel-me.txt") return second.promise;
+      firstSignal = opts.signal;
+      return new Promise((_, reject) =>
+        opts.signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError"))),
+      );
+    };
+    const batch = U.startComposerUploads(
+      [new File(["one"], "cancel-me.txt"), new File(["two"], "keep.txt")],
+      run,
+      callbacks,
+    );
+    U.abortUpload(controllers, "upload-1");
+    callbacks.update((cur) => U.removeAttachment(cur, "upload-1"));
+    expect(firstSignal?.aborted).toBe(true);
+    expect(s.list.map((x) => x.name)).toEqual(["keep.txt"]);
+    second.resolve({ id: "att_keep", name: "keep.txt", size: 3 });
+    await batch;
+    expect(s.list).toEqual([{ key: "upload-2", id: "att_keep", name: "keep.txt", size: 3, uploading: false }]);
+    expect(s.errors).toEqual([null]);
+  });
+
+  test("non-abort failure removes only the failed chip and unmount aborts without late updates", async () => {
+    const h = createUploadHarness();
+    const run: U.UploadRunner = async (file) => {
+      if (file.name === "bad.txt") throw new Error("Upload rejected");
+      return { id: "att_ok", name: file.name, size: file.size };
+    };
+    await U.startComposerUploads([new File(["ok"], "good.txt"), new File(["nope"], "bad.txt")], run, h.callbacks);
+    expect(h.s.list).toEqual([{ key: "upload-1", id: "att_ok", name: "good.txt", size: 2, uploading: false }]);
+    expect(h.s.errors.at(-1)?.message).toBe("Upload rejected");
+
+    const h2 = createUploadHarness();
+    const signals: AbortSignal[] = [];
+    const deferred = Promise.withResolvers<U.Uploaded>();
+    const batch = U.startComposerUploads(
+      [new File(["a"], "a.txt"), new File(["b"], "b.txt")],
+      (_f, opts) => {
+        signals.push(opts.signal);
+        return deferred.promise;
+      },
+      h2.callbacks,
+    );
+    const snapshot = [...h2.s.list];
+    h2.unmount();
+    expect(signals.every((sig) => sig.aborted)).toBe(true);
+    deferred.reject(new Error("late failure"));
+    await batch;
+    expect(h2.s.list).toEqual(snapshot);
+    expect(h2.s.errors).toEqual([null]);
   });
 });

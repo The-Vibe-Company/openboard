@@ -222,3 +222,60 @@ test("composer shortcuts, drafts, drop/paste queuing, send-later, schedules at, 
   await draft.press("ArrowUp");
   await expect(page.getByRole("textbox", { name: "Edit message text" })).toHaveValue("Editable post");
 });
+
+test("uploading attachments shows per-file progress chips, supports cancelling one, and posts the survivor", async ({
+  page,
+  boardUrl,
+}) => {
+  const gates = new Map([
+    ["first.txt", Promise.withResolvers<void>()],
+    ["second.txt", Promise.withResolvers<void>()],
+  ]);
+  await page.route(`${boardUrl}/attachments`, async (route) => {
+    const gate = gates.get(decodeURIComponent(route.request().headers()["x-board-filename"] ?? ""));
+    if (gate) await gate.promise;
+    await route.continue().catch(() => {});
+  });
+  try {
+    await page.locator("form.composer input[type='file']").setInputFiles([
+      { name: "first.txt", mimeType: "text/plain", buffer: Buffer.from("cancel me") },
+      { name: "second.txt", mimeType: "text/plain", buffer: Buffer.from("keep and post") },
+    ]);
+    const chips = page.getByRole("list", { name: "Pending attachments" }).getByRole("listitem");
+    const post = page.getByRole("button", { name: "Post", exact: true });
+    await expect(chips).toHaveCount(2);
+    await expect(chips.nth(0)).toHaveAttribute("data-uploading", "true");
+    await expect(chips.nth(1)).toHaveAttribute("data-uploading", "true");
+    await expect(page.getByRole("progressbar", { name: "Uploading first.txt" })).toBeAttached();
+    expect(await chips.nth(0).evaluate((el) => getComputedStyle(el, "::after").height)).toBe("2px");
+    await expect(post).toBeDisabled();
+
+    await page.getByRole("button", { name: "Cancel upload first.txt" }).click();
+    gates.get("first.txt")?.resolve();
+    await expect(chips).toHaveCount(1);
+    await expect(chips.first()).toContainText("second.txt");
+    await expect(chips.first()).toHaveAttribute("data-uploading", "true");
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(post).toBeDisabled();
+
+    gates.get("second.txt")?.resolve();
+    await expect(chips.first()).not.toHaveAttribute("data-uploading", "true");
+    await expect(page.getByRole("button", { name: "Remove second.txt" })).toBeVisible();
+    await expect(post).toBeEnabled();
+
+    await page.getByRole("textbox", { name: "Message" }).fill("With uploaded file");
+    await post.click();
+    await expect(page.getByRole("list", { name: "Latest threads" }).getByRole("listitem").first()).toContainText(
+      "With uploaded file",
+    );
+    await page.getByRole("link", { name: /With uploaded file/ }).click();
+    await expect(page.getByRole("list", { name: "Attachments" })).toContainText("second.txt");
+    await expect(page.getByRole("list", { name: "Attachments" })).not.toContainText("first.txt");
+    const posted = (await readThreads(page, boardUrl)).find(
+      (t: { message: { text: string } }) => t.message.text === "With uploaded file",
+    );
+    expect(posted.message.attachments).toEqual([expect.objectContaining({ name: "second.txt" })]);
+  } finally {
+    for (const gate of gates.values()) gate.resolve();
+  }
+});

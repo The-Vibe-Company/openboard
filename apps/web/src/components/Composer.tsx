@@ -5,7 +5,8 @@ import { type Ref, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { sessionQuery } from "../api/session.ts";
 import { MentionAlertsButton } from "../lib/notifications.tsx";
-import { Button, Input, PaperclipIcon, TagIcon, Textarea, XIcon } from "../ui/index.ts";
+import { Button, Input, PaperclipIcon, TagIcon, Textarea } from "../ui/index.ts";
+import { ComposerAttachments } from "./ComposerAttachments.tsx";
 import { type Board, onComposerKeyDown, type Uploaded, useComposerFiles, useDraftText } from "./ComposerHelpers.ts";
 import { SendLaterButton, SendLaterPopover } from "./SendLaterPopover.tsx";
 import "./Composer.css";
@@ -100,7 +101,7 @@ function useComposerState({ board, replyTo, defaultMode, onPost, onCreateTask, a
     clearDraft();
     setLabelsText("");
     setNeedsText("");
-    att.setFiles([]);
+    att.clearFiles();
     clientId.current = null;
   };
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -204,7 +205,7 @@ export function Composer(props: ComposerProps) {
           onScheduled={onScheduled}
         />
       )}
-      <ComposerAttachments files={s.files} onRemove={s.removeFile} />
+      <ComposerAttachments files={s.attachments} onRemove={s.removeFile} />
       <ComposerFooter
         hasBoard={Boolean(board)}
         isTask={isTask}
@@ -291,22 +292,6 @@ function ComposerExtras({
   );
 }
 
-function ComposerAttachments({ files, onRemove }: { files: readonly Uploaded[]; onRemove: (id: string) => void }) {
-  if (files.length === 0) return null;
-  return (
-    <ul className="composer-attachments" aria-label="Pending attachments">
-      {files.map((file) => (
-        <li key={file.id} className="composer-attachment-chip">
-          <span>{file.name}</span>
-          <button type="button" aria-label={`Remove ${file.name}`} onClick={() => onRemove(file.id)}>
-            <XIcon width={12} height={12} />
-          </button>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 function ComposerFooter({
   children,
   hasBoard,
@@ -351,10 +336,10 @@ function ComposerFooter({
             <button
               type="button"
               className="composer-tool-btn"
-              disabled={pending || uploading || !canAttach}
+              disabled={pending || !canAttach}
               onClick={() => fileInput.current?.click()}
             >
-              <PaperclipIcon width={14} height={14} /> {uploading ? "Uploading…" : "Attach"}
+              <PaperclipIcon width={14} height={14} /> Attach
             </button>
           </>
         )}

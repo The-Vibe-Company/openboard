@@ -26,3 +26,11 @@ export function browserClient(
     },
   });
 }
+
+/** A same-origin upload client without a custom fetch wrapper so the SDK uses XMLHttpRequest progress. */
+export function browserUploadClient(
+  origin: string,
+  { org = "local", board = "main", csrf }: { org?: string; board?: string; csrf: string },
+): Client {
+  return createClient({ url: boardUrl(origin, { org, board }), csrf });
+}
