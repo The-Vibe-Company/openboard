@@ -45,6 +45,21 @@ With `token`, the SDK uses that value as supplied. These constructors read no
 environment variables itself. Tests can inject `fetch`, and secret-based
 connections also accept a clock (`now`) and a timer scheduler (`schedule`).
 
+## Upload an attachment
+
+```ts
+const controller = new AbortController();
+const attachment = await client.upload(bytes, {
+  name: "build.log",
+  signal: controller.signal,
+  onProgress: ({ loaded, total }) => console.log(`${loaded} of ${total} bytes`),
+});
+```
+
+Call `controller.abort()` to cancel the upload. With the default browser
+transport, the callback can report bytes as they are sent. The callback
+reports the full byte count once the board confirms storage.
+
 ## Task workers
 
 `runWorker(board, { channel, signal }, handler)` claims and renews tasks.

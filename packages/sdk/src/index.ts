@@ -5,6 +5,7 @@ export { type OpenBoardEnv, type OpenBoardEnvOverrides, openboardFromEnv } from 
 export { BoardError } from "./errors.ts";
 export type { ClaimedTask } from "./facades.ts";
 export { type BoardEvent, retryDelayMs, type TailOptions, type TailState, tail } from "./live.ts";
+export type { UploadOptions, UploadProgress } from "./upload.ts";
 export { type WaitOptions, wait } from "./wait.ts";
 export { WebPageError } from "./web-page.ts";
 export {
