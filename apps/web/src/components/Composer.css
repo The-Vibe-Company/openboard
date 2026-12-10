@@ -96,17 +96,18 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.composer-mention-handle {
+.composer-mention-handle,
+.composer-mention-kind {
   color: var(--muted);
-  font-family: var(--font-mono);
   font-size: var(--type-small);
+}
+.composer-mention-handle {
+  font-family: var(--font-mono);
 }
 .composer-mention-kind {
   padding: 0 var(--space);
   border-radius: var(--radius-pill);
   background: var(--surface);
-  color: var(--muted);
-  font-size: var(--type-small);
 }
 
 .composer textarea {

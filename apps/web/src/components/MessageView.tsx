@@ -239,7 +239,9 @@ function MessageContent({
   onSubmitEdit: (event: FormEvent<HTMLFormElement>) => void;
 }) {
   const { text, mentions, blocks, revision, deleted } = message;
-  const { data: actors } = useQuery(taskActorsQuery(board, !deleted && text.includes("@[")));
+  const needsActors = !deleted && text.includes("@[");
+  const { data } = useQuery(taskActorsQuery(board, needsActors));
+  const actors = needsActors ? data : undefined;
   const body = useMemo(
     () => <Fragment key={revision}>{deleted ? null : messageBody({ text, mentions, blocks }, board, actors)}</Fragment>,
     [text, mentions, blocks, revision, deleted, board, actors],

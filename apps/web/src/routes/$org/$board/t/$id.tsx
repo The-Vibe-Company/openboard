@@ -89,8 +89,10 @@ function ThreadDetail({ params }: { params: { org: string; board: string; id: st
   const { data } = thread;
   const root = data?.message;
   const { person, writeCsrf } = useThreadWriteAccess(board, root?.channel);
-  const { data: actors } = useQuery(taskActorsQuery(board, Boolean(!root?.deleted && root?.text.includes("@["))));
-  const { title, heading } = useThreadHeading(root, id, thread.isError ? thread.error : null, actors);
+  const hasRef = Boolean(!root?.deleted && root?.text.includes("@["));
+  const { data: actors } = useQuery(taskActorsQuery(board, hasRef));
+  const headingActors = hasRef ? actors : undefined;
+  const { title, heading } = useThreadHeading(root, id, thread.isError ? thread.error : null, headingActors);
   if (title === null) return <p role="status">Loading thread…</p>;
 
   return (

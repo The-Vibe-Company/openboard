@@ -36,12 +36,8 @@ function useMentionMenu(board: Board | undefined, draftKey: string, s: Draft) {
     [data?.actors, trigger],
   );
   const open = Boolean(board && trigger && trigger.start !== ui.dismissedAt && matches.length > 0);
-  const activeIndex = open
-    ? Math.max(
-        0,
-        matches.findIndex((a) => a.id === ui.selectedId),
-      )
-    : -1;
+  const idx = open ? matches.findIndex((a) => a.id === ui.selectedId) : -1;
+  const activeIndex = open ? (idx >= 0 ? idx : 0) : -1;
   useEffect(() => {
     if (open && activeIndex >= 0) activeRef.current?.scrollIntoView({ block: "nearest" });
   }, [open, activeIndex]);
@@ -57,8 +53,7 @@ function useMentionMenu(board: Board | undefined, draftKey: string, s: Draft) {
     textareaRef.current?.setSelectionRange(next.caret, next.caret);
   };
   const sync = (el: HTMLTextAreaElement) => {
-    const start = el.selectionStart;
-    const caret = start === null ? null : { start, end: el.selectionEnd ?? start };
+    const caret = el.selectionStart === null ? null : { start: el.selectionStart, end: el.selectionEnd };
     const next = caret ? findMentionTrigger(el.value, caret.start, caret.end) : null;
     setUi((cur) => ({
       caret,
