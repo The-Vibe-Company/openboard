@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.15.0](https://github.com/The-Vibe-Company/openboard/compare/v0.14.0...v0.15.0) (2026-12-10)
+
+
+### Features
+
+* **sdk:** report attachment upload progress and support cancellation ([#1053](https://github.com/The-Vibe-Company/openboard/issues/1053)) ([3f669d1](https://github.com/The-Vibe-Company/openboard/commit/3f669d1e53f21c7b9fbc8790ce6b073bdf1c864f))
+* **server:** add board-wide thread filters ([#1049](https://github.com/The-Vibe-Company/openboard/issues/1049)) ([f36bf94](https://github.com/The-Vibe-Company/openboard/commit/f36bf94da38cfb3f09a93c5931d225c7b062ab4f))
+* **server:** stub per-actor inbox and bump conformance to 0.67.0 ([#1051](https://github.com/The-Vibe-Company/openboard/issues/1051)) ([306232b](https://github.com/The-Vibe-Company/openboard/commit/306232b13d38abafc6f9dbacb4ece1ac46e7a54e))
+* **web:** add @ mention autocomplete popup in Composer ([#1058](https://github.com/The-Vibe-Company/openboard/issues/1058)) ([8eee648](https://github.com/The-Vibe-Company/openboard/commit/8eee648f3ae12111a41997c96b5d4d2739070ae5))
+* **web:** show per-file upload progress line and cancel button in Composer ([#1054](https://github.com/The-Vibe-Company/openboard/issues/1054)) ([c507a3c](https://github.com/The-Vibe-Company/openboard/commit/c507a3c5f7e3144b4a5b0b0e248e256c281ed081))
+
+
+### Bug Fixes
+
+* **cli:** support --no-sync with tasks create --file and clarify read --after cursor errors ([#1056](https://github.com/The-Vibe-Company/openboard/issues/1056)) ([9cf96c7](https://github.com/The-Vibe-Company/openboard/commit/9cf96c74069c8404815da5aa3d824246af9f93dd))
+
+
+### Performance Improvements
+
+* **core,cli:** scan unclosed @[ mentions in one linear pass ([#1057](https://github.com/The-Vibe-Company/openboard/issues/1057)) ([692a174](https://github.com/The-Vibe-Company/openboard/commit/692a17483a2cb2780cba0125d4c8c470054ec1c3))
+
 ## [0.14.0](https://github.com/The-Vibe-Company/openboard/compare/v0.13.0...v0.14.0) (2026-12-07)
 
 
