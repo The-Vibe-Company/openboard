@@ -327,13 +327,13 @@ test.describe("composer @ mentions", () => {
     await expect(options).toHaveCount(1);
     await draft.press("Escape");
     await expect(menu).toHaveCount(0);
-    await draft.fill("@");
-    await expect(menu).toBeVisible();
-    await page.getByRole("button", { name: "Labels" }).focus();
-    await expect(menu).toHaveCount(0);
 
     await draft.fill("");
     await draft.pressSequentially("Ping @cl");
+    await expect(options).toHaveCount(1);
+    await page.getByRole("button", { name: "Labels" }).focus();
+    await expect(menu).toHaveCount(0);
+    await draft.focus();
     await expect(options).toHaveCount(1);
     await draft.press("Tab");
     await draft.pressSequentially("@");

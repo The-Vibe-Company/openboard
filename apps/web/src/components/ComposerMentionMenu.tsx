@@ -57,11 +57,10 @@ function useMentionMenu(board: Board | undefined, draftKey: string, s: Draft) {
   const sync = (el: HTMLTextAreaElement) => {
     const caret = el.selectionStart === null ? null : { start: el.selectionStart, end: el.selectionEnd };
     const next = caret ? findMentionTrigger(el.value, caret.start, caret.end) : null;
-    const same = next?.start === trigger?.start && next?.query === trigger?.query;
     setUi((cur) => ({
       caret,
       dismissedAt: next && next.start === cur.dismissedAt ? cur.dismissedAt : null,
-      selectedId: same ? cur.selectedId : undefined,
+      selectedId: next?.start === trigger?.start && next?.query === trigger?.query ? cur.selectedId : undefined,
     }));
   };
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -147,6 +146,7 @@ export function ComposerTextarea(p: {
           p.s.setText(e.currentTarget.value);
           m.sync(e.currentTarget);
         }}
+        onFocus={(e) => m.sync(e.currentTarget)}
         onSelect={(e) => m.sync(e.currentTarget)}
         onBlur={(e) => !m.refs.wrapRef.current?.contains(e.relatedTarget) && m.clearUi()}
         onPaste={p.s.pending ? undefined : p.s.onPaste}
