@@ -25,8 +25,7 @@ function insideCode(text: string, pos: number): boolean {
 }
 
 export function findMentionTrigger(text: string, start: number, end = start): MentionTrigger | null {
-  if (start !== end || start < 1 || start > text.length) return null;
-  if (start < text.length && /^[\p{L}\p{N}_/-]/u.test(text.slice(start))) return null;
+  if (start !== end || start < 1 || start > text.length || /^[\p{L}\p{N}_/-]/u.test(text.slice(start))) return null;
   const match = TRIGGER_RE.exec(text.slice(text.lastIndexOf("\n", start - 1) + 1, start));
   if (!match) return null;
   const query = match[1] ?? "";

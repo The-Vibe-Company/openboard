@@ -21,7 +21,7 @@ describe("composer mentions", () => {
       ["```\nx\n```\n@ada", 14, { start: 10, end: 14, query: "ada" }],
     ];
     for (const [text, pos, want] of ok) expect(M.findMentionTrigger(text, pos)).toEqual(want);
-    const bad: [string, number, number?][] = [
+    for (const [text, s, e] of [
       ["a@b", 3],
       ["a.b@c", 5],
       ["a_b@c", 5],
@@ -32,8 +32,8 @@ describe("composer mentions", () => {
       ["`@ada", 5],
       ["``a ` @b", 8],
       ["```\n@ada", 8],
-    ];
-    for (const [text, start, end] of bad) expect(M.findMentionTrigger(text, start, end)).toBeNull();
+    ] as [string, number, number?][])
+      expect(M.findMentionTrigger(text, s, e)).toBeNull();
   });
 
   test("rankMentionActors excludes untypable handles, ranks 3 > 2 > 1 > 0, and tie-breaks cleanly", () => {
@@ -58,12 +58,12 @@ describe("composer mentions", () => {
     expect(M.applyMentionSelection("hi @ad", trig, "ada")).toEqual({ value: "hi @ada ", caret: 8 });
     expect(M.applyMentionSelection("hi @ad there", trig, "ada")).toEqual({ value: "hi @ada there", caret: 8 });
     const picked = new Map([
-      ["ada", "ob:user:u_ada"],
-      ["julian/claude", "ob:conn:cn_1+claude"],
+      ["ada", "u_ada"],
+      ["julian/claude", "cn_1+claude"],
     ]);
     const src = "Ping @Ada and @julian/claude, keep @grace, @ada/bot, `@ada`, @[other], and\n```\n@ada\n```";
     expect(M.rewritePickedMentions(src, picked)).toBe(
-      "Ping @[ob:user:u_ada] and @[ob:conn:cn_1+claude], keep @grace, @ada/bot, `@ada`, @[other], and\n```\n@ada\n```",
+      "Ping @[u_ada] and @[cn_1+claude], keep @grace, @ada/bot, `@ada`, @[other], and\n```\n@ada\n```",
     );
     const nearMax = `${"x".repeat(MESSAGE_TEXT_MAX - 4)}@ada`;
     expect(M.rewritePickedMentions(nearMax, picked)).toBe(nearMax);

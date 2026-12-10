@@ -83,8 +83,7 @@
   color: var(--text);
   cursor: pointer;
 }
-.composer-mention-option:hover,
-.composer-mention-option[data-active="true"] {
+.composer-mention-option:is(:hover, [data-active="true"]) {
   background: var(--surface-hover);
 }
 .composer-mention-text {

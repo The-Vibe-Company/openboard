@@ -53,11 +53,13 @@ export function actorsQuery(board: Board) {
   });
 }
 
+const indexActors = ({ actors }: { actors: TaskActor[] }) => new Map(actors.map((actor) => [actor.id, actor]));
+
 export function taskActorsQuery(board: Board, enabled: boolean) {
   return queryOptions({
     ...actorsQuery(board),
     enabled,
-    select: ({ actors }) => new Map(actors.map((actor) => [actor.id, actor])),
+    select: indexActors,
   });
 }
 

@@ -17,8 +17,10 @@ type Draft = {
   onPaste: (e: ClipboardEvent<HTMLTextAreaElement>) => void;
 };
 const EMPTY_UI: MentionUi = { caret: null, dismissedAt: null };
+const optionDomId = (listId: string, actorId: string) => `${listId}-opt-${encodeURIComponent(actorId)}`;
 
 function useMentionMenu(board: Board | undefined, draftKey: string, s: Draft) {
+  const wrapRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const activeRef = useRef<HTMLButtonElement>(null);
   const lastDraftKey = useRef(draftKey);
@@ -30,17 +32,17 @@ function useMentionMenu(board: Board | undefined, draftKey: string, s: Draft) {
     setUi(EMPTY_UI);
   }, [draftKey, s.picked]);
   const trigger = !s.pending && ui.caret ? findMentionTrigger(s.text, ui.caret.start, ui.caret.end) : null;
+  const query = trigger?.query;
   const { data } = useQuery({ ...actorsQuery(board ?? { org: "", board: "" }), enabled: Boolean(board && trigger) });
   const matches = useMemo(
-    () => (trigger ? rankMentionActors(data?.actors ?? [], trigger.query) : []),
-    [data?.actors, trigger],
+    () => (query !== undefined ? rankMentionActors(data?.actors ?? [], query) : []),
+    [data?.actors, query],
   );
   const open = Boolean(board && trigger && trigger.start !== ui.dismissedAt && matches.length > 0);
-  const idx = open ? matches.findIndex((a) => a.id === ui.selectedId) : -1;
-  const activeIndex = open ? (idx >= 0 ? idx : 0) : -1;
+  const active = open ? (matches.find((a) => a.id === ui.selectedId) ?? matches[0]) : undefined;
   useEffect(() => {
-    if (open && activeIndex >= 0) activeRef.current?.scrollIntoView({ block: "nearest" });
-  }, [open, activeIndex]);
+    if (open && active) activeRef.current?.scrollIntoView({ block: "nearest" });
+  }, [open, active]);
   const select = (actor: TaskActor) => {
     if (!trigger) return;
     const next = applyMentionSelection(s.text, trigger, actor.handle);
@@ -55,19 +57,19 @@ function useMentionMenu(board: Board | undefined, draftKey: string, s: Draft) {
   const sync = (el: HTMLTextAreaElement) => {
     const caret = el.selectionStart === null ? null : { start: el.selectionStart, end: el.selectionEnd };
     const next = caret ? findMentionTrigger(el.value, caret.start, caret.end) : null;
+    const same = next?.start === trigger?.start && next?.query === trigger?.query;
     setUi((cur) => ({
       caret,
       dismissedAt: next && next.start === cur.dismissedAt ? cur.dismissedAt : null,
-      selectedId: next?.query === trigger?.query ? cur.selectedId : undefined,
+      selectedId: same ? cur.selectedId : undefined,
     }));
   };
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    const active = matches[activeIndex];
     if (!open || !active || !trigger || e.nativeEvent.isComposing || e.currentTarget.readOnly) return false;
     if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return false;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      const step = e.key === "ArrowDown" ? 1 : -1;
-      setUi((cur) => ({ ...cur, selectedId: matches[(activeIndex + step + matches.length) % matches.length]?.id }));
+      const idx = matches.indexOf(active) + (e.key === "ArrowDown" ? 1 : -1);
+      setUi((cur) => ({ ...cur, selectedId: matches[(idx + matches.length) % matches.length]?.id }));
     } else if (e.key === "Enter" || e.key === "Tab") select(active);
     else if (e.key === "Escape") setUi((cur) => ({ ...cur, dismissedAt: trigger.start }));
     else return false;
@@ -75,11 +77,10 @@ function useMentionMenu(board: Board | undefined, draftKey: string, s: Draft) {
     return true;
   };
   return {
-    textareaRef,
-    activeRef,
+    refs: { wrapRef, textareaRef, activeRef },
     open,
     matches,
-    activeIndex,
+    active,
     select,
     sync,
     onKeyDown,
@@ -99,17 +100,17 @@ export function ComposerTextarea(p: {
   const key = `${p.board?.org ?? ""}/${p.board?.board ?? ""}:${p.replyTo ? `t:${p.replyTo}` : `c:${p.s.channel}`}`;
   const m = useMentionMenu(p.board, key, p.s);
   return (
-    <div className="composer-input-wrap">
+    <div ref={m.refs.wrapRef} className="composer-input-wrap">
       {m.open && (
         <div id={listId} className="composer-mention-menu" role="listbox" aria-label="Mention someone">
-          {m.matches.map((actor, index) => {
-            const active = index === m.activeIndex;
+          {m.matches.map((actor) => {
+            const active = actor.id === m.active?.id;
             const label = actor.name || actor.handle;
             return (
               <button
                 key={actor.id}
-                id={`${listId}-opt-${index}`}
-                ref={active ? m.activeRef : undefined}
+                id={optionDomId(listId, actor.id)}
+                ref={active ? m.refs.activeRef : undefined}
                 type="button"
                 tabIndex={-1}
                 role="option"
@@ -133,7 +134,7 @@ export function ComposerTextarea(p: {
         </div>
       )}
       <Textarea
-        ref={m.textareaRef}
+        ref={m.refs.textareaRef}
         id={p.id}
         rows={3}
         placeholder={p.placeholder}
@@ -141,13 +142,13 @@ export function ComposerTextarea(p: {
         readOnly={p.s.pending}
         aria-autocomplete="list"
         aria-controls={m.open ? listId : undefined}
-        aria-activedescendant={m.open && m.activeIndex >= 0 ? `${listId}-opt-${m.activeIndex}` : undefined}
+        aria-activedescendant={m.open && m.active ? optionDomId(listId, m.active.id) : undefined}
         onChange={(e) => {
           p.s.setText(e.currentTarget.value);
           m.sync(e.currentTarget);
         }}
         onSelect={(e) => m.sync(e.currentTarget)}
-        onBlur={(e) => !e.currentTarget.form?.contains(e.relatedTarget) && m.clearUi()}
+        onBlur={(e) => !m.refs.wrapRef.current?.contains(e.relatedTarget) && m.clearUi()}
         onPaste={p.s.pending ? undefined : p.s.onPaste}
         onKeyDown={(e) => !m.onKeyDown(e) && onComposerKeyDown(e, p.s.setText, p.onEditLastOwn)}
       />

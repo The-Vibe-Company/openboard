@@ -11,7 +11,7 @@ import { Composer, type ComposerDraft } from "../../../../components/Composer.ts
 import { MessageView } from "../../../../components/MessageView.tsx";
 import { TaskState } from "../../../../components/TaskState.tsx";
 import { useReplyHighlight } from "../../../../lib/notifications.tsx";
-import { type ActorHandles, markdownPreview } from "../../../../markdown.ts";
+import { markdownPreview } from "../../../../markdown.ts";
 import { Badge, Button, ClockIcon } from "../../../../ui/index.ts";
 
 export const Route = createFileRoute("/$org/$board/t/$id")({
@@ -55,8 +55,12 @@ function editLastOwnMessage(root: ThreadMessage, replies: readonly ThreadMessage
     document.querySelector<HTMLButtonElement>(`#reply-${target.id} button[aria-label="Edit message"]`)?.click();
 }
 
-function useThreadHeading(root: ThreadMessage | undefined, id: string, error: Error | null, actors?: ActorHandles) {
+function useThreadHeading(root: ThreadMessage | undefined, id: string, error: Error | null) {
+  const board = Route.useParams();
   const text = root?.deleted ? "" : root?.text;
+  const hasRef = Boolean(text?.includes("@["));
+  const { data } = useQuery(taskActorsQuery(board, hasRef));
+  const actors = hasRef ? data : undefined;
   const m = root?.mentions;
   const preview = useMemo(() => (text === undefined ? null : markdownPreview(text, m, actors)), [text, m, actors]);
   const title = root ? preview || `Thread #${root.id}` : error && threadErrorText(error);
@@ -89,10 +93,7 @@ function ThreadDetail({ params }: { params: { org: string; board: string; id: st
   const { data } = thread;
   const root = data?.message;
   const { person, writeCsrf } = useThreadWriteAccess(board, root?.channel);
-  const hasRef = Boolean(!root?.deleted && root?.text.includes("@["));
-  const { data: actors } = useQuery(taskActorsQuery(board, hasRef));
-  const headingActors = hasRef ? actors : undefined;
-  const { title, heading } = useThreadHeading(root, id, thread.isError ? thread.error : null, headingActors);
+  const { title, heading } = useThreadHeading(root, id, thread.isError ? thread.error : null);
   if (title === null) return <p role="status">Loading thread…</p>;
 
   return (

@@ -29,13 +29,13 @@ async function seedAgentActor(owner: Page, url: string) {
     headers: { "x-ob-csrf": csrf, origin: url },
     data: { name: "julian", can: { "dev/": ["read", "post"] }, direct: true },
   });
-  const { secret } = await conn.json();
-  const bot = await fetch(`${url}/api/acme/main/messages`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${secret}`, "content-type": "application/json", "x-board-profile": "claude" },
-    body: JSON.stringify({ channel: "dev", text: "Seed from Claude" }),
-  });
-  expect(bot.ok).toBe(true);
+  const headers = {
+    authorization: `Bearer ${(await conn.json()).secret}`,
+    "content-type": "application/json",
+    "x-board-profile": "claude",
+  };
+  const body = JSON.stringify({ channel: "dev", text: "Seed from Claude" });
+  expect((await fetch(`${url}/api/acme/main/messages`, { method: "POST", headers, body })).ok).toBe(true);
 }
 
 const test = base.extend<{ boardUrl: string; seedThread: boolean; seedAgent: boolean }>({
@@ -326,6 +326,10 @@ test.describe("composer @ mentions", () => {
     await draft.pressSequentially("cl");
     await expect(options).toHaveCount(1);
     await draft.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await draft.fill("@");
+    await expect(menu).toBeVisible();
+    await page.getByRole("button", { name: "Labels" }).focus();
     await expect(menu).toHaveCount(0);
 
     await draft.fill("");
