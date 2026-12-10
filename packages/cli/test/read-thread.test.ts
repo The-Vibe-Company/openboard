@@ -95,6 +95,37 @@ test("ob read reuses mention details and leaves inline code literal without quer
   expect(urls).toEqual([`${env.BOARD_URL}/messages/1`]);
 });
 
+test("ob read preserves unclosed actor openers and renders subsequent references", async () => {
+  const thread = {
+    message: message("1", "cc @[external:T0123 @[external:T0123:U0456] @[outer[inner] @[(@bob"),
+    replies: [],
+  };
+  const { code, lines, urls } = run(["read", "1"], thread, 200, {
+    actors: {
+      actors: [
+        { id: "external:T0123", handle: "unclosed" },
+        { id: "external:T0123:U0456", handle: "ada" },
+        { id: "outer[inner", handle: "nested" },
+      ],
+    },
+  });
+  expect(await code).toBe(0);
+  expect(lines.out).toEqual(["#1  ada\n  cc @[external:T0123 @ada @nested @[(@bob"]);
+  expect(urls).toEqual([`${env.BOARD_URL}/messages/1`, `${env.BOARD_URL}/actors`]);
+});
+
+test("ob read resolves and renders references after a long run of unclosed actor openers", async () => {
+  const prefix = "@[(".repeat(40_000);
+  const id = "external:T0123:U0456";
+  const thread = { message: message("1", `${prefix} @[${id}]`), replies: [] };
+  const start = performance.now();
+  const { code, lines, urls } = run(["read", "1"], thread, 200, { actors: { actors: [{ id, handle: "ada" }] } });
+  expect(await code).toBe(0);
+  expect(performance.now() - start).toBeLessThan(1_000);
+  expect(lines.out).toEqual([`#1  ada\n  ${prefix} @ada`]);
+  expect(urls).toEqual([`${env.BOARD_URL}/messages/1`, `${env.BOARD_URL}/actors`]);
+});
+
 test("ob reply <id> <text> posts in the thread and prints the reply's ID", async () => {
   const requests: { url: string; body: unknown }[] = [];
   const lines: string[] = [];
