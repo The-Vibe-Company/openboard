@@ -64,8 +64,8 @@ function newestTerminalFirst(a: ThreadSummary, b: ThreadSummary) {
   return b.message.version - a.message.version;
 }
 
-function taskTitle(summary: ThreadSummary) {
-  return markdownPreview(summary.message.text) || `Thread #${summary.message.id}`;
+function taskTitle(summary: ThreadSummary, actors?: ReadonlyMap<string, TaskActor>) {
+  return markdownPreview(summary.message.text, summary.message.mentions, actors) || `Thread #${summary.message.id}`;
 }
 
 async function submitTaskDraft(board: Board, draft: NewTaskDraft, csrf: string | undefined) {
@@ -303,7 +303,7 @@ function TasksColumn({
                 params={{ ...board, id: item.message.id }}
                 search={{ channel: item.message.channel }}
               >
-                <span className="tasks-card-title">{taskTitle(item)}</span>
+                <span className="tasks-card-title">{taskTitle(item, actors)}</span>
                 <div className="tasks-card-meta">
                   <span>#{item.message.id}</span>
                   <span>#{item.message.channel}</span>
@@ -346,7 +346,7 @@ export function TasksQueue({
         const task = item.message.task;
         if (!task) return null;
         const { id, channel, labels, createdAt } = item.message;
-        const title = taskTitle(item);
+        const title = taskTitle(item, actors);
         const status = task.claim
           ? `by ${claimHolderText(task.claim.actor, actors?.get(task.claim.actor))}`
           : task.needs.length

@@ -23,15 +23,32 @@ async function seed(owner: Page, url: string, seedThread: boolean) {
   }, seedThread);
 }
 
-const test = base.extend<{ boardUrl: string; seedThread: boolean }>({
+async function seedAgentActor(owner: Page, url: string) {
+  const { csrf } = await (await owner.request.get(`${url}/api/x/session`)).json();
+  const conn = await owner.request.post(`${url}/api/acme/main/x/connections`, {
+    headers: { "x-ob-csrf": csrf, origin: url },
+    data: { name: "julian", can: { "dev/": ["read", "post"] }, direct: true },
+  });
+  const headers = {
+    authorization: `Bearer ${(await conn.json()).secret}`,
+    "content-type": "application/json",
+    "x-board-profile": "claude",
+  };
+  const body = JSON.stringify({ channel: "dev", text: "Seed from Claude" });
+  expect((await fetch(`${url}/api/acme/main/messages`, { method: "POST", headers, body })).ok).toBe(true);
+}
+
+const test = base.extend<{ boardUrl: string; seedThread: boolean; seedAgent: boolean }>({
   seedThread: [true, { option: true }],
-  boardUrl: async ({ browser, page, seedThread }, use) => {
+  seedAgent: [false, { option: true }],
+  boardUrl: async ({ browser, page, seedThread, seedAgent }, use) => {
     const server = await serve();
     try {
       const owner = await browser.newPage();
       let invitation: string | undefined;
       try {
         invitation = await seed(owner, server.url, seedThread);
+        if (seedAgent) await seedAgentActor(owner, server.url);
       } finally {
         await owner.close();
       }
@@ -278,4 +295,75 @@ test("uploading attachments shows per-file progress chips, supports cancelling o
   } finally {
     for (const gate of gates.values()) gate.resolve();
   }
+});
+
+test.describe("composer @ mentions", () => {
+  test.use({ seedAgent: true });
+
+  test("autocomplete filters, navigates, disambiguates to @[actor-id], and renders @handle", async ({
+    page,
+    boardUrl,
+  }) => {
+    const { actors } = await (await page.request.get(`${boardUrl}/actors`)).json();
+    const ada = actors.find((a: { handle: string }) => a.handle === "ada");
+    const claude = actors.find((a: { handle: string }) => a.handle.endsWith("claude"));
+    const posted: string[] = [];
+    await page.route(`${boardUrl}/messages`, async (r) => {
+      if (r.request().method() === "POST") posted.push(r.request().postDataJSON().text);
+      await r.continue();
+    });
+    const draft = page.getByRole("textbox", { name: "Message" });
+    const menu = page.getByRole("listbox", { name: "Mention someone" });
+    const options = menu.getByRole("option");
+
+    await draft.click();
+    await draft.pressSequentially("@");
+    await expect(options).toHaveCount(2);
+    await draft.press("ArrowUp");
+    await expect(options.nth(1)).toHaveAttribute("aria-selected", "true");
+    await draft.press("ArrowDown");
+    await expect(options.nth(0)).toHaveAttribute("aria-selected", "true");
+    await draft.pressSequentially("cl");
+    await expect(options).toHaveCount(1);
+    await draft.press("Escape");
+    await expect(menu).toHaveCount(0);
+
+    await draft.fill("");
+    await draft.pressSequentially("Ping @cl");
+    await expect(options).toHaveCount(1);
+    await page.getByRole("button", { name: "Labels" }).focus();
+    await expect(menu).toHaveCount(0);
+    await draft.focus();
+    await expect(options).toHaveCount(1);
+    await draft.press("Tab");
+    await draft.pressSequentially("@");
+    await expect(menu).toBeVisible();
+    await draft.press("Shift+Enter");
+    await expect(menu).toHaveCount(0);
+    await draft.pressSequentially("cc @ad");
+    await expect(options).toHaveCount(1);
+    await draft.press("Enter");
+    await draft.pressSequentially("@");
+    await menu.getByRole("option", { name: /@ada/ }).click();
+    await draft.pressSequentially("@");
+    await expect(menu).toBeVisible();
+    await draft.press("ControlOrMeta+Enter");
+    await expect(draft).toHaveValue("");
+    expect(posted).toEqual([`Ping @[${claude.id}] @\ncc @[${ada.id}] @[${ada.id}] @`]);
+
+    const row = page.getByRole("list", { name: "Latest threads" }).getByRole("listitem").first();
+    await expect(row).toContainText(`Ping @${claude.handle}`);
+    await expect(row).not.toContainText("@[");
+    await row.getByRole("link").click();
+    await expect(page.getByRole("heading", { level: 1 })).toContainText(`Ping @${claude.handle}`);
+    await expect(page.getByRole("article").locator(".message-mention")).toHaveText([
+      `@${claude.handle}`,
+      "@ada",
+      "@ada",
+    ]);
+    await expect(page.getByRole("article")).not.toContainText("@[");
+    await draft.focus();
+    await draft.press("ArrowUp");
+    await expect(page.getByRole("textbox", { name: "Edit message text" })).toBeVisible();
+  });
 });

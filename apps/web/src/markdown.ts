@@ -3,6 +3,7 @@ import type { ThreadMessage } from "./api/thread.ts";
 import { renderTable, tableHeader } from "./markdown-table.ts";
 
 type Mention = NonNullable<ThreadMessage["mentions"]>[number];
+export type ActorHandles = ReadonlyMap<string, string | { handle: string }>;
 
 const actorId = String.raw`[^\[\]\s]+`;
 const actorReference = String.raw`@\[${actorId}\]`;
@@ -33,7 +34,7 @@ const previewLiterals = /<[^<>]*>|(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)|\uFFFC/g;
 const previewLinks = new RegExp(linkToken, "gu");
 const previewEmphasis = /\*\*((?:\*(?!\*)|[^*])+?)\*\*|(?<![\p{L}\p{N}_])_([^_]+)_(?![\p{L}\p{N}_])/gu;
 
-export function markdownPreview(text: string, mentions: readonly Mention[] = []): string {
+export function markdownPreview(text: string, mentions: readonly Mention[] = [], actors?: ActorHandles): string {
   const [firstLine = ""] = text.split(/\r\n?|\n/, 1);
   if (fence(firstLine)) return "";
   const atx = heading(firstLine);
@@ -50,7 +51,7 @@ export function markdownPreview(text: string, mentions: readonly Mention[] = [])
     const groups = match.at(-1) as { label: string };
     return groups.label;
   });
-  const handles = mentionHandles(mentions);
+  const handles = mentionHandles(mentions, actors);
   return stripPreviewEmphasis(captions)
     .replace(mentionToken, (token, id: string) => resolveMention(token, id, handles))
     .replace(/\uFFFC(\d+)\uFFFC/g, (_, index: string) => literals[Number(index)] ?? "")
@@ -126,8 +127,14 @@ function listItem(line: string) {
   return { marker: marker.slice(-1), start, indent: width + padding, text: space.slice(padding) + text };
 }
 
-function mentionHandles(mentions: readonly Mention[]) {
-  return new Map(mentions.flatMap(({ actor }) => (actor ? [[actor.id, actor.handle]] : [])));
+function mentionHandles(mentions: readonly Mention[], fallback?: ActorHandles) {
+  const handles = new Map<string, string>();
+  fallback?.forEach((entry, id) => {
+    const handle = typeof entry === "string" ? entry : entry.handle;
+    if (handle) handles.set(id, handle);
+  });
+  for (const { actor } of mentions) if (actor) handles.set(actor.id, actor.handle);
+  return handles;
 }
 
 const quote = /^ {0,3}>[ \t]?/;
@@ -213,8 +220,8 @@ function renderList(
   };
 }
 
-export function renderMarkdown(text: string, mentions: readonly Mention[] = []): ReactNode[] {
-  const handles = mentionHandles(mentions);
+export function renderMarkdown(text: string, mentions: readonly Mention[] = [], actors?: ActorHandles): ReactNode[] {
+  const handles = mentionHandles(mentions, actors);
   return renderBlocks(text.split(/\r\n?|\n/), (text) => inline(text, handles), 0);
 }
 

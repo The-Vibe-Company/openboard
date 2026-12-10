@@ -5,7 +5,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { archivedChannelsQuery, boardErrorText, boardKeys, threadsQuery } from "../../../../api/board.ts";
 import { browserClient } from "../../../../api/client.ts";
 import { sessionQuery } from "../../../../api/session.ts";
-import { tasksQuery } from "../../../../api/tasks.ts";
+import { taskActorsQuery, tasksQuery } from "../../../../api/tasks.ts";
 import { type ThreadMessage, threadErrorText, threadKeys, threadQuery } from "../../../../api/thread.ts";
 import { Composer, type ComposerDraft } from "../../../../components/Composer.tsx";
 import { MessageView } from "../../../../components/MessageView.tsx";
@@ -56,9 +56,13 @@ function editLastOwnMessage(root: ThreadMessage, replies: readonly ThreadMessage
 }
 
 function useThreadHeading(root: ThreadMessage | undefined, id: string, error: Error | null) {
+  const board = Route.useParams();
   const text = root?.deleted ? "" : root?.text;
-  const mentions = root?.mentions;
-  const preview = useMemo(() => (text === undefined ? null : markdownPreview(text, mentions)), [text, mentions]);
+  const hasRef = Boolean(text?.includes("@["));
+  const { data } = useQuery(taskActorsQuery(board, hasRef));
+  const actors = hasRef ? data : undefined;
+  const m = root?.mentions;
+  const preview = useMemo(() => (text === undefined ? null : markdownPreview(text, m, actors)), [text, m, actors]);
   const title = root ? preview || `Thread #${root.id}` : error && threadErrorText(error);
   const heading = useRef<HTMLHeadingElement>(null);
   const focusTarget = root ? id : title;

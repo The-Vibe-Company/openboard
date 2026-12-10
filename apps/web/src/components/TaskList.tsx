@@ -89,7 +89,7 @@ function TaskRow({
 }) {
   const task = message.task;
   if (!task) return null;
-  const title = markdownPreview(message.text, message.mentions) || `Thread #${message.id}`;
+  const title = markdownPreview(message.text, message.mentions, actors) || `Thread #${message.id}`;
   const detail = done && markdownPreview(task.result || task.reason || "");
   const replyCount = `${replies} ${replies === 1 ? "reply" : "replies"}`;
   return (
@@ -123,8 +123,8 @@ function TaskList({ board, query, tasks, done, manage, children }: TaskListProps
   const remaining = tasks.length - visible.length;
   const count = query?.hasNextPage ? `${tasks.length}+` : tasks.length;
   const title = done ? "Completed tasks" : "Open tasks";
-  const claims = tasks.some(({ message }) => message.task?.claim);
-  const { data: actors } = useQuery(taskActorsQuery(board, claims));
+  const needsActors = tasks.some(({ message }) => message.task?.claim || message.text.includes("@["));
+  const { data: actors } = useQuery(taskActorsQuery(board, needsActors));
 
   return (
     <section className="channel-tasks" aria-label="Tasks">

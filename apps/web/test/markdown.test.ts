@@ -135,6 +135,25 @@ test("resolves title mentions outside literal code and HTML", () => {
   );
 });
 
+test("resolves explicit @[actor-id] tokens using fallback actor handle map", () => {
+  const actors = new Map<string, string | { handle: string }>([
+    ["u_ada", "ada"],
+    ["c_1", { handle: "julian/claude" }],
+    ["u_empty", { handle: "" }],
+  ]);
+  const mentions = [{ written: "@ada", actor: { id: "u_ada", handle: "ada-meta", name: "Ada" }, candidates: [] }];
+  expect(renderMarkdown("Hi @[u_ada], @[c_1], @[u_empty], @[missing]", mentions, actors)).toMatchObject([
+    element("p", [
+      "Hi ",
+      element("span", "@ada-meta", { className: "message-mention" }),
+      ", ",
+      element("span", "@julian/claude", { className: "message-mention" }),
+      ", @[u_empty], @[missing]",
+    ]),
+  ]);
+  expect(markdownPreview("Ping @[c_1] and `@[c_1]`", [], actors)).toBe("Ping @julian/claude and @[c_1]");
+});
+
 test("renders aligned cells and escaped pipes without activating raw HTML or unsafe links", () => {
   const unsafe = "<img src=x> [click](javascript:alert(1))";
   const header = ["Status", "Detail", "Notes"].map((name) => element("th", [name]));
