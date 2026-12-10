@@ -952,7 +952,7 @@ Start a thread as a task, or make a task of the thread `re` roots.
 
 ```sh
 ob tasks create (<channel> <text> | <re>) [--for <for>] [--needs <needs>]... [--label <k=v>]... [--attach <attach>]... [--claim] [--lease <lease>] [--no-sync] [--idempotency-key <idempotency-key>] [--schema <name@v>]
-ob tasks create <channel> --file <path|-> [--idempotency-key <id>]
+ob tasks create <channel> --file <path|-> [--idempotency-key <id>] [--no-sync]
 ob tasks create <channel> --file <path|-> (--single | --schema <name@v>)
 ```
 

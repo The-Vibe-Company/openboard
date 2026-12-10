@@ -1,3 +1,4 @@
+import { BoardError } from "@openboard/contract";
 import { threadHandles, threadMessage } from "../format-thread.ts";
 import { messageLine, messagePreview, shellWord, terminalLine } from "../output.ts";
 import { type Command, type CommandContext, Misuse } from "./index.ts";
@@ -6,6 +7,7 @@ import { closest } from "./utility/suggest.ts";
 
 /** A decimal argument names a message, as upstream's `read` takes it; anything else names a channel. */
 const MESSAGE_ID = /^\d+$/;
+const BOARD_CURSOR = /^(?:0|[1-9]\d{0,14})$/;
 const OPTIONS = new Set([
   "--label",
   "--by",
@@ -18,13 +20,45 @@ const OPTIONS = new Set([
   "--re",
 ]);
 
+function threadAfterError(ctx: CommandContext, id: string, cursor: string): BoardError {
+  const command = [
+    "ob",
+    ...(ctx.profile === undefined ? [] : ["--as", ctx.profile]),
+    ...(ctx.urlOverride === undefined ? [] : ["--url", ctx.urlOverride]),
+  ];
+  const read = { kind: "run", argv: [...command, "read", id] } as const;
+  const canWait = BOARD_CURSOR.test(cursor);
+  return new BoardError(
+    "invalid_request",
+    "--after on a thread takes a message ID from that thread, not a feed cursor.",
+    {
+      hint: "Pass the thread root ID or one of its reply IDs. To wait for updates, use a decimal board cursor with ob wait.",
+      next: canWait ? [read, { kind: "run", argv: [...command, "wait", "--re", id, "--after", cursor] }] : [read],
+    },
+  );
+}
+
 /** The thread of message `id`: the message, then each reply indented under it. */
 async function readThread(
   ctx: CommandContext,
   input: Parameters<CommandContext["client"]["readThread"]>[0],
   labels: readonly string[],
 ): Promise<void> {
-  const thread = await ctx.client.readThread(input);
+  const { id, after } = input;
+  if (after !== undefined && !BOARD_CURSOR.test(after)) throw threadAfterError(ctx, id, after);
+  const thread = await ctx.client.readThread(input).catch(async (error: unknown) => {
+    if (after !== undefined) {
+      const { BoardError } = await import("@the-vibe-company/openboard");
+      if (
+        error instanceof BoardError &&
+        error.code === "invalid_request" &&
+        error.message === "after: that ID isn't a message of this thread"
+      ) {
+        throw threadAfterError(ctx, id, after);
+      }
+    }
+    throw error;
+  });
   const filters = labels.map((label) => {
     const at = label.indexOf("=");
     return at < 0 ? { key: label } : { key: label.slice(0, at), values: label.slice(at + 1).split("|") };
