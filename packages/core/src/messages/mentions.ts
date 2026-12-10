@@ -3,12 +3,46 @@ import { MESSAGE_TEXT_MAX, type Mention, type MentionActor } from "@openboard/co
 import { findBlocks } from "../schemas/blocks.ts";
 
 const name = "[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?";
-// Skip code and explicit actor references so only bare handles can be rewritten.
-const tokens = new RegExp(
-  "```[\\s\\S]*?```|`[^`\\n]*`|(?<![\\w@.-])@\\[([^\\]\\s]+)\\]|" +
-    `(?<![\\w@.-])@(${name}(?:/${name})?)(?!:\\S|[a-z0-9_/-]|\\.(?=[a-z0-9]))`,
-  "gi",
-);
+
+type MentionToken = { at: number; written: string; handle?: string; actor?: string };
+
+function* mentionTokens(text: string): Generator<MentionToken, void> {
+  const tokens = new RegExp(
+    "```[\\s\\S]*?```|`[^`\\n]*`|(?<![\\w@.-])@\\[|" +
+      `(?<![\\w@.-])@(${name}(?:/${name})?)(?!:\\S|[a-z0-9_/-]|\\.(?=[a-z0-9]))`,
+    "gi",
+  );
+  const delimiter = /[\]\s]/g;
+  let end = 0;
+  for (let match = tokens.exec(text); match; match = tokens.exec(text)) {
+    const [written, handle] = match;
+    const at = match.index;
+    if (handle !== undefined) yield { at, written, handle };
+    if (written !== "@[") continue;
+
+    const start = tokens.lastIndex;
+    // Reuse the first delimiter across openers in the same run, even when the run is unclosed.
+    if (end < start) {
+      delimiter.lastIndex = start;
+      end = delimiter.exec(text)?.index ?? text.length;
+    }
+    if (end === start || text[end] !== "]") continue;
+    tokens.lastIndex = end + 1;
+    yield { at, written: text.slice(at, end + 1), actor: text.slice(start, end) };
+  }
+}
+
+function replaceMentions(text: string, replace: (token: MentionToken) => string): string {
+  let result = "";
+  let offset = 0;
+  for (const token of mentionTokens(text)) {
+    const replacement = replace(token);
+    if (replacement === token.written) continue;
+    result += text.slice(offset, token.at) + replacement;
+    offset = token.at + token.written.length;
+  }
+  return result + text.slice(offset);
+}
 
 function outsideBlocks(text: string) {
   let blocks: ReturnType<typeof findBlocks> | undefined;
@@ -23,15 +57,17 @@ function outsideBlocks(text: string) {
 
 export function mentionedHandles(text: string): ReadonlySet<string> {
   const outside = outsideBlocks(text);
-  return new Set(
-    [...text.matchAll(tokens)].flatMap((match) => (match[2] && outside(match.index) ? [match[2].toLowerCase()] : [])),
-  );
+  const handles = new Set<string>();
+  for (const { handle, at } of mentionTokens(text)) {
+    if (handle !== undefined && outside(at)) handles.add(handle.toLowerCase());
+  }
+  return handles;
 }
 
 export function referencesActor(text: string, actor: string): boolean {
   const outside = outsideBlocks(text);
-  for (const match of text.matchAll(tokens)) {
-    if (match[1] === actor && outside(match.index)) return true;
+  for (const token of mentionTokens(text)) {
+    if (token.actor === actor && outside(token.at)) return true;
   }
   return false;
 }
@@ -39,10 +75,8 @@ export function referencesActor(text: string, actor: string): boolean {
 /** Hide explicit references to other actors when showing text to a blind writer. */
 export function redactActorMentions(text: string, own: string): string {
   const outside = outsideBlocks(text);
-  return text.replace(
-    tokens,
-    (written: string, actor: string | undefined, _handle: string | undefined, offset: number) =>
-      actor !== undefined && actor !== own && outside(offset) ? "@…" : written,
+  return replaceMentions(text, ({ written, actor, at }) =>
+    actor !== undefined && actor !== own && outside(at) ? "@…" : written,
   );
 }
 
@@ -95,22 +129,19 @@ export function settleMentions(
   const { exact, qualified } = actorsByHandle(actors, handles);
   const found = new Map<string, Mention>();
   const outside = outsideBlocks(text);
-  const settled = text.replace(
-    tokens,
-    (written: string, _actor: string | undefined, handle: string | undefined, offset: number) => {
-      if (handle === undefined || !outside(offset)) return written;
-      const key = handle.toLowerCase();
-      let mention = found.get(key);
-      if (!mention) {
-        const matches = exact.get(key) ?? [];
-        const inThread = matches.filter((actor) => threadWriters?.has(actor.id));
-        const actor = (matches.length === 1 ? matches[0] : inThread.length === 1 ? inThread[0] : null) ?? null;
-        mention = { written, actor, candidates: actor ? [] : matches.length ? matches : (qualified.get(key) ?? []) };
-        found.set(key, mention);
-      }
-      return mention.actor ? `@[${mention.actor.id}]` : written;
-    },
-  );
+  const settled = replaceMentions(text, ({ written, handle, at }) => {
+    if (handle === undefined || !outside(at)) return written;
+    const key = handle.toLowerCase();
+    let mention = found.get(key);
+    if (!mention) {
+      const matches = exact.get(key) ?? [];
+      const inThread = matches.filter((actor) => threadWriters?.has(actor.id));
+      const actor = (matches.length === 1 ? matches[0] : inThread.length === 1 ? inThread[0] : null) ?? null;
+      mention = { written, actor, candidates: actor ? [] : matches.length ? matches : (qualified.get(key) ?? []) };
+      found.set(key, mention);
+    }
+    return mention.actor ? `@[${mention.actor.id}]` : written;
+  });
   const mentions = [...found.values()];
   if (settled.length <= MESSAGE_TEXT_MAX) return { text: settled, mentions };
   return {

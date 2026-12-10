@@ -4,13 +4,23 @@ import { authorText, terminalLine, terminalText } from "./output.ts";
 
 function* actorReferences(text: string) {
   const blocks = findBlockFences(text);
+  const tokens = /```[\s\S]*?```|`[^`\n]*`|(?<![\w@.-])@\[/g;
+  const delimiter = /[\]\s]/g;
   let blockIndex = 0;
-  for (const match of text.matchAll(/```[\s\S]*?```|`[^`\n]*`|(?<![\w@.-])@\[([^\]\s]+)\]/g)) {
-    const [written, id] = match;
-    if (id === undefined) continue;
+  let end = 0;
+  for (let match = tokens.exec(text); match; match = tokens.exec(text)) {
+    if (match[0] !== "@[") continue;
+    const start = tokens.lastIndex;
+    // Reuse the first delimiter across openers in the same run, even when the run is unclosed.
+    if (end < start) {
+      delimiter.lastIndex = start;
+      end = delimiter.exec(text)?.index ?? text.length;
+    }
+    if (end === start || text[end] !== "]") continue;
+    tokens.lastIndex = end + 1;
     let block = blocks[blockIndex];
     while (block && block.end <= match.index) block = blocks[++blockIndex];
-    if (!block || match.index < block.start) yield { written, id, at: match.index };
+    if (!block || match.index < block.start) yield { id: text.slice(start, end), at: match.index, end: end + 1 };
   }
 }
 
@@ -21,7 +31,7 @@ function shownText(text: string, handles: ReadonlyMap<string, string>): string {
     const handle = handles.get(reference.id);
     if (handle === undefined) continue;
     rendered += `${text.slice(at, reference.at)}@${terminalLine(handle)}`;
-    at = reference.at + reference.written.length;
+    at = reference.end;
   }
   return rendered + text.slice(at);
 }
