@@ -223,7 +223,7 @@ function derive(operation: Contracted & { cli: CliSpec }): Command {
     usage: post
       ? `ob post <channel> <text> ${options.filter((option) => !option.startsWith("[--re ")).join(" ")}\nob post <channel> --file <path|->\nob post --re <id> (<text>|- | --file <path|->)\nob post <channel> --attach <file>`
       : createTask
-        ? `${usage}\nob tasks create <channel> --file <path|-> [--idempotency-key <id>]\nob tasks create <channel> --file <path|-> (--single | --schema <name@v>)`
+        ? `${usage}\nob tasks create <channel> --file <path|-> [--idempotency-key <id>] [--no-sync]\nob tasks create <channel> --file <path|-> (--single | --schema <name@v>)`
         : usage,
     async run(ctx) {
       const file = write && hasOption("--file", ctx, flags, fields);

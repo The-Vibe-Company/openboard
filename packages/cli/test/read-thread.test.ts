@@ -143,6 +143,57 @@ test("ob read forwards the reply cursor and limit for a message ID", async () =>
   expect(urls).toEqual([`${env.BOARD_URL}/messages/1?after=2&limit=3`]);
 });
 
+test.each(["1031.1024", "not-an-id"])(
+  "ob read rejects %s without suggesting an unusable wait cursor",
+  async (after) => {
+    const { code, lines, urls } = run(["read", "1024", "--after", after], {});
+    expect(await code).toBe(1);
+    expect(urls).toEqual([]);
+    expect(lines.err).toEqual([
+      "error: invalid_request: --after on a thread takes a message ID from that thread, not a feed cursor.",
+      "Pass the thread root ID or one of its reply IDs. To wait for updates, use a decimal board cursor with ob wait.",
+      "next: ob read 1024",
+    ]);
+  },
+);
+
+test.each([
+  ["1024", "1031", true],
+  ["1025", "1031", true],
+  ["1024", "1033", false],
+])("ob read %s --after %s only suggests a usable wait command for the root", async (id, after, canWait) => {
+  const refusal = { error: { code: "invalid_request", message: "after: that ID isn't a message of this thread" } };
+  const board = "https://other.example/api/acme/main";
+  const err: string[] = [];
+  const urls: string[] = [];
+  const code = await runCli(["--url", board, "read", id, "--after", after, "--json"], env, {
+    output: { out: () => {}, err: (line) => err.push(line) },
+    async fetch(request) {
+      urls.push(request.url);
+      if (new URL(request.url).searchParams.has("after")) return Response.json(refusal, { status: 400 });
+      return Response.json({ message: message("1024", "root"), replies: [], cursor: "1032" });
+    },
+  });
+  expect(code).toBe(1);
+  expect(urls).toEqual([`${board}/messages/${id}?after=${after}`, `${board}/messages/${id}?limit=1`]);
+  expect(JSON.parse(err.join("\n"))).toMatchObject({
+    status: 400,
+    reason: "invalid_request",
+    message: "--after on a thread takes a message ID from that thread, not a feed cursor.",
+    next: [
+      { kind: "run", argv: ["ob", "--url", board, "read", id] },
+      ...(canWait ? [{ kind: "run", argv: ["ob", "--url", board, "wait", "--re", "1024", "--after", after] }] : []),
+    ],
+  });
+});
+
+test("ob read leaves other invalid_request errors alone when --after is present", async () => {
+  const refusal = { error: { code: "invalid_request", message: "invalid thread limit" } };
+  const { code, lines } = run(["read", "1024", "--after", "1031"], refusal, 400);
+  expect(await code).toBe(1);
+  expect(lines.err).toEqual(["error: invalid_request: invalid thread limit"]);
+});
+
 test("ob read <channel> --after resumes a full page without skipping threads below the board head", async () => {
   const page = { threads: [{ message: message("3", "later"), replies: 0, last: null }], cursor: "5" };
   const { code, lines, urls } = run(["read", "dev", "--after", "2", "--limit", "1"], page);

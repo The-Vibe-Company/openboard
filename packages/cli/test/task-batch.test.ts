@@ -135,6 +135,36 @@ test("batch plans can exceed the single-message input cap", async () => {
   ).toBe(0);
 });
 
+test("tasks create --file --no-sync defaults omitted values and keeps explicit overrides", async () => {
+  const tasks = [{ text: "default" }, { text: "opt in to sync", noSync: false }, { text: "no sync", noSync: true }];
+  expect(
+    await runCli([...args, "--no-sync"], env, {
+      readStdin: () => JSON.stringify(tasks),
+      output: {
+        out() {},
+        err(message) {
+          throw new Error(message);
+        },
+      },
+      async fetch(request) {
+        if (request.method === "GET") return missingBatch();
+        expect(await request.json()).toMatchObject({
+          channel: "dev",
+          tasks: [{ text: "default", noSync: true }, tasks[1], tasks[2]],
+        });
+        return Response.json({ tasks: [{ id: "1" }, { id: "2" }, { id: "3" }] });
+      },
+    }),
+  ).toBe(0);
+});
+
+test("tasks create help lists --no-sync on the batch usage line", async () => {
+  const lines: string[] = [];
+  const output = { out: (line: string) => lines.push(line), err: () => {} };
+  expect(await runCli(["tasks", "create", "--help"], env, { output })).toBe(0);
+  expect(lines.join("\n")).toContain("ob tasks create <channel> --file <path|-> [--idempotency-key <id>] [--no-sync]");
+});
+
 test("batch resumes after a change in the batch limit and resolves saved prerequisites", async () => {
   const tasks = [
     { key: "last", text: "last", needs: "task-49" },

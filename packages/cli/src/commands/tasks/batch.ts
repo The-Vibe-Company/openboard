@@ -201,11 +201,18 @@ async function submitPlan(
 }
 
 export async function runTaskBatch(ctx: CommandContext, input: Record<string, unknown>) {
-  const { channel, id, file, ...extra } = input;
+  const { channel, id, file, noSync, ...extra } = input;
   if (typeof channel !== "string" || typeof file !== "string" || Object.keys(extra).length) {
-    throw new Misuse("a batch takes a channel, --file and an optional --idempotency-key. Use --single for one task");
+    throw new Misuse(
+      "a batch takes a channel, --file, optional --idempotency-key and --no-sync. Use --single for one task",
+    );
   }
   const inputOrder = parsePlan(readText(file, ctx.readStdin, planMaxBytes));
+  if (noSync === true) {
+    for (const task of inputOrder) {
+      if (task.noSync === undefined) task.noSync = true;
+    }
+  }
   const drafts = orderPlan(inputOrder);
   const key = typeof id === "string" ? id : ctx.randomId();
   const length = [...key].length;
