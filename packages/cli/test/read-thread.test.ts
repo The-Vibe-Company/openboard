@@ -157,19 +157,32 @@ test.each(["1031.1024", "not-an-id"])(
   },
 );
 
-test("ob read suggests waiting from a decimal cursor rejected by the thread", async () => {
+test.each([
+  ["1024", "1031", true],
+  ["1025", "1031", true],
+  ["1024", "1033", false],
+])("ob read %s --after %s only suggests a usable wait command for the root", async (id, after, canWait) => {
   const refusal = { error: { code: "invalid_request", message: "after: that ID isn't a message of this thread" } };
   const board = "https://other.example/api/acme/main";
-  const { code, lines, urls } = run(["--url", board, "read", "1024", "--after", "1031", "--json"], refusal, 400);
-  expect(await code).toBe(1);
-  expect(urls).toEqual([`${board}/messages/1024?after=1031`]);
-  expect(JSON.parse(lines.err.join("\n"))).toMatchObject({
+  const err: string[] = [];
+  const urls: string[] = [];
+  const code = await runCli(["--url", board, "read", id, "--after", after, "--json"], env, {
+    output: { out: () => {}, err: (line) => err.push(line) },
+    async fetch(request) {
+      urls.push(request.url);
+      if (new URL(request.url).searchParams.has("after")) return Response.json(refusal, { status: 400 });
+      return Response.json({ message: message("1024", "root"), replies: [], cursor: "1032" });
+    },
+  });
+  expect(code).toBe(1);
+  expect(urls).toEqual([`${board}/messages/${id}?after=${after}`, `${board}/messages/${id}?limit=1`]);
+  expect(JSON.parse(err.join("\n"))).toMatchObject({
     status: 400,
     reason: "invalid_request",
     message: "--after on a thread takes a message ID from that thread, not a feed cursor.",
     next: [
-      { kind: "run", argv: ["ob", "--url", board, "read", "1024"] },
-      { kind: "run", argv: ["ob", "--url", board, "wait", "--re", "1024", "--after", "1031"] },
+      { kind: "run", argv: ["ob", "--url", board, "read", id] },
+      ...(canWait ? [{ kind: "run", argv: ["ob", "--url", board, "wait", "--re", "1024", "--after", after] }] : []),
     ],
   });
 });

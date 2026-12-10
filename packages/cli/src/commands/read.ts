@@ -20,20 +20,21 @@ const OPTIONS = new Set([
   "--re",
 ]);
 
-function threadAfterError(ctx: CommandContext, id: string, cursor: string): BoardError {
+function threadAfterError(ctx: CommandContext, id: string, wait?: { root: string; cursor: string }): BoardError {
   const command = [
     "ob",
     ...(ctx.profile === undefined ? [] : ["--as", ctx.profile]),
     ...(ctx.urlOverride === undefined ? [] : ["--url", ctx.urlOverride]),
   ];
   const read = { kind: "run", argv: [...command, "read", id] } as const;
-  const canWait = BOARD_CURSOR.test(cursor);
   return new BoardError(
     "invalid_request",
     "--after on a thread takes a message ID from that thread, not a feed cursor.",
     {
       hint: "Pass the thread root ID or one of its reply IDs. To wait for updates, use a decimal board cursor with ob wait.",
-      next: canWait ? [read, { kind: "run", argv: [...command, "wait", "--re", id, "--after", cursor] }] : [read],
+      next: wait
+        ? [read, { kind: "run", argv: [...command, "wait", "--re", wait.root, "--after", wait.cursor] }]
+        : [read],
     },
   );
 }
@@ -45,7 +46,7 @@ async function readThread(
   labels: readonly string[],
 ): Promise<void> {
   const { id, after } = input;
-  if (after !== undefined && !BOARD_CURSOR.test(after)) throw threadAfterError(ctx, id, after);
+  if (after !== undefined && !BOARD_CURSOR.test(after)) throw threadAfterError(ctx, id);
   const thread = await ctx.client.readThread(input).catch(async (error: unknown) => {
     if (after !== undefined) {
       const { BoardError } = await import("@the-vibe-company/openboard");
@@ -54,7 +55,11 @@ async function readThread(
         error.code === "invalid_request" &&
         error.message === "after: that ID isn't a message of this thread"
       ) {
-        throw threadAfterError(ctx, id, after);
+        // A read target can be a reply, but the wait filter needs the root ID.
+        const thread = await ctx.client.readThread({ id, limit: 1 }).catch(() => undefined);
+        const wait =
+          thread && Number(after) <= Number(thread.cursor) ? { root: thread.message.id, cursor: after } : undefined;
+        throw threadAfterError(ctx, id, wait);
       }
     }
     throw error;
