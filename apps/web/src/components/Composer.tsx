@@ -5,9 +5,11 @@ import { type Ref, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { sessionQuery } from "../api/session.ts";
 import { MentionAlertsButton } from "../lib/notifications.tsx";
-import { Button, Input, PaperclipIcon, TagIcon, Textarea } from "../ui/index.ts";
+import { Button, Input, PaperclipIcon, TagIcon } from "../ui/index.ts";
 import { ComposerAttachments } from "./ComposerAttachments.tsx";
-import { type Board, onComposerKeyDown, type Uploaded, useComposerFiles, useDraftText } from "./ComposerHelpers.ts";
+import { type Board, type Uploaded, useComposerFiles, useDraftText } from "./ComposerHelpers.ts";
+import { ComposerTextarea } from "./ComposerMentionMenu.tsx";
+import { rewritePickedMentions } from "./composer-mentions.ts";
 import { SendLaterButton, SendLaterPopover } from "./SendLaterPopover.tsx";
 import "./Composer.css";
 
@@ -79,6 +81,13 @@ async function dispatchComposerDraft(
   }
 }
 
+function useUploadBoard(board?: Board) {
+  const { data: session, error } = useQuery({ ...sessionQuery, enabled: Boolean(board) });
+  // An explicit empty proof skips per-upload session lookups in tokenless sessions.
+  const uploadBoard = board && session ? { ...board, csrf: session.csrf ?? "" } : undefined;
+  return { uploadBoard, sessionError: board && !session ? error : null };
+}
+
 function useComposerState({ board, replyTo, defaultMode, onPost, onCreateTask, allowTask }: ComposerProps) {
   const [selectedMode, setMode] = useState(defaultMode ?? "message");
   const mode = allowTask && onCreateTask ? selectedMode : "message";
@@ -91,14 +100,14 @@ function useComposerState({ board, replyTo, defaultMode, onPost, onCreateTask, a
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const clientId = useRef<string | null>(null);
+  const picked = useRef(new Map<string, string>());
   const submitting = useRef(false);
-  const { data: session, error: sessionError } = useQuery({ ...sessionQuery, enabled: Boolean(board) });
-  // An explicit empty proof skips per-upload session lookups in tokenless sessions.
-  const uploadBoard = board && session ? { ...board, csrf: session.csrf ?? "" } : undefined;
+  const { uploadBoard, sessionError } = useUploadBoard(board);
   const att = useComposerFiles(uploadBoard, clientId, setError, pending);
   const canSubmit = Boolean(text.trim() || (mode === "message" && att.files.length > 0));
   const clear = () => {
     clearDraft();
+    picked.current.clear();
     setLabelsText("");
     setNeedsText("");
     att.clearFiles();
@@ -113,7 +122,8 @@ function useComposerState({ board, replyTo, defaultMode, onPost, onCreateTask, a
     setError(null);
     setStatus(null);
     try {
-      await dispatchComposerDraft(mode, text, clientId.current, att.files, labelsText, needsText, onPost, onCreateTask);
+      const body = rewritePickedMentions(text, picked.current);
+      await dispatchComposerDraft(mode, body, clientId.current, att.files, labelsText, needsText, onPost, onCreateTask);
       clear();
     } catch (cause) {
       setError(cause instanceof Error ? cause : new Error("Could not post the message."));
@@ -128,6 +138,7 @@ function useComposerState({ board, replyTo, defaultMode, onPost, onCreateTask, a
     clientId.current = null;
   };
   return {
+    ...att,
     mode,
     setMode: (next: typeof mode) => {
       if (next !== mode) clientId.current = null;
@@ -145,17 +156,14 @@ function useComposerState({ board, replyTo, defaultMode, onPost, onCreateTask, a
     setStatus,
     text,
     setText: update(setText),
+    picked,
     labelsText,
     setLabelsText: update(setLabelsText),
     needsText,
     setNeedsText: update(setNeedsText),
-    ...att,
     canSubmit,
-    canAttach: Boolean(uploadBoard),
     pending,
-    hint:
-      mode === "task" ? "Describe the task… First line becomes the task title" : "Write a message… Markdown supported",
-    error: error ?? (board && !session ? sessionError : null),
+    error: error ?? sessionError,
     submit,
   };
 }
@@ -165,6 +173,7 @@ export function Composer(props: ComposerProps) {
   const messageId = useId();
   const s = useComposerState(props);
   const isTask = s.mode === "task";
+  const hint = isTask ? "Describe the task… First line becomes the task title" : "Write a message… Markdown supported";
   return (
     <form
       ref={ref}
@@ -176,15 +185,13 @@ export function Composer(props: ComposerProps) {
       <label htmlFor={messageId} className={allowTask ? "sr-only" : "composer-label"}>
         Message
       </label>
-      <Textarea
+      <ComposerTextarea
         id={messageId}
-        rows={3}
-        placeholder={placeholder ?? s.hint}
-        value={s.text}
-        readOnly={s.pending}
-        onChange={(e) => s.setText(e.currentTarget.value)}
-        onPaste={s.pending ? undefined : s.onPaste}
-        onKeyDown={(e) => onComposerKeyDown(e, s.setText, onEditLastOwn)}
+        board={board}
+        replyTo={replyTo}
+        placeholder={placeholder ?? hint}
+        s={s}
+        onEditLastOwn={onEditLastOwn}
       />
       {s.dragging && <div className="composer-drop-hint">Drop files to attach</div>}
       <ComposerExtras
@@ -214,7 +221,7 @@ export function Composer(props: ComposerProps) {
         uploading={s.uploading}
         pending={s.pending}
         canSubmit={s.canSubmit}
-        canAttach={s.canAttach}
+        canAttach={Boolean(s.uploadBoard)}
         onFilesSelected={s.onFilesSelected}
         onToggleLabels={() => s.setShowLabels((cur) => !cur)}
         sendLater={{ show: s.showSendLater, onToggle: () => s.setShowSendLater((cur) => !cur) }}

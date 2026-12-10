@@ -48,6 +48,67 @@
   box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
 }
 
+.composer-input-wrap {
+  position: relative;
+}
+.composer-mention-menu {
+  position: absolute;
+  inset-block-end: calc(100% + var(--space));
+  inset-inline-start: 0;
+  z-index: 20;
+  display: grid;
+  gap: 2px;
+  inline-size: min(100%, 22rem);
+  max-block-size: min(16rem, 45dvh);
+  padding: var(--space);
+  overflow-y: auto;
+  border: var(--stroke) solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-raised);
+  box-shadow: var(--overlay-shadow);
+}
+.composer-mention-option,
+.composer-mention-text {
+  display: flex;
+  align-items: center;
+  gap: calc(1.5 * var(--space));
+}
+.composer-mention-option {
+  inline-size: 100%;
+  min-block-size: var(--control-small);
+  padding: var(--space) calc(2 * var(--space));
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+.composer-mention-option:hover,
+.composer-mention-option[data-active="true"] {
+  background: var(--surface-hover);
+}
+.composer-mention-text {
+  flex: 1;
+  min-inline-size: 0;
+}
+.composer-mention-text > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer-mention-handle {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--type-small);
+}
+.composer-mention-kind {
+  padding: 0 var(--space);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--type-small);
+}
+
 .composer textarea {
   display: block;
   inline-size: 100%;

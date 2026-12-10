@@ -5,13 +5,13 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { archivedChannelsQuery, boardErrorText, boardKeys, threadsQuery } from "../../../../api/board.ts";
 import { browserClient } from "../../../../api/client.ts";
 import { sessionQuery } from "../../../../api/session.ts";
-import { tasksQuery } from "../../../../api/tasks.ts";
+import { taskActorsQuery, tasksQuery } from "../../../../api/tasks.ts";
 import { type ThreadMessage, threadErrorText, threadKeys, threadQuery } from "../../../../api/thread.ts";
 import { Composer, type ComposerDraft } from "../../../../components/Composer.tsx";
 import { MessageView } from "../../../../components/MessageView.tsx";
 import { TaskState } from "../../../../components/TaskState.tsx";
 import { useReplyHighlight } from "../../../../lib/notifications.tsx";
-import { markdownPreview } from "../../../../markdown.ts";
+import { type ActorHandles, markdownPreview } from "../../../../markdown.ts";
 import { Badge, Button, ClockIcon } from "../../../../ui/index.ts";
 
 export const Route = createFileRoute("/$org/$board/t/$id")({
@@ -55,10 +55,10 @@ function editLastOwnMessage(root: ThreadMessage, replies: readonly ThreadMessage
     document.querySelector<HTMLButtonElement>(`#reply-${target.id} button[aria-label="Edit message"]`)?.click();
 }
 
-function useThreadHeading(root: ThreadMessage | undefined, id: string, error: Error | null) {
+function useThreadHeading(root: ThreadMessage | undefined, id: string, error: Error | null, actors?: ActorHandles) {
   const text = root?.deleted ? "" : root?.text;
-  const mentions = root?.mentions;
-  const preview = useMemo(() => (text === undefined ? null : markdownPreview(text, mentions)), [text, mentions]);
+  const m = root?.mentions;
+  const preview = useMemo(() => (text === undefined ? null : markdownPreview(text, m, actors)), [text, m, actors]);
   const title = root ? preview || `Thread #${root.id}` : error && threadErrorText(error);
   const heading = useRef<HTMLHeadingElement>(null);
   const focusTarget = root ? id : title;
@@ -89,7 +89,8 @@ function ThreadDetail({ params }: { params: { org: string; board: string; id: st
   const { data } = thread;
   const root = data?.message;
   const { person, writeCsrf } = useThreadWriteAccess(board, root?.channel);
-  const { title, heading } = useThreadHeading(root, id, thread.isError ? thread.error : null);
+  const { data: actors } = useQuery(taskActorsQuery(board, Boolean(!root?.deleted && root?.text.includes("@["))));
+  const { title, heading } = useThreadHeading(root, id, thread.isError ? thread.error : null, actors);
   if (title === null) return <p role="status">Loading thread…</p>;
 
   return (

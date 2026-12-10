@@ -4,6 +4,7 @@ import { boardKeys } from "../api/board.ts";
 import { browserClient } from "../api/client.ts";
 import { Button, ClockIcon, Input } from "../ui/index.ts";
 import type { Board, Uploaded } from "./ComposerHelpers.ts";
+import { rewritePickedMentions } from "./composer-mentions.ts";
 
 export type ScheduleTimingInput = { inDuration: string; atLocal: string; every: string; times: string };
 
@@ -44,6 +45,7 @@ type Target = {
   uploadBoard?: Board & { csrf: string };
   channel: string;
   text: string;
+  picked?: { current: ReadonlyMap<string, string> };
   files: readonly Uploaded[];
   canSubmit: boolean;
   uploading: boolean;
@@ -72,7 +74,7 @@ export function SendLaterPopover(p: {
     try {
       await browserClient(window.location.origin, p.s.uploadBoard).createSchedule({
         ...(p.replyTo ? { re: p.replyTo } : { channel: p.s.channel }),
-        text: p.s.text,
+        text: p.s.picked ? rewritePickedMentions(p.s.text, p.s.picked.current) : p.s.text,
         ...(p.s.files.length ? { attachments: p.s.files.map((x) => x.id) } : {}),
         ...(p.labels ? { labels: p.labels } : {}),
         ...buildScheduleTiming(f),

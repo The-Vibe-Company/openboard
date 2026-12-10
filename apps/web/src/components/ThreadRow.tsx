@@ -1,6 +1,8 @@
+import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
 import type { ComponentPropsWithRef, MouseEvent } from "react";
 import type { ThreadSummary } from "../api/board.ts";
+import { taskActorsQuery } from "../api/tasks.ts";
 import { markdownPreview } from "../markdown.ts";
 import { Avatar } from "../ui/index.ts";
 import "./ThreadRow.css";
@@ -32,6 +34,7 @@ export function ThreadRow({
 }) {
   const board = useParams({ from: "/$org/$board" });
   const { message, last, replies } = thread;
+  const { data: actors } = useQuery(taskActorsQuery(board, !message.deleted && message.text.includes("@[")));
   const author = message.author?.name ?? message.from ?? message.by.profile ?? message.by.actor;
   const kind = message.author?.kind;
   const date = (last ?? message).createdAt;
@@ -62,7 +65,7 @@ export function ThreadRow({
           <div className="channel-thread-preview">
             {message.deleted
               ? "Message deleted"
-              : markdownPreview(message.text, message.mentions) || `Thread #${message.id}`}
+              : markdownPreview(message.text, message.mentions, actors) || `Thread #${message.id}`}
           </div>
         </div>
       </Link>

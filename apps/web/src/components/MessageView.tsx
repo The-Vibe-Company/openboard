@@ -5,7 +5,7 @@ import { boardKeys } from "../api/board.ts";
 import { browserClient } from "../api/client.ts";
 import { taskActorsQuery } from "../api/tasks.ts";
 import { type ThreadMessage, threadKeys } from "../api/thread.ts";
-import { markdownCodeRanges, renderMarkdown } from "../markdown.ts";
+import { type ActorHandles, markdownCodeRanges, renderMarkdown } from "../markdown.ts";
 import { Avatar, Button, Textarea } from "../ui/index.ts";
 import { BlockView } from "./BlockView.tsx";
 import { emojiGlyph } from "./EmojiGlyph.ts";
@@ -37,10 +37,10 @@ function matchesBlock(
 
 type MessageBody = Pick<ThreadMessage, "text" | "mentions" | "blocks">;
 
-function messageBody({ text, mentions, blocks }: MessageBody, board: Board) {
-  if (!blocks?.length) return renderMarkdown(text, mentions);
+function messageBody({ text, mentions, blocks }: MessageBody, board: Board, actors?: ActorHandles) {
+  if (!blocks?.length) return renderMarkdown(text, mentions, actors);
   const fences = findBlockFences(text);
-  if (fences.length !== blocks.length) return renderMarkdown(text, mentions);
+  if (fences.length !== blocks.length) return renderMarkdown(text, mentions, actors);
   const code = markdownCodeRanges(text);
   let codeIndex = 0;
   const parts = [];
@@ -52,13 +52,13 @@ function messageBody({ text, mentions, blocks }: MessageBody, board: Board) {
     if (!closed || !matchesBlock(block, id) || (range && range.start < start)) continue;
     parts.push(
       <Fragment key={start}>
-        {renderMarkdown(text.slice(cursor, start), mentions)}
+        {renderMarkdown(text.slice(cursor, start), mentions, actors)}
         <BlockView id={id} data={block.data} source={source} board={board} />
       </Fragment>,
     );
     cursor = end;
   }
-  return [...parts, <Fragment key={text.length}>{renderMarkdown(text.slice(cursor), mentions)}</Fragment>];
+  return [...parts, <Fragment key={text.length}>{renderMarkdown(text.slice(cursor), mentions, actors)}</Fragment>];
 }
 
 function formatBytes(bytes: number): string {
@@ -239,9 +239,10 @@ function MessageContent({
   onSubmitEdit: (event: FormEvent<HTMLFormElement>) => void;
 }) {
   const { text, mentions, blocks, revision, deleted } = message;
+  const { data: actors } = useQuery(taskActorsQuery(board, !deleted && text.includes("@[")));
   const body = useMemo(
-    () => <Fragment key={revision}>{deleted ? null : messageBody({ text, mentions, blocks }, board)}</Fragment>,
-    [text, mentions, blocks, revision, deleted, board],
+    () => <Fragment key={revision}>{deleted ? null : messageBody({ text, mentions, blocks }, board, actors)}</Fragment>,
+    [text, mentions, blocks, revision, deleted, board, actors],
   );
   const focusEdit = useCallback((field: HTMLTextAreaElement | null) => field?.focus(), []);
   if (editing) {
