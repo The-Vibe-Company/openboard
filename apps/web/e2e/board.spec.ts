@@ -38,7 +38,7 @@ test("a member sees the latest threads and keeps the selected channel on reload"
 
       await memberPage.goto(`${server.url}/acme/main`);
       const sidebar = memberPage.getByRole("navigation", { name: "Channels" });
-      await expect(sidebar.getByRole("link")).toHaveText(["announcements", "dev", "general"]);
+      await expect(sidebar.locator(".shell-channel-row a")).toHaveText(["announcements", "dev", "general"]);
       await sidebar.getByRole("link", { name: "dev", exact: true }).click();
       await expect(memberPage).toHaveURL(`${server.url}/acme/main?channel=dev`);
       const rows = memberPage.getByRole("list", { name: "Latest threads" }).getByRole("listitem");
@@ -132,14 +132,14 @@ for (const width of [1280, 375]) {
         } else {
           await expect(menu).toBeHidden();
         }
-        await expect(channels.getByRole("link")).toHaveText(["engineering", "general"]);
-        await channels.getByRole("link", { name: "general" }).click();
+        await expect(channels.locator(".shell-channel-row a")).toHaveText(["engineering", "general"]);
+        await channels.getByRole("link", { name: "general", exact: true }).click();
         if (width === 375) {
           await expect(channels).toBeHidden();
           await expect(menu).toBeFocused();
           await menu.click();
         }
-        const current = channels.getByRole("link", { name: "general" });
+        const current = channels.getByRole("link", { name: "general", exact: true });
         await expect(current).toHaveAttribute("aria-current", "page");
         await expect(current).toHaveCSS(
           "background-color",

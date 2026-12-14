@@ -123,7 +123,7 @@ for (const width of [1280, 390]) {
           await signedInScreenshot(
             "channel",
             `${board}?channel=dev`,
-            page.getByRole("link", { name: /Release discussion/ }),
+            page.getByRole("list", { name: "Latest threads" }).getByRole("link", { name: /Release discussion/ }),
           );
           await signedInScreenshot("empty-channel", `${board}?channel=notes`, heading("No messages yet"));
           await signedInScreenshot(

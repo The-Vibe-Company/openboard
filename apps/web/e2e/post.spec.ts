@@ -59,7 +59,7 @@ const test = base.extend<{ boardUrl: string; seedThread: boolean; seedAgent: boo
       await page.waitForURL(`${server.url}/acme/main`);
       if (seedThread) {
         await page.goto(`${server.url}/acme/main?channel=dev`);
-        await expect(page.getByText("Earlier thread")).toBeVisible();
+        await expect(page.getByRole("list", { name: "Latest threads" }).getByText("Earlier thread")).toBeVisible();
       }
       await use(`${server.url}/api/acme/main`);
     } finally {
@@ -120,7 +120,9 @@ test("a refusal keeps the draft and a double click retries it once", async ({ pa
   await post.dblclick();
   await expect(draft).toHaveValue("");
   await expect(error).toHaveCount(0);
-  await expect(page.getByText("retry this", { exact: true })).toHaveCount(1);
+  await expect(page.getByRole("list", { name: "Latest threads" }).getByText("retry this", { exact: true })).toHaveCount(
+    1,
+  );
   expect(requests).toEqual([
     { channel: "dev", text: "retry this", id: expect.stringMatching(/^[0-9a-f]{32}$/) },
     requests[0],
@@ -233,7 +235,10 @@ test("composer shortcuts, drafts, drop/paste queuing, send-later, schedules at, 
   );
   await draft.fill("Editable post");
   await page.getByRole("button", { name: "Post", exact: true }).click();
-  await page.getByRole("link", { name: /Editable post/ }).click();
+  await page
+    .getByRole("list", { name: "Latest threads" })
+    .getByRole("link", { name: /Editable post/ })
+    .click();
   await expect(page.getByRole("list", { name: "Thread messages" })).toContainText("Editable post");
   await draft.focus();
   await draft.press("ArrowUp");
@@ -285,7 +290,10 @@ test("uploading attachments shows per-file progress chips, supports cancelling o
     await expect(page.getByRole("list", { name: "Latest threads" }).getByRole("listitem").first()).toContainText(
       "With uploaded file",
     );
-    await page.getByRole("link", { name: /With uploaded file/ }).click();
+    await page
+      .getByRole("list", { name: "Latest threads" })
+      .getByRole("link", { name: /With uploaded file/ })
+      .click();
     await expect(page.getByRole("list", { name: "Attachments" })).toContainText("second.txt");
     await expect(page.getByRole("list", { name: "Attachments" })).not.toContainText("first.txt");
     const posted = (await readThreads(page, boardUrl)).find(

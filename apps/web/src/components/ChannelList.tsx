@@ -2,9 +2,18 @@ import type { Channel } from "@openboard/contract";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useMatch } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
-import { archivedChannelsQuery, channelsQuery } from "../api/board.ts";
+import { archivedChannelsQuery, channelsQuery, threadsQuery } from "../api/board.ts";
 import { followBoard, subscribeBoardEvents } from "../api/live.ts";
 import { type ChannelNode, channelTree, lastSeenIndex } from "./channel-tree.ts";
+import { ChannelThreads } from "./ChannelThreads.tsx";
+import {
+  isThreadsCollapsed,
+  patchCachedThreadPages,
+  resolveHighlight,
+  type SidebarThread,
+  threadFoldKey,
+  useSidebarThreads,
+} from "./sidebar-threads.ts";
 import "./ChannelList.css";
 
 type Props = {
@@ -41,6 +50,17 @@ export function useChannelLive({ org, board }: Props["params"], enabled: boolean
     const { queryKey } = options;
     let connected = false;
     const unsubscribe = subscribeBoardEvents(scope, (event) => {
+      if ("message" in event && event.message) {
+        const threadKey = threadsQuery(scope, event.message.channel).queryKey;
+        if (
+          queries.getQueryData(threadKey) !== undefined &&
+          queries.getQueriesData({ queryKey: threadKey, exact: true, type: "active" }).length === 0
+        ) {
+          queries.setQueryData(threadKey, (cached) =>
+            patchCachedThreadPages(cached, { type: event.type, message: event.message }),
+          );
+        }
+      }
       if (event.type !== "message.posted") return;
       const { id, channel: path, re } = event.message;
       const lastIndex = Number(id);
@@ -100,6 +120,8 @@ export function ChannelList({ params, channels, archived, selected, onNavigate, 
     [key],
   );
   const feed = useMatch({ from: "/$org/$board/", shouldThrow: false });
+  const threadMatch = useMatch({ from: "/$org/$board/t/$id", shouldThrow: false });
+  const { byChannel, activeThreadId, activeChannel } = useSidebarThreads(params, threadMatch?.params.id, selected);
   const lastIndex = feed ? (channels.find(({ path }) => path === selected)?.lastIndex ?? 0) : 0;
   useEffect(() => {
     if (lastIndex > lastSeenIndex(state, selected)) update(selected, lastIndex);
@@ -110,8 +132,11 @@ export function ChannelList({ params, channels, archived, selected, onNavigate, 
     <nav aria-label="Channels" className="shell-channels">
       <h2>Channels</h2>
       <ChannelBranches
-        {...{ params, selected, onNavigate, state, update }}
-        nodes={channelTree(channels, state, selected)}
+        {...{ params, onNavigate, state, update, activeThreadId }}
+        selected={activeChannel}
+        isFeed={Boolean(feed)}
+        threadsByChannel={byChannel}
+        nodes={channelTree(channels, state, activeChannel)}
       />
       {archived.length > 0 && (
         <details className="shell-archived-channels">
@@ -123,7 +148,7 @@ export function ChannelList({ params, channels, archived, selected, onNavigate, 
                   to="/$org/$board"
                   params={params}
                   search={{ channel: path }}
-                  aria-current={path === selected ? "page" : undefined}
+                  aria-current={path === activeChannel ? "page" : undefined}
                   onClick={onNavigate}
                   activeOptions={{ exact: true, includeSearch: true }}
                 >
@@ -142,16 +167,24 @@ type BranchProps = Pick<Props, "params" | "selected" | "onNavigate"> & {
   nodes: ChannelNode[];
   state: Readonly<Record<string, number | boolean>>;
   update: (path: string, closed: boolean) => void;
+  isFeed: boolean;
+  activeThreadId: string | undefined;
+  threadsByChannel: ReadonlyMap<string, readonly SidebarThread[]>;
 };
 
 function ChannelBranches({ nodes, ...props }: BranchProps) {
-  const { params, selected, onNavigate, state, update } = props;
+  const { params, selected, onNavigate, state, update, isFeed, activeThreadId, threadsByChannel } = props;
   return (
     <ul>
       {nodes.map(({ path, label, channel, children, hasUnreadDescendant, active }) => {
         const hasChildren = children.length > 0;
         const foldKey = `fold:${path}`;
         const closed = hasChildren && state[foldKey] === true;
+        const threads = channel ? (threadsByChannel.get(path) ?? []) : [];
+        const hasThreads = threads.length > 0;
+        const threadsKey = threadFoldKey(path);
+        const threadsClosed = hasThreads && isThreadsCollapsed(state, path);
+        const highlight = resolveHighlight(path, selected, activeThreadId, threads, threadsClosed);
         return (
           <li key={path}>
             {hasChildren && (
@@ -171,11 +204,22 @@ function ChannelBranches({ nodes, ...props }: BranchProps) {
             )}
             {channel && (
               <div className="shell-channel-row">
+                {hasThreads && (
+                  <button
+                    type="button"
+                    className="shell-channel-threads-toggle"
+                    aria-expanded={!threadsClosed}
+                    aria-label={`Recent threads in ${path}`}
+                    onClick={() => update(threadsKey, !threadsClosed)}
+                  >
+                    <span aria-hidden="true">{threadsClosed ? "▸" : "▾"}</span>
+                  </button>
+                )}
                 <Link
                   to="/$org/$board"
                   params={params}
                   search={{ channel: path }}
-                  aria-current={path === selected ? "page" : undefined}
+                  aria-current={highlight.highlightChannel ? "page" : undefined}
                   aria-label={path}
                   onClick={onNavigate}
                   activeOptions={{ exact: true, includeSearch: true }}
@@ -187,6 +231,15 @@ function ChannelBranches({ nodes, ...props }: BranchProps) {
                 )}
                 {channel.threads !== undefined && <small title={`Threads in ${path}`}>{channel.threads}</small>}
               </div>
+            )}
+            {channel && hasThreads && !threadsClosed && (
+              <ChannelThreads
+                {...{ params, threads, onNavigate }}
+                channel={path}
+                activeThreadId={highlight.activeThreadId}
+                lastSeen={lastSeenIndex(state, path)}
+                suppressUnread={isFeed && path === selected}
+              />
             )}
             {hasChildren && !closed && <ChannelBranches nodes={children} {...props} />}
           </li>

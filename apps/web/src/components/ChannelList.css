@@ -30,7 +30,7 @@
     color 120ms ease;
 }
 
-.shell-channels a::before {
+.shell-channels a:not(.shell-channel-thread-link)::before {
   content: "#" / "";
   margin-inline-end: 2px;
   color: var(--board-faint);
@@ -43,7 +43,7 @@
   font-weight: 600;
 }
 
-.shell-channels a[aria-current="page"]::before {
+.shell-channels a:not(.shell-channel-thread-link)[aria-current="page"]::before {
   color: inherit;
 }
 
@@ -54,21 +54,28 @@
     min-block-size: 44px;
     align-content: center;
   }
+
+  .shell-channel-threads-toggle {
+    min-inline-size: 36px;
+    min-block-size: 44px;
+  }
 }
 
 @media (hover: hover) and (pointer: fine) {
   .shell-channels a:hover,
-  .shell-channel-group:hover {
+  .shell-channel-group:hover,
+  .shell-channel-threads-toggle:hover {
     color: var(--text);
     text-decoration: none;
   }
 
-  .shell-channels a:hover::before {
+  .shell-channels a:not(.shell-channel-thread-link):hover::before {
     color: inherit;
   }
 
   .shell-channels a:not([aria-current="page"]):hover,
-  .shell-channel-group:not([aria-current]):hover {
+  .shell-channel-group:not([aria-current]):hover,
+  .shell-channel-threads-toggle:hover {
     background: var(--board-shade);
   }
 }
@@ -77,15 +84,49 @@
   padding-inline-start: 10px;
 }
 
-.shell-channel-row {
+.shell-channel-row,
+.shell-channel-thread-item {
   display: flex;
   align-items: center;
   gap: var(--space);
+  min-inline-size: 0;
   color: var(--muted);
 }
 
-.shell-channel-row a {
+.shell-channel-row a,
+.shell-channels .shell-channel-thread-link {
   flex: 1;
+  min-inline-size: 0;
+}
+
+.shell-channel-threads-toggle {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  inline-size: 20px;
+  block-size: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.shell-channels .shell-channel-threads {
+  padding-inline-start: 18px;
+  margin-block: 2px var(--space);
+}
+
+.shell-channels .shell-channel-thread-link {
+  padding: 3px 8px;
+  font-size: var(--type-small);
+  line-height: 1.4;
 }
 
 .shell-channel-group {
@@ -98,6 +139,7 @@
 
 .shell-channel-unread {
   display: inline-block;
+  flex-shrink: 0;
   inline-size: 6px;
   block-size: 6px;
   margin-inline: var(--space);
