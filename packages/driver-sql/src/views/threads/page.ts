@@ -1,7 +1,8 @@
-import { BoardError, type Message } from "@openboard/contract";
+import { BoardError } from "@openboard/contract";
 import type { BoardScope, BoardView } from "@openboard/ports";
 import type { Db, Dialect } from "../../db.ts";
 import { type Fragment, query, sql } from "../../sql.ts";
+import { parseMessage } from "../messages/view.ts";
 
 function threadPage(order: "ASC" | "DESC") {
   const direction: Fragment = { fragment: () => order };
@@ -53,7 +54,7 @@ export async function readThread(
   }
   return {
     cursor: String(root.head),
-    message: JSON.parse(String(root.view)) as Message,
-    replies: replies.map(({ view }) => JSON.parse(String(view)) as Message),
+    message: parseMessage(root.view),
+    replies: replies.map(({ view }) => parseMessage(view)),
   };
 }

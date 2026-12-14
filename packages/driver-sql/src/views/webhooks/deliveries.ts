@@ -1,4 +1,3 @@
-import type { Message } from "@openboard/contract";
 import {
   type BoardEvent,
   base32,
@@ -20,6 +19,7 @@ import { notifyUsageDay } from "../jobs/usage.ts";
 import type { AutomationEvent } from "../messages.ts";
 import { splice } from "../threads.ts";
 import { webhookReads, webhookRecord, webhookStatements } from "./webhooks.ts";
+import { parseMessage } from "../messages/view.ts";
 
 // Event positions establish order even if the clock stalls or moves backwards.
 // Keep the normal thread equality indexable. The separate null lane also
@@ -222,7 +222,7 @@ export function deliveryWriter(
         record,
         webhook: record.webhook,
         event,
-        root: row.root_view === null ? null : (JSON.parse(String(row.root_view)) as Message),
+        root: row.root_view === null ? null : parseMessage(row.root_view),
         attempt: Number(row.attempt),
         secret:
           typeof row.ciphertext === "string"

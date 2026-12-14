@@ -1,4 +1,5 @@
 import { type Static, Type } from "@sinclair/typebox";
+import { Author } from "./authors/index.ts";
 
 const NullableText = Type.Union([Type.String(), Type.Null()]);
 
@@ -16,7 +17,11 @@ export const Task = Type.Object({
   owner: Type.String(),
   by: Type.String(),
   for: NullableText,
+  /** Who last assigned the task to `for`; null while it is unassigned. */
+  assignedBy: Type.Union([Author, Type.Null()]),
   needs: Type.Array(Type.String()),
+  /** Who last set the task's `needs`; null while it has none. */
+  needsBy: Type.Union([Author, Type.Null()]),
   epoch: Type.Integer({ minimum: 0 }),
   claim: Type.Union([Type.Object({ actor: Type.String(), until: Type.String() }), Type.Null()]),
   blocked: Type.Union([Type.Object({ kind: NullableText, reason: Type.String() }), Type.Null()]),

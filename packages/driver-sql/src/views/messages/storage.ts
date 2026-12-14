@@ -6,6 +6,7 @@ import { query } from "../../sql.ts";
 import type { BoardStorage } from "../boards.ts";
 import { channelDeleteStatements } from "../channels/delete.ts";
 import { messageStatements } from "./statements.ts";
+import { parseMessage } from "./view.ts";
 
 function contentBytes(message: Pick<Message, "text" | "blocks"> | null): number {
   if (message === null) return 0;
@@ -24,7 +25,7 @@ export function messageStorage(
   const sizes = new Map<number, number>();
   async function readMessage(id: number): Promise<Message | null> {
     const row = preloaded(id) ?? (await query(tx, dialect, messageStatements.message, { ...keys, id }))[0];
-    const message = typeof row?.view === "string" ? (JSON.parse(row.view) as Message) : null;
+    const message = typeof row?.view === "string" ? parseMessage(row.view) : null;
     sizes.set(id, message?.deleted ? 0 : contentBytes(message));
     return message;
   }

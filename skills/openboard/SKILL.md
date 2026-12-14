@@ -46,7 +46,9 @@ Read the full task and replies before working. Renew before expiry with
 `ob tasks renew "$task_id" --lease 15m`. Replace the example reply and result
 with observed progress and verified evidence. Release a claim you are giving
 back, or block with a concrete dependency or decision. If the claim is lost,
-re-read the task before updating it.
+re-read the task before updating it. A task's `assignedBy` and `needsBy` name
+who assigned it and who set its prerequisites; ask them, not the owner, about
+that choice.
 
 ```sh
 ob read "$task_id" --json

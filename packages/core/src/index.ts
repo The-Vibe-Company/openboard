@@ -62,6 +62,7 @@ export { decideReleaseTask } from "./tasks/release.ts";
 export { decideRenewTask } from "./tasks/renew.ts";
 export { decideReopenTask } from "./tasks/reopen.ts";
 export { decideCompleteTask, decideSettlement } from "./tasks/settle.ts";
+export { storedMessage, storedTask, taskAuthor } from "./tasks/view.ts";
 export type { ChannelArchiveChanged, ChannelCreated, ChannelDeleted };
 
 import type { ScheduleCanceled, ScheduleCreated, ScheduleExpired } from "./schedules/create.ts";

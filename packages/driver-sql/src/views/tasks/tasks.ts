@@ -1,4 +1,3 @@
-import type { Message } from "@openboard/contract";
 import { NEEDS_WALK_MAX } from "@openboard/core";
 import type { BoardKeys, BoardTaskReads, BoardTaskWriter } from "@openboard/ports";
 import type { Db, Dialect, Row } from "../../db.ts";
@@ -14,6 +13,7 @@ import {
   type TaskChannels,
   unionTaskProbes,
 } from "./filters.ts";
+import { parseMessage } from "../messages/view.ts";
 
 export const needIds = {
   fragment: ({ name }: Dialect) =>
@@ -170,13 +170,13 @@ export function taskReads(
         owners: JSON.stringify(from),
       });
       if (!row) throw new Error("the scoped board is missing");
-      return { head: Number(row.head), task: row.view === null ? null : (JSON.parse(String(row.view)) as Message) };
+      return { head: Number(row.head), task: row.view === null ? null : parseMessage(row.view) };
     },
     async taskBatch(principal, id) {
       const rows = await query(db, dialect, taskReadStatements.taskBatch, { ...keys, principal, id });
       const [first] = rows;
       if (!first) return null;
-      const byId = new Map(rows.map((row) => [String(row.id), JSON.parse(String(row.view)) as Message]));
+      const byId = new Map(rows.map((row) => [String(row.id), parseMessage(row.view)]));
       const roots = (JSON.parse(String(first.ids)) as string[]).map((root) => {
         const message = byId.get(root);
         if (!message) throw new Error("missing stored batch root");
@@ -186,7 +186,7 @@ export function taskReads(
     },
     async taskRoot(id) {
       const [row] = await query(db, dialect, taskReadStatements.taskRoot, { ...keys, id });
-      return row ? (JSON.parse(String(row.view)) as Message) : null;
+      return row ? parseMessage(row.view) : null;
     },
   };
 }
@@ -202,7 +202,7 @@ export function taskWriter(
     async taskNeeds(ids) {
       if (ids.length === 0) return [];
       const rows = await query(db, dialect, taskReadStatements.taskNeeds, { ...keys, ids: JSON.stringify(ids) });
-      return rows.map((row) => JSON.parse(String(row.view)) as Message);
+      return rows.map((row) => parseMessage(row.view));
     },
     async walkTaskNeeds(ids, target, read) {
       if (!ids.length) return [];
@@ -223,7 +223,7 @@ export function taskWriter(
       const rows = await query(db, dialect, taskReadStatements.taskDependants, { ...keys, id });
       return {
         any: rows.length > 0,
-        ready: rows.flatMap((row) => (row.view == null ? [] : [JSON.parse(String(row.view)) as Message])),
+        ready: rows.flatMap((row) => (row.view == null ? [] : [parseMessage(row.view)])),
       };
     },
     async taskClaimProof(id) {

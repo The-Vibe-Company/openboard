@@ -13,6 +13,7 @@ import {
   matchesEventChannel,
   type matchesEventMessage,
   matchesTailEvent,
+  storedMessage,
   type TaskEvent,
   type WatchFailed,
 } from "@openboard/core";
@@ -20,6 +21,7 @@ import type { BoardScope, BoardView, CommittedEvents, CommittedPage } from "@ope
 import type { Db, Dialect, Row } from "../db.ts";
 import { type Fragment, query, sql } from "../sql.ts";
 import { splice } from "./threads.ts";
+import { parseMessage } from "./messages/view.ts";
 
 const NEWEST_LOOKBACK = 2000;
 /** Rows one forward feed read scans. */
@@ -151,6 +153,14 @@ function eventStatement(filters: NonNullable<Filters>) {
 
 type FeedEvent = MessagePosted | MessageEdited | MessageDeleted | LabelsChanged | TaskEvent;
 
+/** An event's stored `view` (task, edit, labels, delete) answers like a stored message (see `parseMessage`). */
+function storedPayload(payload: unknown): unknown {
+  if (typeof payload !== "object" || payload === null || !("view" in payload)) return payload;
+  const { view } = payload as { view: unknown };
+  if (typeof view !== "object" || view === null) return payload;
+  return { ...payload, view: storedMessage(view as Message) };
+}
+
 export function messageEvent(row: Row): FeedEvent {
   const common = {
     id: Number(row.id),
@@ -162,7 +172,7 @@ export function messageEvent(row: Row): FeedEvent {
     principal: String(row.principal),
     visibility: 0 as const,
   };
-  const payload = JSON.parse(String(row.payload)) as unknown;
+  const payload = storedPayload(JSON.parse(String(row.payload)));
   switch (row.type) {
     case "task.created":
     case "task.expired":
@@ -284,7 +294,7 @@ function filteredEvent(row: Row, filters: EventFilters, all: boolean, renewals: 
   };
   const kept = feedEvent(entry, build, filters, all, renewals, snapshot(row.root), snapshot(row.previous));
   if (entry.type === "watch.failed" || kept.length === 0 || typeof row.current !== "string") return kept;
-  return [{ ...(kept[0] as FeedEvent), current: JSON.parse(row.current) as Message }];
+  return [{ ...(kept[0] as FeedEvent), current: parseMessage(row.current) }];
 }
 
 /** How a feed read scans: bookkeeping only for `all` without filters; earlier versions for history filters. */

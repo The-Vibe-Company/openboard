@@ -1,4 +1,4 @@
-import type { Message, Task } from "@openboard/contract";
+import type { Task } from "@openboard/contract";
 import { effectiveTask } from "@openboard/core";
 import type { BoardScope, BoardTaskReads, TaskListQuery } from "@openboard/ports";
 import type { Db, Dialect } from "../../db.ts";
@@ -19,6 +19,7 @@ import {
   taskChannelScope,
   unionTaskProbes,
 } from "./filters.ts";
+import { parseMessage } from "../messages/view.ts";
 
 function bindStates(states: readonly string[]) {
   const requested = (state: Task["state"]) => (states.includes(state) ? state : null);
@@ -283,9 +284,9 @@ export function taskListReads(
       const tasks = rows
         .filter((row) => row.view != null)
         .map((row) => ({
-          message: effectiveTask(JSON.parse(String(row.view)) as Message, now),
+          message: effectiveTask(parseMessage(row.view), now),
           replies: Number(row.replies),
-          last: row.last_view == null ? null : (JSON.parse(String(row.last_view)) as Message),
+          last: row.last_view == null ? null : parseMessage(row.last_view),
         }));
       return { tasks, head: Number(rows[0]?.head ?? 0) };
     },
