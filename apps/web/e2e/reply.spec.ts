@@ -73,7 +73,7 @@ const threadMessages = (page: Page) => page.getByRole("list", { name: "Thread me
 
 test("Cmd+Enter posts a member's reply last and increments the channel reply count", async ({ page, release }) => {
   await page.goto(`${release.url}?channel=dev`);
-  const row = page.getByRole("link", { name: /Release discussion/ });
+  const row = page.getByRole("list", { name: "Latest threads" }).getByRole("link", { name: /Release discussion/ });
   await expect(row).toContainText("0 replies");
   await row.click();
   await expect(page).toHaveURL(`${release.url}/t/${release.root}?channel=dev`);

@@ -34,7 +34,9 @@ async function seedWorkspace(page: Page, origin: string) {
 async function checkChannelsAndTasks(page: Page, origin: string, info: TestInfo) {
   await post(page, origin, `${api}/tasks`, { channel: "general", text: "Review command center" });
   await page.goto(`${origin}${board}?channel=general`);
-  await expect(page.getByRole("link", { name: /Ship web command center/ })).toBeVisible();
+  await expect(
+    page.getByRole("list", { name: "Latest threads" }).getByRole("link", { name: /Ship web command center/ }),
+  ).toBeVisible();
   await page.getByRole("searchbox", { name: "Search threads" }).fill("command center");
   await expect(page).toHaveURL(/text=command(%20|\+)center/);
   await page.getByLabel("Filter by author").fill("ada");
@@ -43,7 +45,9 @@ async function checkChannelsAndTasks(page: Page, origin: string, info: TestInfo)
   await expect(page).toHaveURL(/from=ada/);
   await page.reload();
   await expect(page.getByLabel("Filter by label")).toHaveValue("area=web");
-  await expect(page.getByRole("link", { name: /Ship web command center/ })).toBeVisible();
+  await expect(
+    page.getByRole("list", { name: "Latest threads" }).getByRole("link", { name: /Ship web command center/ }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Remove label filter" }).click();
   await expect(page).not.toHaveURL(/label=/);
   await page.getByLabel("Filter by author").fill("unknown-author");
