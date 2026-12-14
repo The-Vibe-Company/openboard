@@ -5,7 +5,7 @@ import type { MakeTaskState } from "../create.ts";
 import type { TaskAssigned } from "../events.ts";
 import { expireTask } from "../expire.ts";
 import { requireTaskOwner } from "../ownership.ts";
-import { withTask } from "../view.ts";
+import { taskAuthor, withTask } from "../view.ts";
 
 /** Profiles are derived from a principal and may be assigned before they write. */
 export function taskAssignee(owner: string, actor: string | null | undefined): string | null {
@@ -41,7 +41,8 @@ export function decideAssignTask(
   const message = parseId(root.id);
   if (message === null) throw new Error("invalid stored task position");
   const id = (expiry?.id ?? seen?.id ?? head) + 1;
-  const view = withTask(current, { ...current.task, for: assigned }, id);
+  const assignedBy = assigned === null ? null : taskAuthor(context.by);
+  const view = withTask(current, { ...current.task, for: assigned, assignedBy }, id);
   const event: TaskAssigned = {
     id,
     type: "task.assigned",

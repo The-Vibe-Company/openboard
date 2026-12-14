@@ -6,7 +6,7 @@ import type { TaskNeedsChanged } from "./events.ts";
 import { effectiveTask, expireTask } from "./expire.ts";
 import { requireTaskOwner } from "./ownership.ts";
 import { readyTask } from "./readiness.ts";
-import { withTask } from "./view.ts";
+import { taskAuthor, withTask } from "./view.ts";
 
 export interface TaskNeeds {
   readonly ids: readonly number[];
@@ -102,7 +102,8 @@ export function decideTaskNeedsChange(
   const id = (expiry?.id ?? beforeExpiry) + 1;
   const open = task.state === "ready" || task.state === "waiting";
   const state = open ? (ids.length ? "waiting" : "ready") : task.state;
-  const view = withTask(stored, { ...task, needs: ids, state }, id);
+  const needsBy = ids.length > 0 ? taskAuthor(context.by) : null;
+  const view = withTask(stored, { ...task, needs: ids, needsBy, state }, id);
   const changed: TaskNeedsChanged = {
     id,
     type: "task.needs_changed",

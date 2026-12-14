@@ -1,9 +1,9 @@
-import type { Message } from "@openboard/contract";
 import type { BoardScope, BoardView } from "@openboard/ports";
 import type { Db, Dialect } from "../db.ts";
 import { type Fragment, query, type Statement, sql } from "../sql.ts";
 import { mentionedActorBucket, position, searchBucket } from "./messages/search-terms.ts";
 import { readThread, threadPageStatements } from "./threads/page.ts";
+import { parseMessage } from "./messages/view.ts";
 
 const filterRows: Fragment = {
   fragment: ({ name }) => (name === "sqlite" ? "json_each(filters.data)" : "jsonb_array_elements(filters.data::jsonb)"),
@@ -372,9 +372,9 @@ async function listThreads(
   const oldest = page[0];
   const older = extra && oldest ? { active: Number(oldest.active), root: Number(oldest.id) } : null;
   const threads = page.map((row) => ({
-    message: JSON.parse(String(row.view)) as Message,
+    message: parseMessage(row.view),
     replies: Number(row.replies),
-    last: row.last_view == null ? null : (JSON.parse(String(row.last_view)) as Message),
+    last: row.last_view == null ? null : parseMessage(row.last_view),
   }));
   return { threads, head, older };
 }

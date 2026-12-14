@@ -1,10 +1,10 @@
 import type { Message } from "@openboard/contract";
 import { isoTime, parseId } from "../ids.ts";
 import type { TaskExpired } from "./events.ts";
-import { withTask } from "./view.ts";
+import { storedMessage, withTask } from "./view.ts";
 
 export function effectiveTask(root: Message, now: number): Message {
-  return endClaim(root, now, false);
+  return endClaim(storedMessage(root), now, false);
 }
 
 function endClaim(root: Message, now: number, early: boolean): Message {

@@ -2,7 +2,10 @@ import { type Static, Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import { channelString } from "../channel-input.ts";
 import { Attachment } from "./attachments/index.ts";
+import { Author } from "./authors/index.ts";
 import { Task } from "./tasks.ts";
+
+export { Author } from "./authors/index.ts";
 
 export const CHANNEL_PATH_MAX = 2048;
 export const MESSAGE_TEXT_MAX = 10_000;
@@ -20,13 +23,6 @@ export const LabelKey = Type.String({ pattern: "^[a-z0-9][a-z0-9_.-]{0,63}$" });
 
 /** Labels as upstream takes them: each key to one value. */
 export const Labels = Type.Record(LabelKey, Type.String({ maxLength: 256 }), { additionalProperties: false });
-
-/** Who wrote a message: the actor, the principal it acts for, and the profile, if any. */
-export const Author = Type.Object({
-  actor: Type.String(),
-  principal: Type.String(),
-  profile: Type.Union([Type.String(), Type.Null()]),
-});
 
 /** Upstream's actor kinds an OpenBoard credential writes as: a person, a connection (D45), or a profile of either. */
 export const ActorKind = Type.Union([Type.Literal("person"), Type.Literal("workflow"), Type.Literal("agent")]);
@@ -85,4 +81,3 @@ export const Message = Type.Object({
   blocks: Type.Array(Type.Unknown()),
 });
 export type Message = Static<typeof Message>;
-export type Author = Static<typeof Author>;

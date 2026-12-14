@@ -620,6 +620,14 @@ Upgraded replicas serve the event in the feed. Writers omit persisted watcher
 matches and webhook deliveries so older replicas cannot lease work for an
 assignment event they cannot decode.
 
+A task view carries `assignedBy` and `needsBy` (upstream 0.79.0), each an author
+`{ actor, principal, profile }` or `null`. Creation with a `for` sets `assignedBy`
+to the writer, and creation with `needs` sets `needsBy`. An assignment change sets
+`assignedBy` to its writer, or `null` when it returns the task to the pool. A needs
+change sets `needsBy` to its writer, or `null` when it clears them. An unchanged
+assignment or needs set writes nothing and keeps the field. Every other transition,
+including `task.ready`, keeps both. Views stored before these fields read them as `null`.
+
 `POST /tasks/:id/cancel` takes `{ reason }` and returns `{ task }`. The task's maker profile or
 its principal acting as itself can cancel it with channel read and either post or label access.
 A caller with manage in the channel can also cancel it. Other callers who can read the task get

@@ -25,6 +25,7 @@ import { taskReads, taskWriter } from "./tasks/tasks.ts";
 import { watcherMatcher, watcherWriter } from "./watchers/index.ts";
 import { deliveryWriter, webhookMatcher } from "./webhooks/deliveries.ts";
 import { webhookWriter } from "./webhooks/webhooks.ts";
+import { parseMessage } from "./messages/view.ts";
 
 type FindFilterActors = (
   ...args: Parameters<BoardView["findFilterActors"]>
@@ -58,7 +59,7 @@ function automationReads(tx: Db, dialect: Dialect, keys: BoardKeys) {
           let snapshot = snapshots.get(id);
           if (!snapshot) {
             snapshot = query(tx, dialect, messageStatements.message, { ...keys, id }).then(([row]) =>
-              typeof row?.view === "string" ? (JSON.parse(row.view) as Message) : undefined,
+              typeof row?.view === "string" ? parseMessage(row.view) : undefined,
             );
             snapshots.set(id, snapshot);
           }
@@ -202,7 +203,7 @@ function writer(
     },
     async clientPost(clientId) {
       const [row] = await query(tx, dialect, messageStatements.clientPost, { boardId: keys.boardId, clientId });
-      return row ? (JSON.parse(String(row.view)) as Message) : null;
+      return row ? parseMessage(row.view) : null;
     },
     listGrants: grantReads(tx, dialect, keys).listGrants,
     otherGrantIssuers: (replacing) => otherGrantIssuers(tx, dialect, keys, replacing),
@@ -296,7 +297,7 @@ export function boardView(
     async ownClientPost(clientId, { actor, principal }) {
       if (clientId.includes("\0")) return null;
       const [row] = await query(db, dialect, messageStatements.ownClientPost, { ...keys, clientId, actor, principal });
-      return row ? (JSON.parse(String(row.view)) as Message) : null;
+      return row ? parseMessage(row.view) : null;
     },
     async channelMessages({ channel, after, limit }) {
       const params = { boardId: keys.boardId, channel, limit };
@@ -309,10 +310,10 @@ export function boardView(
         const first = rows[0];
         if (!first) throw new Error("the scoped board is missing");
         if (after > Number(first.head)) return null;
-        return rows.filter((row) => row.view !== null).map((row) => JSON.parse(String(row.view)) as Message);
+        return rows.filter((row) => row.view !== null).map((row) => parseMessage(row.view));
       }
       const rows = await query(db, dialect, messageStatements.channelMessages, params);
-      return rows.map((row) => JSON.parse(String(row.view)) as Message).reverse();
+      return rows.map((row) => parseMessage(row.view)).reverse();
     },
   };
 }

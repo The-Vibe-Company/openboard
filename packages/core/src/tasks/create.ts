@@ -14,15 +14,18 @@ import { taskAssignee } from "./assignment/assign.ts";
 import type { TaskCreated } from "./events.ts";
 import type { TaskNeeds } from "./needs.ts";
 import { readyTask } from "./readiness.ts";
-import { withTask } from "./view.ts";
+import { taskAuthor, withTask } from "./view.ts";
 
 function initialTask(by: Author, needs: TaskNeeds, assignee?: string | null): Task {
+  const assigned = taskAssignee(by.principal, assignee);
   return {
     state: needs.ids.length > 0 ? "waiting" : "ready",
     owner: by.principal,
     by: by.actor,
-    for: taskAssignee(by.principal, assignee),
+    for: assigned,
+    assignedBy: assigned === null ? null : taskAuthor(by),
     needs: needs.ids.map(String),
+    needsBy: needs.ids.length > 0 ? taskAuthor(by) : null,
     epoch: 0,
     claim: null,
     blocked: null,
