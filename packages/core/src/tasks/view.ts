@@ -5,10 +5,17 @@ export function taskAuthor({ actor, principal, profile }: Author): Author {
   return { actor, principal, profile };
 }
 
-/** A task view stored before `assignedBy` and `needsBy` existed reads them as null, never as missing. */
+/**
+ * A stored task view as the board answers it: `assignedBy` is null while unassigned and `needsBy` while it has no
+ * needs. Views stored before these fields existed, or written by an older replica during a rolling deploy, read them
+ * as null rather than missing or stale.
+ */
 export function storedTask(task: Task): Task {
-  if (task.assignedBy !== undefined && task.needsBy !== undefined) return task;
-  return { ...task, assignedBy: task.assignedBy ?? null, needsBy: task.needsBy ?? null };
+  // Stored JSON is not checked against the schema, so a field a view lacks must not break the read.
+  const assignedBy = task.for == null ? null : (task.assignedBy ?? null);
+  const needsBy = task.needs?.length ? (task.needsBy ?? null) : null;
+  if (assignedBy === task.assignedBy && needsBy === task.needsBy) return task;
+  return { ...task, assignedBy, needsBy };
 }
 
 /** A stored message view as the board answers it, with a legacy task view normalized by `storedTask`. */

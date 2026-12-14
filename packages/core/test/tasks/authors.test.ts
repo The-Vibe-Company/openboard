@@ -8,6 +8,7 @@ import {
   decideSettlement,
   decideTaskBatch,
   effectiveTask,
+  expireTask,
   storedMessage,
 } from "../../src/index.ts";
 import { decideTaskNeedsChange, taskForNeedsChange } from "../../src/tasks/needs.ts";
@@ -140,6 +141,30 @@ test("completing a prerequisite readies a dependant that keeps needsBy and assig
   if (ready?.type !== "task.ready") throw new Error("expected task.ready");
   expect(ready.payload.view.task).toMatchObject({ state: "ready", needsBy: LEAD, assignedBy: LEAD });
   expect(settled.task.task).toMatchObject({ state: "completed", assignedBy: null, needsBy: null });
+});
+
+test("claiming, expiring and completing a task keep needsBy and assignedBy", () => {
+  const worker = { actor: "lead+worker", principal: "lead", profile: "worker" };
+  const task = create({ for: worker.actor }, { ids: [1], waitingOn: 0 }, 5);
+  const kept = { assignedBy: LEAD, needsBy: LEAD };
+  expect(task.task).toMatchObject({ state: "ready", ...kept });
+  const claim = () =>
+    decideClaimTask({ head: 20, target: task }, { id: task.id, tokenHash: "test hash" }, { by: worker, now });
+  expect(claim().task.task).toMatchObject({ state: "claimed", ...kept });
+  expect(expireTask(30, claim().task, now + 86_400_000)?.payload.view.task).toMatchObject({ state: "ready", ...kept });
+  const settled = decideSettlement(
+    { head: 30, target: claim().task, actor: null, proof: { tokenMatches: true, until: now + 1_000 } },
+    { id: task.id, epoch: 1, result: null },
+    { by: worker, now },
+  );
+  expect(settled.task.task).toMatchObject({ state: "completed", ...kept });
+});
+
+test("a view an older replica wrote without clearing them reads them as null", () => {
+  const assigned = create({ for: "lead+worker" }, { ids: [1], waitingOn: 1 }, 5);
+  const stale = { ...assigned, task: { ...assigned.task, for: null, needs: [] } };
+  expect(storedMessage(stale).task).toMatchObject({ assignedBy: null, needsBy: null });
+  expect(storedMessage(assigned)).toBe(assigned);
 });
 
 test("a task view stored without assignedBy and needsBy reads them as null", () => {
