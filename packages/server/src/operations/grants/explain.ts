@@ -8,8 +8,9 @@ type Query = InputOf<typeof explainGrants>;
 type Context = Parameters<Handler<typeof explainGrants>>[0];
 
 function subjectOf(query: Query): GrantSubject | undefined {
-  const { project, environment, app, github, workflow, branch, event, oidc, claim } = query;
-  if ((environment && !project) || ((workflow || branch || event) && !github) || (claim && !oidc)) {
+  const { project, environment, app, github, workflow, branch, event, oidc, claim, audience } = query;
+  const oidcOnly = claim || audience !== undefined;
+  if ((environment && !project) || ((workflow || branch || event) && !github) || (oidcOnly && !oidc)) {
     throw new BoardError("invalid_request", "explain selectors need their matching principal");
   }
   if (project) return { kind: "project", id: project, environment: environment ?? "production" };
@@ -35,7 +36,8 @@ function subjectOf(query: Query): GrantSubject | undefined {
       }
       claims.set(name, entry.slice(at + 1));
     }
-    return { kind: "oidc", issuer: oidc, claims: Object.fromEntries(claims) };
+    const claimed = { kind: "oidc", issuer: oidc, claims: Object.fromEntries(claims) } as const;
+    return audience === undefined ? claimed : { ...claimed, audiences: [audience] };
   }
 }
 

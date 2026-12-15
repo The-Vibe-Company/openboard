@@ -20,6 +20,7 @@ export function principalFlags(principal: GrantPrincipal): string {
     case "oidc":
       return [
         `--oidc ${principal.issuer}`,
+        ...(principal.audience !== undefined ? [`--audience ${principal.audience}`] : []),
         ...Object.entries(principal.claims).flatMap(([name, value]) =>
           [value].flat().map((one) => `--claim ${name}=${one}`),
         ),

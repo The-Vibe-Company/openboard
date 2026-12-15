@@ -36,6 +36,13 @@ export const explainGrants = defineOperation({
         branch: selector,
         event: selector,
         oidc: selector,
+        audience: Type.Optional(
+          Type.String({
+            minLength: 1,
+            maxLength: 1000,
+            description: "A non-board token audience for the oidc issuer.",
+          }),
+        ),
         claim: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 1200 }))),
         app: selector,
         connection: Type.Optional(Ref("connection")),

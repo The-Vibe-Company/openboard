@@ -131,6 +131,7 @@ const HANDWRITTEN: Readonly<Record<string, Handwritten>> = {
       user: "An OpenBoard person ID.",
       github: "A GitHub repository or linked identity subject.",
       oidc: "An OIDC issuer. Include a sub claim.",
+      audience: "A token audience other than the board's URL that the preceding --oidc issuer may use.",
       claim: "An OIDC claim as name=value. Repeat to add alternatives.",
       project: "A project ID.",
       "all-projects": "All projects.",
@@ -359,9 +360,7 @@ function referenceOf(command: CommandMetadata): CommandReference {
       file: "Read a JSON task array, or use --single or --schema to read one task's text.",
       single: "Read one task's text from --file.",
     }),
-    ...(derived?.name === "postMessage" && {
-      attach: "A local file of at most 4 MB; repeatable up to ten files.",
-    }),
+    ...(derived?.name === "postMessage" && { attach: "A local file of at most 4 MB; repeatable up to ten files." }),
   };
   return {
     command: `ob ${words}`,

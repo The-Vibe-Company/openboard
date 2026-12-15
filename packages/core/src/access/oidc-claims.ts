@@ -4,11 +4,20 @@ export interface OidcPrincipal {
   readonly kind: "oidc";
   readonly issuer: string;
   readonly claims: Readonly<Record<string, unknown>>;
+  /** Non-board audiences the verified token was made out to; omitted when it names the board's URL. */
+  readonly audiences?: readonly string[];
+}
+
+/** A board-URL token matches any audience; a custom-audience token only grants naming one of its audiences. */
+function matchesAudience(grant: Extract<GrantPrincipal, { kind: "oidc" }>, token: OidcPrincipal): boolean {
+  if (token.audiences === undefined) return true;
+  return grant.audience !== undefined && token.audiences.includes(grant.audience);
 }
 
 export function matchesOidcClaims(grant: Extract<GrantPrincipal, { kind: "oidc" }>, token: OidcPrincipal): boolean {
   return (
     grant.issuer === token.issuer &&
+    matchesAudience(grant, token) &&
     Object.entries(grant.claims).every(([name, allowed]) => {
       if (!Object.hasOwn(token.claims, name)) return false;
       const actual = token.claims[name];
@@ -34,5 +43,6 @@ export function grantMatchingClaims(grantViews: readonly GrantView[], workload: 
     }
   }
   const claims = Object.fromEntries(Object.entries(workload.claims).filter(([key]) => keys.has(key)));
-  return { kind: "oidc", issuer: workload.issuer, claims };
+  const { issuer, audiences } = workload;
+  return { kind: "oidc", issuer, claims, ...(audiences !== undefined && { audiences: [...audiences] }) };
 }

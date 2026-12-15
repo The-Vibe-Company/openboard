@@ -384,7 +384,7 @@ ob webhooks enable wh_example
 Grant channel permissions to one or more principals.
 
 ```sh
-ob grants create --can <pattern=permissions>… [--user <id>] [--project <id> | --all-projects] [--environment <names>] [--github <repository-or-subject>] [--workflow <file>] [--git-branch <branch>] [--event <event>] [--oidc <issuer>] [--claim <name=value>] [--app <id>] [--all-apps] [--all-users] [--everyone] [--connection <id>] [--all-connections] [--lock-me-out]
+ob grants create --can <pattern=permissions>… [--user <id>] [--project <id> | --all-projects] [--environment <names>] [--github <repository-or-subject>] [--workflow <file>] [--git-branch <branch>] [--event <event>] [--oidc <issuer>] [--audience <aud>] [--claim <name=value>] [--app <id>] [--all-apps] [--all-users] [--everyone] [--connection <id>] [--all-connections] [--lock-me-out]
 ob grants create --file <path|-> [--lock-me-out]
 ```
 
@@ -400,6 +400,7 @@ Options:
 - `--git-branch`: Filter GitHub Actions by branch.
 - `--event`: Filter GitHub Actions by event.
 - `--oidc`: An OIDC issuer. Include a sub claim.
+- `--audience`: A token audience other than the board's URL that the preceding --oidc issuer may use.
 - `--claim`: An OIDC claim as name=value. Repeat to add alternatives.
 - `--app`: An app client ID.
 - `--all-apps`: All apps.
@@ -425,7 +426,7 @@ ob grants create --connection cn_7k2m4q3t5v2w6x7y --can 'deploys/=read,post'
 Show which grants decide what a caller may do on a channel.
 
 ```sh
-ob grants explain <channel> [--user <id> | --project <id> [--environment <name>] | --github <repository> [--workflow <file>] [--git-branch <branch>] [--event <event>] | --oidc <issuer> [--claim <name=value>]… | --app <id> | --connection <id>]
+ob grants explain <channel> [--user <id> | --project <id> [--environment <name>] | --github <repository> [--workflow <file>] [--git-branch <branch>] [--event <event>] | --oidc <issuer> [--audience <aud>] [--claim <name=value>]… | --app <id> | --connection <id>]
 ```
 
 Options:
@@ -438,6 +439,7 @@ Options:
 - `--git-branch`: The branch of the GitHub run to explain.
 - `--event`: Text.
 - `--oidc`: Text.
+- `--audience`: A non-board token audience for the oidc issuer.
 - `--claim`: A value; repeatable.
 - `--app`: Text.
 - `--connection`: A connection ID.

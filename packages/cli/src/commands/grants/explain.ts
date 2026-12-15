@@ -22,7 +22,7 @@ function selector(principal: GrantPrincipalInput, channel: string): [Query, stri
       const claim = Object.entries(principal.claims).flatMap(([name, values]) =>
         [values].flat().map((value) => `${name}=${value}`),
       );
-      return [{ channel, oidc: principal.issuer, claim }, principal.issuer];
+      return [{ channel, oidc: principal.issuer, claim, audience: principal.audience }, principal.issuer];
     }
     case "app":
       return [{ channel, app: principal.app }, principal.app];
