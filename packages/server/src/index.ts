@@ -7,4 +7,10 @@ export { maintenanceJobs } from "./jobs/purge-org.ts";
 export type { JobHandler } from "./jobs/registry.ts";
 export { usageJobs } from "./jobs/usage.ts";
 export { type JsonLoggerOptions, jsonLogger } from "./log.ts";
-export { recordOperatorAction, setOperatorDeletion, setOperatorQuota, showOperatorOrg } from "./operator.ts";
+export {
+  compressOperatorAttachments,
+  recordOperatorAction,
+  setOperatorDeletion,
+  setOperatorQuota,
+  showOperatorOrg,
+} from "./operator.ts";

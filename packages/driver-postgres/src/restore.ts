@@ -5,6 +5,7 @@ import {
   postgresText,
   query,
   type RestoreOrgEvent,
+  repackAttachments,
   replayLockedBoard,
   restoreBoardRows,
   restoreInviters,
@@ -15,6 +16,7 @@ import {
 import type { Bucket } from "@openboard/ports";
 import { SQL } from "bun";
 import { postgresBlobs } from "./blobs.ts";
+import { migrateLocked } from "./migrate.ts";
 import { connection } from "./pool.ts";
 import { attachmentBackup, backupKeys, invalid, manifest, objects, shippedEvents } from "./restore-backup.ts";
 
@@ -90,6 +92,8 @@ async function replayOrg(tx: Db, bucket: Bucket, orgId: number, onlyOrg: boolean
   const slug = row ? String(row.slug) : await restoreNewOrg(tx, orgId, first.value?.events[0]);
   if (backup && backup.slug !== slug) invalid(`Backup manifest does not match organization ${slug}`);
   const heads = await restoreBoardRows(tx, orgId, boards);
+  // The tenant rows were verified absent. Rebuild the surviving org's counter from the replayed hashes.
+  if (onlyOrg) await run(tx, s.resetAttachmentBytes, { orgId });
   const existing = await run(tx, s.restoreBoards, { orgId });
   const prefix = `org/${orgId}/board/`;
   for (const key of await backupKeys(bucket, prefix)) {
@@ -121,6 +125,10 @@ async function replayOrg(tx: Db, bucket: Bucket, orgId: number, onlyOrg: boolean
 
   if (backup) await restoreInviters(tx, orgId, backup.members);
   if (onlyOrg) await finishSingleOrgRestore(tx, orgId);
+  const [restored] = await run(tx, p.restoreOrgById, { orgId });
+  if (restored?.blob_compression === "zstd" && restored.deleted_at == null) {
+    await repackAttachments(tx, postgresText, orgId, postgresBlobs, true);
+  }
   return { slug, replayed };
 }
 
@@ -129,8 +137,11 @@ export async function restorePostgres(
   bucket: Bucket,
   mode: { org: string } | { afterDump: true },
   report: (slug: string, replayed: number) => void,
+  now: () => number = Date.now,
 ) {
   await using sql = new SQL(url, { max: 1, connectionTimeout: 3 });
+  // An older dump can predate the storage columns required to replay newer segments.
+  if ("afterDump" in mode) await migrateLocked(sql, now());
   const db = connection(sql);
   if ("org" in mode) {
     const [org] = await run(db, p.restoreOrgBySlug, { slug: mode.org });

@@ -2,8 +2,18 @@ import { Database } from "bun:sqlite";
 import { chmod, link, lstat, mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { BoardError } from "@openboard/contract";
-import { migrations, query, type ReadAttachmentBackup, replayBoard, restoreStatements } from "@openboard/driver-sql";
-import { sqliteBlobs } from "./blobs.ts";
+import {
+  blobReference,
+  compressBlob,
+  compressionThreshold,
+  migrations,
+  query,
+  setBlobCharge,
+  type ReadAttachmentBackup,
+  replayBoard,
+  restoreStatements,
+} from "@openboard/driver-sql";
+import { publishBlob, sqliteBlobs } from "./blobs.ts";
 import { sqliteDialect } from "./dialect.ts";
 import { migrate } from "./migrate.ts";
 import { connection } from "./open.ts";
@@ -84,6 +94,8 @@ async function rebuild(path: string, source: RestoreSource) {
 
 async function fetchBlobs(dir: string, hashes: readonly string[], blob: RestoreSource["blob"], requireBlobs: boolean) {
   const blobs = sqliteBlobs(dir);
+  using database = new Database(join(dir, databaseName), { readwrite: true, create: false, strict: true });
+  const db = connection(database, undefined, () => undefined);
   for (const sha256 of hashes) {
     if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error("Invalid snapshot attachment hash");
     const body = await blob(sha256);
@@ -95,7 +107,16 @@ async function fetchBlobs(dir: string, hashes: readonly string[], blob: RestoreS
     const bytes = await new Response(body).bytes();
     if (Bun.CryptoHasher.hash("sha256", bytes, "hex") !== sha256)
       throw new BoardError("invalid_request", `Attachment blob ${sha256} failed its checksum`);
-    await blobs.put({ orgId: keys.orgId, sha256 }, bytes, 0);
+    const key = { ...keys, sha256 };
+    const packed = await compressBlob(bytes);
+    await blobs.put(key, bytes, 0, packed);
+    if (bytes.length >= compressionThreshold) {
+      // The archive contains original bytes. Price the representation actually written by this release.
+      const ref = await blobReference(db, sqliteDialect, key);
+      if (Number(ref?.size) !== bytes.length) throw new BoardError("invalid_request", "Incorrect attachment size");
+      const previous = Number(ref?.stored_size ?? bytes.length);
+      await setBlobCharge(db, sqliteDialect, key, previous, packed?.length ?? bytes.length);
+    }
   }
 }
 
@@ -122,13 +143,7 @@ async function publish(staged: string, dir: string, hashes: readonly string[]) {
   }
   await ensureRestoreTarget(dir);
   // An existing directory can hold the source snapshot and its blobs. Publish the database last.
-  const from = sqliteBlobs(staged);
-  const to = sqliteBlobs(dir, true);
-  for (const sha256 of hashes) {
-    const key = { orgId: keys.orgId, sha256 };
-    const body = await from.get(key);
-    if (body) await to.put(key, await new Response(body).bytes(), 0);
-  }
+  for (const sha256 of hashes) await publishBlob(staged, dir, { orgId: keys.orgId, sha256 });
   try {
     await link(join(staged, databaseName), join(dir, databaseName));
   } catch (error) {

@@ -600,7 +600,7 @@ CSRF, XSS), the model covers cross-tenant access.
 | **Malware or content hosting through attachments** | Downloads need a credential (no public URLs); `attachment` disposition for unsafe types; per-organization storage quota |
 | **Noisy neighbours** | Per-organization rate limits and quotas; per-board locks isolate write contention; statement and lock timeouts |
 | **Sign-up abuse** | Sign-in through GitHub only in v1; org creation rate-limited per person and IP; `OPENBOARD_SIGNUP` switch |
-| **Operator access** | The support role acts from a trusted deployment shell only through `openboard admin orgs`, `show`, `delete`, `undelete` and `quota`. The tenant's audit records every change. |
+| **Operator access** | The support role acts from a trusted deployment shell only through `openboard admin orgs`, `show`, `delete`, `undelete`, `quota` and `compress`. The tenant's audit records every change. |
 | **Stolen database or backup** | Bearer credentials hashed; recoverable secrets (webhook signing secrets, receiver headers, inbound verify secrets) AES-256-GCM under `OPENBOARD_SECRET_KEY`, supplied separately from the database or generated in the local config directory |
 | **Data after deletion** | Hard delete 30 days after an organization's deletion request; backups age out within their retention |
 | **CSRF** | Origin check plus CSRF header for cookie writes; no CORS |
@@ -612,18 +612,25 @@ commands:
   board and member counts, and stored bytes.
 - `openboard admin show acme` shows effective quotas, overrides, owners, boards,
   and deletion state, including the operator’s reason while the organization is deleted.
+  Compare `storedBytes` with `quotas.storedBytes`. The response also reports
+  `attachmentBytes`, `blobCompression`, `remainingBytes` and `uploadBytesRemaining`.
+  The upload allowance is part of the total remaining space.
 - `openboard admin delete acme --reason "abuse report"` soft-deletes the
   organization and schedules its purge after 30 days.
 - `openboard admin undelete acme --reason "appeal accepted"` restores the
   organization and its memberships within the retention window and cancels the purge.
 - `openboard admin quota acme boards=20 --reason "customer asked"` updates
-  one of `boards`, `members` or `connections` and prints the effective quotas.
+  one of `boards`, `members`, `connections` or `storedBytes` and prints the effective quotas.
+  For instance, `storedBytes=3000000000` allows 3 GB across the organization.
+- `openboard admin compress acme --reason "All replicas upgraded"` enables
+  Zstandard for this organization and processes existing attachments. See
+  [the rollout procedure](./runbooks/upgrade.md#enable-attachment-compression).
 
-Add `--json` to the first four commands for JSON output. The quota command
-always prints JSON. Reads leave the audit unchanged. The organization audit is
+Add `--json` to the first four commands for JSON output. The quota and compression
+commands always print JSON. Reads leave the audit unchanged. The organization audit is
 available again after restoration, when it shows both changes. During a rolling
 deployment, wait until all instances run this version before using operator
-deletion or restoration so every instance can read the new audit events and
+deletion, restoration, byte overrides or compression so every instance can read the new audit events and
 fence restoration against backup removal. After either event is written, keep
 the audit reader on a version that recognizes it. Older versions return 500
 on audit pages containing these events.

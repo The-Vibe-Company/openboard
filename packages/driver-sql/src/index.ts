@@ -74,6 +74,7 @@ import taskRenewalsIndex from "../migrations/0072-task-renewals-index.sql" with 
 import channelArchive from "../migrations/0073-channel-archive.sql" with { type: "text" };
 import channelOrphanAttachments from "../migrations/0074-channel-orphan-attachments.sql" with { type: "text" };
 import channelDeleteIndex from "../migrations/0075-channel-delete-index.sql" with { type: "text" };
+import attachmentCompression from "../migrations/0076-attachment-compression.sql" with { type: "text" };
 import type { Db, Dialect } from "./db.ts";
 import { checkSchema } from "./readiness.ts";
 import { accountView } from "./views/accounts.ts";
@@ -125,7 +126,9 @@ export {
 export { createStatementRenderer, query } from "./sql.ts";
 export { platformStatements, type RenderedStatement, renderStatements, statements } from "./statements.ts";
 export { seedSweep, sweepSnapshot } from "./sweep-test-data.ts";
-export { attachmentStatements } from "./views/attachments/index.ts";
+export { compressBlob, compressionThreshold, decodeBlob } from "./views/attachments/codec.ts";
+export { repackAttachments, setBlobCharge } from "./views/attachments/repack.ts";
+export { attachmentStatements, blobReference } from "./views/attachments/index.ts";
 export { claimJob, dueJobMetrics, nextJob, releaseJobs } from "./views/jobs/index.ts";
 export { jobWake } from "./views/jobs/wake.ts";
 
@@ -213,6 +216,7 @@ export const migrations: readonly Migration[] = Object.freeze([
   { version: 73, name: "0073-channel-archive", sql: channelArchive },
   { version: 74, name: "0074-channel-orphan-attachments", sql: channelOrphanAttachments },
   { version: 75, name: "0075-channel-delete-index", sql: channelDeleteIndex },
+  { version: 76, name: "0076-attachment-compression", sql: attachmentCompression },
 ]);
 
 /** The store's views over one engine: the driver adds its connection, lock and lifecycle. */
@@ -240,7 +244,7 @@ export function createViews(
       ...accountView(db, dialect),
       ...deviceView(db, dialect),
       ...orgView(db, dialect),
-      ...operatorView(db, dialect, jobs),
+      ...operatorView(db, dialect, jobs, blobs),
       ...invitationPlatform(db, dialect),
     }),
     org: (scope) => ({

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { ATTACHMENT_BYTES, type Attachment } from "@openboard/contract";
+import { compressOperatorAttachments } from "../../src/index.ts";
 import { BOARD_URL, makeApp, NOW, OWNER, PUBLIC_URL, call } from "../support/app.ts";
 import { openSnapshotStore } from "../support/drivers.ts";
 import { signIn } from "../isolation/seed.ts";
@@ -197,6 +198,69 @@ test("bounds in-progress uploads and releases admission when their bodies fail v
   } finally {
     finish.resolve();
     await Promise.allSettled(uploads);
+    await app.close();
+  }
+});
+
+test("the last percent is reserved for messages and a new file cannot consume it", async () => {
+  const store = openSnapshotStore(() => NOW);
+  const app = makeApp({ store });
+  try {
+    const platform = store.platform();
+    const keys = await platform.findBoard("local", "main");
+    if (!keys) throw new Error("missing local board");
+    const root = await call(app, "POST", "/messages", { channel: "dev", text: "x".repeat(985) });
+    const { message } = (await root.json()) as { message: { id: string } };
+    await platform.setOrgQuotas(keys.orgId, { storedBytes: 1000 });
+    await upload(app);
+    await upload(app);
+    const refused = await request(app, BOARD_URL + "/attachments", new Uint8Array([1]));
+    expect(refused.status).toBe(429);
+    expect(await refused.json()).toMatchObject({
+      error: { code: "quota_exceeded", reason: "stored_bytes", hint: expect.stringContaining("text") },
+    });
+    expect((await call(app, "POST", "/messages", { re: message.id, text: "finished" })).status).toBe(201);
+    expect((await platform.showOperatorOrg("local"))?.storedBytes).toBe(1000);
+    await error(await call(app, "POST", "/messages", { re: message.id, text: "x" }), 429, "quota_exceeded");
+  } finally {
+    await app.close();
+  }
+});
+
+test("compression preserves downloads and charges each stored representation once", async () => {
+  const store = openSnapshotStore(() => NOW);
+  const app = makeApp({ store });
+  try {
+    const platform = store.platform();
+    const keys = await platform.findBoard("local", "main");
+    if (!keys) throw new Error("missing local board");
+    await compressOperatorAttachments(
+      platform,
+      { slug: "local", name: "support", reason: "all replicas upgraded" },
+      () => NOW,
+    );
+    const bytes = new TextEncoder().encode("a repeatable log line\n".repeat(1000));
+    const send = () => request(app, BOARD_URL + "/attachments", bytes);
+    await platform.setOrgQuotas(keys.orgId, { storedBytes: 1000 });
+    const first = await send();
+    expect(first.status).toBe(201);
+    const { attachment } = (await first.json()) as { attachment: Attachment };
+    expect(attachment.size).toBe(bytes.length);
+    expect((await send()).status).toBe(201);
+    const stored = store.blobFiles
+      ? await store.blobFiles(keys.orgId)
+      : (await store.databaseRows()).blobs?.map((row) => row.data);
+    expect(stored).toHaveLength(1);
+    const packed = stored?.[0];
+    if (!(packed instanceof Uint8Array)) throw new Error("missing stored blob");
+    expect(packed.length).toBeLessThan(990);
+    expect((await platform.showOperatorOrg("local"))?.storedBytes).toBe(packed.length);
+    const post = await call(app, "POST", "/messages", { channel: "dev", attachments: [attachment.id] });
+    expect(post.status).toBe(201);
+    const response = await call(app, "GET", "/attachments/" + attachment.id);
+    expect(response.headers.get("content-length")).toBe(String(bytes.length));
+    expect(await response.bytes()).toEqual(bytes);
+  } finally {
     await app.close();
   }
 });

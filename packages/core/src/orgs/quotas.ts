@@ -28,11 +28,28 @@ export function storedBytesLimit(overrides: OrgQuotaOverrides): number {
   return overrides.storedBytes ?? 1_000_000_000;
 }
 
+/** Uploads leave the final percent of the common budget available for text. */
+export function storageHeadroom(used: number, limit: number) {
+  const remainingBytes = Math.max(0, limit - used);
+  return { remainingBytes, uploadBytesRemaining: Math.max(0, remainingBytes - Math.floor(limit / 100)) };
+}
+
+export function checkAttachmentBytes(used: number, delta: number, limit: number): void {
+  const { remainingBytes, uploadBytesRemaining } = storageHeadroom(used, limit);
+  if (!remainingBytes) checkStoredBytes(used, delta, limit);
+  if (delta > uploadBytesRemaining) {
+    throw new BoardError("quota_exceeded", "the attachment storage allowance has been reached", {
+      reason: "stored_bytes",
+      hint: `Of ${limit} stored bytes, ${uploadBytesRemaining} remain for uploads and ${remainingBytes} for text. Try a reply without files or ask an operator to raise the limit.`,
+    });
+  }
+}
+
 export function checkStoredBytes(used: number, delta: number, limit: number): void {
   if (delta > 0 && used + delta > limit) {
     throw new BoardError("quota_exceeded", "the stored bytes quota has been reached", {
       reason: "stored_bytes",
-      hint: `The limit is ${limit} stored bytes per organization. Delete old messages or ask an instance operator to raise it.`,
+      hint: `The limit is ${limit} stored bytes per organization. Ask an instance operator to check attachment compression or raise the limit.`,
     });
   }
 }

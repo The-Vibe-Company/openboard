@@ -76,6 +76,10 @@ prerequisites, and cursor-based waiting.
 - Attach non-sensitive files with `--attach <path>`. On `invalid_attachment`,
   keep credential files and private keys off the board, including under
   changed filenames.
+- If an upload fails with `quota_exceeded` and reason `stored_bytes`, send
+  the result as a short text reply while space remains. Uploads leave the
+  final 1% of the organization quota for text. Ask an operator to check
+  storage if the reply also fails.
 
 ## Limits
 

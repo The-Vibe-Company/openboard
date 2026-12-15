@@ -3,13 +3,14 @@ import type { BackupBoard, BackupMembership } from "@openboard/ports";
 import { type Db, postgresText } from "../../db.ts";
 import { PROJECTION_VERSION } from "../../projection-version.ts";
 import { forUpdate, query, sql } from "../../sql.ts";
+import { repackStatements } from "../attachments/repack.ts";
 import { shippingStatements } from "../jobs/shipping.ts";
 import { setOrgDeletion } from "../operator/org-deletion.ts";
 import { orgStatements } from "../orgs.ts";
 
 export const restorePlatform = {
   restoreOrgBySlug: sql`SELECT id FROM orgs WHERE slug = ${"slug"}`,
-  restoreOrgById: sql`SELECT id, slug, purged_at FROM orgs WHERE id = ${"orgId"}${forUpdate}`,
+  restoreOrgById: sql`SELECT id, slug, purged_at, deleted_at, blob_compression FROM orgs WHERE id = ${"orgId"}${forUpdate}`,
   restoreInsertOrg: sql`INSERT INTO orgs (id, slug, name, created_by, created_at) OVERRIDING SYSTEM VALUE
     VALUES (${"orgId"}, ${"slug"}, ${"name"}, ${"userId"}, ${"at"})`,
   restorePerson: sql`SELECT id FROM users WHERE public_id = ${"personId"}`,
@@ -21,6 +22,11 @@ export const restorePlatform = {
 };
 
 export const hostedRestoreStatements = {
+  resetAttachmentBytes: sql`UPDATE orgs SET attachment_bytes = NULL FROM boards b
+    WHERE b.org_id = ${"orgId"} AND orgs.id = b.org_id`,
+  restoreQuota: sql`UPDATE orgs SET quotas = (COALESCE(NULLIF(orgs.quotas::jsonb, 'null'::jsonb), '{}'::jsonb) ||
+    jsonb_build_object(CAST(${"quota"} AS TEXT), CAST(${"limit"} AS BIGINT)))::text FROM boards b
+    WHERE b.org_id = ${"orgId"} AND orgs.id = b.org_id`,
   restoreBoards: sql`SELECT id, slug, name, head, created_at, deleted_at FROM boards WHERE org_id = ${"orgId"}`,
   restoreInsertBoard: sql`INSERT INTO boards (id, org_id, slug, name, created_at, deleted_at, projection) OVERRIDING SYSTEM VALUE
     VALUES (${"boardId"}, ${"orgId"}, ${"slug"}, ${"name"}, ${"createdAt"}, ${"deletedAt"}, ${"projection"})`,
@@ -89,6 +95,18 @@ export async function restoreBoardRows(tx: Db, orgId: number, manifest: readonly
 export async function restoreOrgEvents(tx: Db, orgId: number, events: readonly RestoreOrgEvent[]) {
   for (const { id, type, at, actor, payload } of events) {
     await run(tx, orgStatements.insertOrgEvent, { orgId, id, type, at, actor, payload: JSON.stringify(payload) });
+    if (type === "ob.operator.compression_enabled") await run(tx, repackStatements.enableBlobCompression, { orgId });
+    if (type === "ob.operator.quota_changed") {
+      const { quota, limit } = payload;
+      if (
+        (quota !== "boards" && quota !== "members" && quota !== "connections" && quota !== "storedBytes") ||
+        typeof limit !== "number" ||
+        !Number.isSafeInteger(limit) ||
+        limit < 0
+      )
+        throw new BoardError("invalid_request", `Invalid quota in organization event ${id}`);
+      await run(tx, s.restoreQuota, { orgId, quota, limit });
+    }
     if (type === "ob.org.deleted" || type === "ob.operator.deleted" || type === "ob.operator.undeleted") {
       await run(tx, p.restoreOrgDeletion, { orgId, at: type === "ob.operator.undeleted" ? null : at });
     }

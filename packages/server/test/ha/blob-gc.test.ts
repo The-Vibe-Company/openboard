@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { Attachment } from "@openboard/contract";
 import { BLOB_GC_JOB, type JobSchedule } from "@openboard/ports";
 import { testScope } from "@openboard/ports/testkit";
-import { createApp } from "../../src/index.ts";
+import { compressOperatorAttachments, createApp } from "../../src/index.ts";
 import { BOARD_URL, call, LOCAL_OWNER, NOW, OWNER, PUBLIC_URL } from "../support/app.ts";
 import { cluster } from "../support/cluster.ts";
 import { openSnapshotStore } from "../support/drivers.ts";
@@ -60,7 +60,10 @@ async function missing(app: ReturnType<typeof cluster>, id: string) {
   expect(await response.json()).toMatchObject({ error: { code: "attachment_not_found" } });
 }
 
-test("collects expired unattached uploads once and preserves referenced blobs", async () => {
+test("collects expired unattached uploads once and preserves referenced blobs", () => checkCollection(false));
+test("collection refunds only bytes actually stored for a compressed attachment", () => checkCollection(true));
+
+async function checkCollection(compress: boolean) {
   const clock = clockForRunners(postgresTestUrl() !== undefined ? 2 : 1);
   const store = openSnapshotStore(clock.now);
   let sequence = 0;
@@ -93,7 +96,9 @@ test("collects expired unattached uploads once and preserves referenced blobs", 
     if (!keys) throw new Error("missing local board");
     const board = store.board(testScope(keys));
     const keptBytes = new Uint8Array([65]);
-    const expiredBytes = new Uint8Array([66, 67]);
+    if (compress)
+      await compressOperatorAttachments(platform, { slug: "local", name: "support", reason: "upgrade" }, clock.now);
+    const expiredBytes = compress ? new Uint8Array(4096) : new Uint8Array([66, 67]);
     const kept = await upload(app, keptBytes);
     const shared = await upload(app, keptBytes);
     const orphan = await upload(app, expiredBytes);
@@ -102,9 +107,12 @@ test("collects expired unattached uploads once and preserves referenced blobs", 
     expect(await board.attachments([kept, shared, orphan])).toHaveLength(3);
     await missing(app, kept);
     expect((await call(app, "POST", "/messages", { channel: "gc", attachments: [kept] })).status).toBe(201);
-    const before = (await platform.showOperatorOrg("local"))?.storedBytes;
-    if (before === undefined) throw new Error("missing storage usage");
-    expect(before).toBeGreaterThanOrEqual(keptBytes.length + expiredBytes.length);
+    const before = await platform.showOperatorOrg("local");
+    if (!before) throw new Error("missing storage usage");
+    const charge = before.attachmentBytes - keptBytes.length;
+    if (compress) expect(charge).toBeLessThan(expiredBytes.length);
+    else expect(charge).toBe(expiredBytes.length);
+    expect(charge).toBeGreaterThan(0);
     const [record] = await board.attachments([orphan]);
     if (!record) throw new Error("missing orphan");
     expect(await clock.advance(NOW + 24 * hour)).toBe(app.instances.length);
@@ -117,9 +125,9 @@ test("collects expired unattached uploads once and preserves referenced blobs", 
     expect(await latePost.json()).toMatchObject({ error: { code: "attachment_not_found" } });
     expect(await store.blobs.get(record.key)).toBeNull();
     expect(await (await call(app, "GET", `/attachments/${kept}`)).bytes()).toEqual(keptBytes);
-    expect((await platform.showOperatorOrg("local"))?.storedBytes).toBe(before - expiredBytes.length);
+    expect((await platform.showOperatorOrg("local"))?.storedBytes).toBe(before.storedBytes - charge);
     if (store.blobFiles) expect(await store.blobFiles(keys.orgId)).toEqual([keptBytes]);
   } finally {
     await app.close();
   }
-});
+}

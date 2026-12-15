@@ -23,9 +23,8 @@ the reads to the pre-upgrade results. Then post in the smoke
 channel and read the new message back. Keep credentials in their existing files
 or environment variables and out of the transcript.
 
-After [attachment support (367)](../../.veebee/tickets/367-attach-a-file-to-a-message.md)
-lands, extend the smoke checks and the SQLite drill to post a file, download it
-after the upgrade and compare its SHA-256 to the original.
+Include a file in the smoke checks and SQLite drill. Download it after the
+upgrade and compare its SHA-256 to the original.
 
 ## Local binary or single self-hosted container
 
@@ -125,6 +124,32 @@ shipping and the restore command are available, follow
 for `openboard restore --after-dump` or `openboard restore --org <slug>`.
 The organization restore applies to an organization whose rows are absent.
 Check each replica and the smoke board before restoring traffic.
+
+## Enable attachment compression
+
+On Postgres, migration 0076 leaves compression off. Verify the backup and
+drain **all** old replicas, job runners and backup readers before enabling
+compression or writing the new quota audit events. Old binaries cannot read
+Zstandard attachments. Keep a compatible reader for recovery and rollback.
+
+From the upgraded deployment shell, replace `acme` with the organization slug.
+
+```bash
+openboard admin show acme --json
+openboard admin compress acme --reason "All replicas upgraded"
+openboard admin show acme --json
+```
+
+Activation commits first. New uploads can now use Zstandard. The command
+checks one existing file at a time and prints `compressed` and `savedBytes`
+for this run. Re-run it after an interruption to finish remaining files.
+Confirm `blobCompression` is `zstd`, check `attachmentBytes` and download a
+known file again. Already compressed content may save little space. Database
+disk usage may lag the quota reduction.
+
+SQLite compresses new uploads automatically. To process existing files,
+stop the local server, use the same `OPENBOARD_DATA_DIR` with the commands
+above and replace `acme` with `local`. Restart and repeat the smoke checks.
 
 ## Hosted service on Railway
 

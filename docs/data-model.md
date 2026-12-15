@@ -796,6 +796,17 @@ pattern (`docs/04-reference/05-conformance.md`).
   record the attachment and enqueue its GC job for 24 hours later. Store the
   blob by hash (`INSERT … ON CONFLICT DO NOTHING` on Postgres, a temp file
   then rename locally).
+- **Compression:** SQLite writes compressed files with a `.zst` suffix.
+  Postgres enables compression per organization (`orgs.blob_compression`)
+  and records the actual encoding in `blobs.encoding`. Untagged blobs are
+  raw, even if a user uploaded an archive. For files from 512 bytes through
+  4 MiB, keep the Zstandard frame only when it is smaller. On read, bound
+  expansion and check the original SHA-256 before returning bytes.
+  `attachments.size` and `blobs.size` are original lengths. Every reference to
+  the same content in the organization shares its `attachments.stored_size`.
+  NULL charges the original length. A measured raw file stores that length
+  explicitly so subsequent compression runs skip it. The organization counts
+  each hash once in `attachment_bytes`.
 - **Collection:** the job removes the upload row if it has never been
   attached. It removes the blob and releases the stored-byte charge once
   no attachment in the organization references the hash. SQLite commits a
@@ -807,7 +818,8 @@ pattern (`docs/04-reference/05-conformance.md`).
   redirect, D8), with `content-security-policy: sandbox`, `nosniff`,
   `cache-control: private, max-age=31536000, immutable`, and `inline` only for
   the upstream list of safe types.
-- **Limits:** 4 MB per file; per-organization stored-bytes quota. Direct
+- **Limits:** 4 MiB per file. New files can use the shared quota up to the
+  [upload allowance](./protocol.md). Direct
   uploads answer 501 `no_direct_uploads` in v1.
 
 ## Migration strategy

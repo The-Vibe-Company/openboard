@@ -11,6 +11,8 @@ export interface OperatorOrgSummary {
 }
 
 export interface OperatorOrgDetails extends OperatorOrgSummary {
+  readonly blobCompression: "zstd" | null;
+  readonly attachmentBytes: number;
   readonly overrides: OrgQuotaOverrides;
   readonly deletionReason: string | null;
   readonly owners: readonly string[];
@@ -27,6 +29,8 @@ export interface OperatorOrgWrite {
   readonly purgedAt: number | null;
   setDeletedAt(at: number | null): Promise<void>;
   readonly quotas: OrgQuotaOverrides;
+  /** Return the scoped backfill to run only after activation and audit commit. */
+  enableBlobCompression(): Promise<() => Promise<{ compressed: number; savedBytes: number }>>;
   setQuotas(overrides: OrgQuotaOverrides): Promise<void>;
 }
 

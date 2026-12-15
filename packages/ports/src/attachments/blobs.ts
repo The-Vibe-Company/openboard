@@ -6,7 +6,8 @@ export interface BlobKey {
 }
 
 export interface Blobs {
-  put(key: BlobKey, bytes: Uint8Array, at: number): Promise<void>;
+  /** When supplied, zstd is the smaller representation admitted by the quota check. */
+  put(key: BlobKey, bytes: Uint8Array, at: number, zstd?: Uint8Array): Promise<void>;
   delete(key: BlobKey): Promise<void>;
   get(key: BlobKey): Promise<ReadableStream<Uint8Array> | null>;
 }
