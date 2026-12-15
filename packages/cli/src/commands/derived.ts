@@ -3,8 +3,9 @@ import { leaseSeconds } from "../duration.ts";
 import { printDerivedResult, taskMentions } from "../format-mentions.ts";
 import { type RegisteredCommand as Command, type CommandContext, Misuse } from "./index.ts";
 import { guardNumericChannel } from "./input/channel.ts";
-import { writeText } from "./input/write.ts";
+import { readTaskNote, writeText } from "./input/write.ts";
 import { isQualified, profileActor, taskAssignCommand } from "./tasks/assign.ts";
+import { guardExistingThreadTaskCreate } from "./tasks/hints.ts";
 import { taskNeedsCommand } from "./tasks/needs.ts";
 
 type Contracted = (typeof operations)[number];
@@ -138,7 +139,10 @@ function commandUsage(
   alternative?: readonly string[],
 ) {
   const needed = requiredPositionals(args, fields);
-  const shown = args.map((arg, at) => (at < needed ? `<${arg}>` : `[${arg}]`));
+  const shown = args.map((arg, at) => {
+    const label = command[0] === "tasks" && (arg === "result" || arg === "reason") ? `${arg}|-` : arg;
+    return at < needed ? `<${label}>` : `[${label}]`;
+  });
   if (takesEntries(args, fields)) shown[shown.length - 1] = needed === args.length ? "<k=v>..." : "[k=v]...";
   // Two forms each take all their arguments: `(<channel> <text> | <re>)`.
   const forms = [args, alternative ?? []].map((form) => form.map((arg) => `<${arg}>`).join(" "));
@@ -229,6 +233,7 @@ function derive(operation: Contracted & { cli: CliSpec }): Command {
       const file = write && hasOption("--file", ctx, flags, fields);
       const positionals = post && hasOption("--re", ctx, flags, fields) ? ["text"] : args;
       const parsed = inputOf(ctx, positionals, fields, flags, nullEntries, file ? undefined : alternative);
+      if (createTask && !file) guardExistingThreadTaskCreate(parsed);
       if (
         (post || createTask) &&
         parsed.re === undefined &&
@@ -249,7 +254,6 @@ function derive(operation: Contracted & { cli: CliSpec }): Command {
           throw new Misuse("expected a channel and the message's text");
       }
       if (Array.isArray(input.attachments)) {
-        if (createTask && input.re !== undefined) throw new Misuse("--attach requires a new task thread");
         const { uploadFiles } = await import("./attachments/attach.ts");
         input.attachments = await uploadFiles(ctx, input.attachments);
       }
@@ -276,8 +280,9 @@ const acceptsConnectionName = (name: Contracted["name"]) => name === "getConnect
 async function runDerived(ctx: CommandContext, name: Contracted["name"], input: Record<string, unknown>) {
   if (name === "listBoards") input.org = (await import("./org/organization.ts")).organization(ctx);
   if (name === "reactToMessage") input.emoji = (await import("./input/emoji.ts")).normalizeEmoji(String(input.emoji));
-  if (typeof input.reason === "string" && [...input.reason].length > 1000 && name.endsWith("Task")) {
-    throw new Misuse("reason must be at most 1000 characters. Post longer details as a reply to the task");
+  if (name.endsWith("Task")) {
+    if (typeof input.reason === "string") input.reason = readTaskNote(input.reason, "reason", ctx.readStdin);
+    if (typeof input.result === "string") input.result = readTaskNote(input.result, "result", ctx.readStdin);
   }
   if (name === "getConnectionPolicy") {
     if (ctx.profile === undefined || input.can === undefined) throw new Misuse("policy requires --as and --can");

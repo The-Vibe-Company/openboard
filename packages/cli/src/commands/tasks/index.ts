@@ -14,3 +14,11 @@ export const runReference: Handwritten = {
   },
   errors: ["not_found"],
 };
+
+const TASK_NOTE_COMMANDS = new Set(["completeTask", "failTask", "blockTask", "cancelTask"]);
+
+export const taskNoteSummary = (name: string | undefined, summary: string): string =>
+  name && TASK_NOTE_COMMANDS.has(name) ? `${summary.replace(/\.$/, "")} (- reads from stdin).` : summary;
+
+export const taskNoteArgMeaning = (command: readonly string[], name: string): string | undefined =>
+  command[0] === "tasks" && (name === "result" || name === "reason") ? "Text (- reads from stdin)." : undefined;

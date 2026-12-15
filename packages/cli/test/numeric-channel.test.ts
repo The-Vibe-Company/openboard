@@ -30,7 +30,6 @@ const posted = () => Response.json({ message: { id: "28160", text: "hi" } }, { s
 test.each(
   [
     ["post", "28159", "hi"],
-    ["tasks", "create", "28159", "title"],
     ["tasks", "create", "28159", "--file", "-"],
     ["tasks", "create", "28159", "--file", "-", "--single"],
   ].map((args) => ({ args })),
@@ -43,6 +42,14 @@ test.each(
   expect(error).toContain('ob reply 28159 "..."');
   expect(error).toContain("ob post --re 28159");
   expect(error).toContain("ob channels create 28159");
+});
+
+test("ob tasks create with a numeric ID and text refuses client-side before any network request", async () => {
+  const { code, requests, error } = await run(["tasks", "create", "28159", "title"]);
+  expect(code).toBe(2);
+  expect(requests).toEqual([]);
+  expect(error).toContain("text requires a new task thread; #28159 is an existing thread");
+  expect(error).toContain("next: ob tasks create 28159");
 });
 
 test.each([404, 403, "offline", "empty"])("a %s post lookup still blocks creation", async (outcome) => {

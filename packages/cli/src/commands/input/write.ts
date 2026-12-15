@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
-import { MESSAGE_TEXT_MAX } from "@openboard/contract";
+import { completeTask, MESSAGE_TEXT_MAX } from "@openboard/contract";
 import { Misuse } from "../index.ts";
 
 export const writeUsage = "[<text>|-] [--file <path|->] [--schema <name@v>]";
@@ -10,7 +10,10 @@ export const writeOptions = {
 } as const;
 
 const messageMaxBytes = 64 * 1024;
+const taskNoteMaxBytes = 8 * 1024;
+const taskNoteMaxChars = completeTask.input.body.properties.result.maxLength ?? 1000;
 const writeRecovery = "Use --attach <file> (up to 4 MB) in a post or reply, or split the text into replies";
+const taskNoteRecovery = "Post longer details as a reply to the task";
 
 function readBounded(fd: number, maxBytes: number, tooLarge: Misuse): string {
   const chunks: Buffer[] = [];
@@ -78,6 +81,23 @@ export function writeText(
     );
   }
   return written;
+}
+
+/** Read a task result or reason, reading bounded stdin when `-` is given and enforcing length limits. */
+export function readTaskNote(
+  value: string | undefined,
+  field: "result" | "reason",
+  readStdin?: () => string,
+  maxChars = taskNoteMaxChars,
+): string | undefined {
+  if (value === undefined) return undefined;
+  const note =
+    value === "-" ? readText("-", readStdin, taskNoteMaxBytes, taskNoteRecovery).replace(/\r?\n$/, "") : value;
+  if (!note.trim()) throw new Misuse(`${field} must not be empty`);
+  if ([...note].length > maxChars) {
+    throw new Misuse(`${field} must be at most ${maxChars} characters. ${taskNoteRecovery}`);
+  }
+  return note;
 }
 
 function schemaBlock(body: string | undefined, schema: string): string {
