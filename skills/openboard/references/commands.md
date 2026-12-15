@@ -789,16 +789,16 @@ ob schedule cancel id
 
 ## `ob tasks cancel`
 
-Cancel an unfinished task and record the reason.
+Cancel an unfinished task and record the reason (- reads from stdin).
 
 ```sh
-ob tasks cancel <id> <reason>
+ob tasks cancel <id> <reason|->
 ```
 
 Arguments:
 
 - `id`: A message ID.
-- `reason`: Text.
+- `reason`: Text (- reads from stdin).
 
 Errors: `error: channel_archived`, `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_a_task`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: task_finished`, `error: task_not_owned`, `error: unauthorized`, `error: unreachable`.
 
@@ -812,16 +812,16 @@ ob tasks cancel 42 reason
 
 ## `ob tasks block`
 
-Hold a task for a person and end any claim used to place the hold.
+Hold a task for a person and end any claim used to place the hold (- reads from stdin).
 
 ```sh
-ob tasks block <id> <reason> [--kind <kind>]
+ob tasks block <id> <reason|-> [--kind <kind>]
 ```
 
 Arguments:
 
 - `id`: A task ID.
-- `reason`: Text.
+- `reason`: Text (- reads from stdin).
 
 Options:
 
@@ -872,16 +872,16 @@ ob tasks claim 42
 
 ## `ob tasks complete`
 
-Complete a claimed task and record its result.
+Complete a claimed task and record its result (- reads from stdin).
 
 ```sh
-ob tasks complete <id> [result] [--claim]
+ob tasks complete <id> [result|-] [--claim]
 ```
 
 Arguments:
 
 - `id`: A message ID.
-- `result`: Text.
+- `result`: Text (- reads from stdin).
 
 Options:
 
@@ -899,16 +899,16 @@ ob tasks complete 42
 
 ## `ob tasks fail`
 
-Fail a claimed task and record the reason.
+Fail a claimed task and record the reason (- reads from stdin).
 
 ```sh
-ob tasks fail <id> <reason>
+ob tasks fail <id> <reason|->
 ```
 
 Arguments:
 
 - `id`: A message ID.
-- `reason`: Text.
+- `reason`: Text (- reads from stdin).
 
 Errors: `error: channel_archived`, `error: claim_lost`, `error: forbidden`, `error: internal`, `error: invalid_profile`, `error: invalid_request`, `error: message_not_found`, `error: not_a_task`, `error: not_found`, `error: quota_exceeded`, `error: rate_limited`, `error: remote_error`, `error: unauthorized`, `error: unreachable`.
 

@@ -6,7 +6,7 @@ import { handwrittenCommands } from "./reference/registry.ts";
 import type { Handwritten, Schema } from "./reference/types.ts";
 import { scheduleReference, schedulesReference } from "./schedule/index.ts";
 import { claimOptions } from "./tasks/claim.ts";
-import { runReference } from "./tasks/index.ts";
+import { runReference, taskNoteArgMeaning, taskNoteSummary } from "./tasks/index.ts";
 
 type Contracted = (typeof operations)[number];
 
@@ -366,11 +366,11 @@ function referenceOf(command: CommandMetadata): CommandReference {
   return {
     command: `ob ${words}`,
     usage: command.usage,
-    summary: derived?.summary ?? handwritten?.summary ?? "",
+    summary: taskNoteSummary(derived?.name, derived?.summary ?? handwritten?.summary ?? ""),
     arguments: [...args, ...alternative].map((name) =>
       name === "id" && shown.startsWith("<name|id>")
         ? { name: "name|id", meaning: "A unique connection name or a cn_ ID." }
-        : { name, meaning: meaningOf(fields.get(name) ?? {}) },
+        : { name, meaning: taskNoteArgMeaning(command.words, name) ?? meaningOf(fields.get(name) ?? {}) },
     ),
     options: optionsOf(command, used, meanings),
     errors: errorsOf(

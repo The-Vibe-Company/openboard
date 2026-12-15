@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import process from "node:process";
 import { setTimeout } from "node:timers/promises";
-import { BoardError } from "@openboard/contract";
+import { BoardError, type NextStep } from "@openboard/contract";
 import type { Client, ClientOptions } from "@the-vibe-company/openboard";
 import { derivedCommands } from "./commands/derived.ts";
 import { type CommandContext, Misuse, type StandaloneContext } from "./commands/index.ts";
 import { handwrittenCommands } from "./commands/reference/registry.ts";
+import { formatStepArg, GuidedMisuse, taskThreadVerbHint } from "./commands/tasks/hints.ts";
 import { completion, shells } from "./commands/utility/completion.ts";
 import { showHelp, utilityCommands } from "./commands/utility/help.ts";
 import { closest } from "./commands/utility/suggest.ts";
@@ -44,14 +45,27 @@ function find(words: readonly string[]): AnyCommand | undefined {
     .sort((a, b) => b.words.length - a.words.length)[0];
 }
 
-function usage(output: Output, json: boolean, problem: string, next?: string): number {
+function usage(output: Output, json: boolean, problem: string, next?: string, steps?: readonly NextStep[]): number {
   if (json) {
-    output.err(JSON.stringify({ status: 400, reason: "invalid_request", message: problem, hint: next }));
+    output.err(
+      JSON.stringify({
+        status: 400,
+        reason: "invalid_request",
+        message: problem,
+        ...(steps?.length && { next: steps }),
+        ...(next !== undefined && { hint: next }),
+      }),
+    );
     return 2;
   }
   output.err(`error: invalid_request: ${terminalText(problem)}`);
   if (next) output.err(`Next step: ${next}`);
-  output.err("Use ob help to list commands.");
+  for (const step of steps ?? []) {
+    if (step.kind === "run" && step.argv.every((arg) => !/[\p{Cc}\p{Cf}]/u.test(arg))) {
+      output.err(`next: ${step.argv.map(formatStepArg).join(" ")}`);
+    }
+  }
+  if (!steps?.length) output.err("Use ob help to list commands.");
   return 2;
 }
 
@@ -126,6 +140,8 @@ export async function runCli(
     return showHelp(output, words.slice(0, -1));
   }
   if (helpFlag && words[0] === "help") return help(output, json, words.slice(1, -1));
+  const taskHint = taskThreadVerbHint(commandWords, words);
+  if (taskHint) return usage(output, json, taskHint.message, undefined, taskHint.next);
   if (!command) {
     const group = commands.find(({ words: name }) => name.length > 1 && name[0] === commandWords[0]);
     return usage(output, json, unknownCommand(commandWords, group?.words[0]));
@@ -136,41 +152,52 @@ export async function runCli(
     const context = { args, optionsEnd, json, output, profile: profileOverride };
     if (!("run" in command)) return await runUtility(command.words[0], { ...context, env, options });
     if ("standalone" in command) return await command.run({ ...context, env, options });
-    const config = clientConfig(env);
-    const profile = profileOverride ?? config.profile;
-    if (!config.boardUrl) {
-      return usage(
-        output,
-        json,
-        "BOARD_URL is not set: point it at a board, as `ob serve` prints it",
-        json ? undefined : setupHint,
-      );
-    }
-    if (!/^https?:$/.test(URL.parse(config.boardUrl)?.protocol ?? "")) {
-      return usage(output, json, "BOARD_URL is not an http(s) URL");
-    }
-    const connection: ClientOptions = { url: config.boardUrl, token: config.token, profile, fetch: options.fetch };
-    const code = await command.run({
-      ...context,
-      ...lazyBoard(connection),
-      env,
-      interrupt: (name = "SIGINT") => processInterrupt(name, options.interrupt),
-      boardUrl: config.boardUrl,
-      ...(url && { urlOverride: config.boardUrl }),
-      home: env.HOME,
-      readStdin: options.readStdin,
-      now: options.now ?? Date.now,
-      wait: options.wait ?? ((ms, signal) => setTimeout(ms, undefined, { signal })),
-      timeoutSignal: options.timeoutSignal ?? AbortSignal.timeout,
-      randomId: options.randomId ?? randomUUID,
-    });
-    // A blocked stdout write can keep the process alive after the SIGINT handler finishes.
-    if (json && code === 130 && !options.interrupt && !options.output && process.stdout.writableLength)
-      process.exit(code);
-    return code;
+    return await runBoardCommand(command, context, env, options, url);
   } catch (error) {
     return commandError(output, json, command, error);
   }
+}
+
+async function runBoardCommand(
+  command: Extract<AnyCommand, { run(ctx: CommandContext): Promise<number> }>,
+  context: Pick<CommandContext, "args" | "optionsEnd" | "json" | "output" | "profile">,
+  env: StandaloneContext["env"],
+  options: CliOptions,
+  url: boolean,
+): Promise<number> {
+  const { output, json, profile: profileOverride } = context;
+  const config = clientConfig(env);
+  const profile = profileOverride ?? config.profile;
+  if (!config.boardUrl) {
+    return usage(
+      output,
+      json,
+      "BOARD_URL is not set: point it at a board, as `ob serve` prints it",
+      json ? undefined : setupHint,
+    );
+  }
+  if (!/^https?:$/.test(URL.parse(config.boardUrl)?.protocol ?? "")) {
+    return usage(output, json, "BOARD_URL is not an http(s) URL");
+  }
+  const connection: ClientOptions = { url: config.boardUrl, token: config.token, profile, fetch: options.fetch };
+  const code = await command.run({
+    ...context,
+    ...lazyBoard(connection),
+    env,
+    interrupt: (name = "SIGINT") => processInterrupt(name, options.interrupt),
+    boardUrl: config.boardUrl,
+    ...(url && { urlOverride: config.boardUrl }),
+    home: env.HOME,
+    readStdin: options.readStdin,
+    now: options.now ?? Date.now,
+    wait: options.wait ?? ((ms, signal) => setTimeout(ms, undefined, { signal })),
+    timeoutSignal: options.timeoutSignal ?? AbortSignal.timeout,
+    randomId: options.randomId ?? randomUUID,
+  });
+  // A blocked stdout write can keep the process alive after the SIGINT handler finishes.
+  if (json && code === 130 && !options.interrupt && !options.output && process.stdout.writableLength)
+    process.exit(code);
+  return code;
 }
 
 async function commandError(
@@ -179,6 +206,7 @@ async function commandError(
   command: AnyCommand | (typeof utilityCommands)[number],
   error: unknown,
 ) {
+  if (error instanceof GuidedMisuse) return usage(output, json, error.message, undefined, error.next);
   if (error instanceof Misuse) return usage(output, json, `${error.message}: ${command.usage}`);
   if (error instanceof DOMException && error.name === "TimeoutError") {
     error = new BoardError("unreachable", "the board did not answer before the request timed out");
