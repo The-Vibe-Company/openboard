@@ -616,7 +616,10 @@ A hosted hard purge continues to remove its backup prefix. Restore refuses a
 hard-purged organization even when a stale backup prefix survives.
 
 For volume loss, restore `dumps/<YYYY-MM-DD>.dump` with `pg_restore` first, then
-run `openboard restore --after-dump`. The restored organization log positions
+run `openboard restore --after-dump`. This applies pending schema migrations
+before replay. Shipped blobs contain the original bytes. Recovery restores
+audited quota changes and repacks files for organizations that enabled
+compression. The restored organization log positions
 and board heads determine where replay begins. Running the command again
 reports zero replayed events when the bucket has no newer segments. Accounts
 come from the dump, so replay grants membership only to accounts present in

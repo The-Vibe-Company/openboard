@@ -1,15 +1,17 @@
 import { BoardError, type OrgAuditEvent } from "@openboard/contract";
 import {
-  type CountQuota,
   countQuotas,
   dailyEventsLimit,
   isoTime,
   ORG_PURGE_RETENTION_MS,
+  storageHeadroom,
   storedBytesLimit,
 } from "@openboard/core";
 import type { OperatorOrgWrite, OperatorReads, OperatorWrites } from "@openboard/ports";
 
 type OperatorAction = Extract<OrgAuditEvent, { type: `ob.operator.${string}` }>;
+
+type OperatorQuota = Extract<OperatorAction, { type: "ob.operator.quota_changed" }>["payload"]["quota"];
 
 interface OperatorContext {
   readonly slug: string;
@@ -38,7 +40,7 @@ export async function recordOperatorAction<Result>(
 
 export function setOperatorQuota(
   platform: OperatorWrites,
-  change: OperatorContext & { readonly quota: CountQuota; readonly limit: number },
+  change: OperatorContext & { readonly quota: OperatorQuota; readonly limit: number },
   now: () => number,
 ) {
   const { quota, limit } = change;
@@ -47,7 +49,7 @@ export function setOperatorQuota(
   }
   return recordOperatorAction(platform, change, now, async (org, reason) => {
     if (org.deletedAt !== null) throw new BoardError("not_found", "organization not found");
-    const previousLimit = countQuotas(org.quotas)[quota];
+    const previousLimit = effectiveQuotas(org.quotas)[quota];
     const overrides = { ...org.quotas, [quota]: limit };
     await org.setQuotas(overrides);
     const result = effectiveQuotas(overrides);
@@ -66,7 +68,23 @@ function effectiveQuotas(overrides: OperatorOrgWrite["quotas"]) {
 export async function showOperatorOrg(platform: OperatorReads, slug: string) {
   const org = await platform.showOperatorOrg(slug);
   if (!org) throw new BoardError("not_found", "organization not found");
-  return { ...org, quotas: effectiveQuotas(org.overrides) };
+  const quotas = effectiveQuotas(org.overrides);
+  return { ...org, quotas, ...storageHeadroom(org.storedBytes, quotas.storedBytes) };
+}
+
+export async function compressOperatorAttachments(
+  platform: OperatorWrites,
+  change: OperatorContext,
+  now: () => number,
+) {
+  const backfill = await recordOperatorAction(platform, change, now, async (org, reason) => {
+    if (org.deletedAt !== null || org.purgedAt !== null) throw new BoardError("not_found", "organization not found");
+    return {
+      result: await org.enableBlobCompression(),
+      event: { type: "ob.operator.compression_enabled", payload: { reason } },
+    };
+  });
+  return backfill();
 }
 
 export function setOperatorDeletion(

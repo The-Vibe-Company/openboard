@@ -5,6 +5,7 @@ import { accountPlatformStatements, accountStatements } from "./views/accounts.t
 import { actorStatements } from "./views/actors.ts";
 import { agentStatements } from "./views/agents.ts";
 import { attachmentStatements } from "./views/attachments/index.ts";
+import { repackStatements } from "./views/attachments/repack.ts";
 import { auditStatements } from "./views/audit.ts";
 import { oidcStatements } from "./views/auth/oidc.ts";
 import { boardPlatformStatements, boardStatements } from "./views/boards.ts";
@@ -82,6 +83,7 @@ const registry: Readonly<Record<string, Statement<string>>> = Object.freeze({
   ...reprojectStatements,
   ...purgeStatements,
   ...attachmentStatements,
+  ...repackStatements,
   ...scheduleStatements,
   ...schemaStatements,
   ...shippingStatements,

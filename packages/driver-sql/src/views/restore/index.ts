@@ -3,7 +3,7 @@ import { type BoardEvent, dailyEventWindow } from "@openboard/core";
 import { BLOB_GC_JOB, type BoardKeys } from "@openboard/ports";
 import type { Db, Dialect } from "../../db.ts";
 import { query, sql } from "../../sql.ts";
-import { attachmentLifetime, attachmentStatements } from "../attachments/index.ts";
+import { attachmentLifetime, attachmentStatements, blobReference } from "../attachments/index.ts";
 import { lockBoard, setHead } from "../boards.ts";
 import { jobWriter } from "../jobs/index.ts";
 import { shippingStatements } from "../jobs/shipping.ts";
@@ -63,11 +63,13 @@ async function restoreAttachment(
     await query(tx, dialect, restoreStatements.restoreAttachmentMetadata, { ...params, gcEnqueued, shippedAt });
     return;
   }
-  if (!(await query(tx, dialect, attachmentStatements.attachmentAlreadyStored, { ...keys, sha256 })).length)
+  const reference = await blobReference(tx, dialect, { ...keys, sha256 });
+  if (!reference)
     await query(tx, dialect, attachmentStatements.adjustStoredAttachmentBytes, { ...keys, size: attachment.size });
   await query(tx, dialect, attachmentStatements.insertAttachment, {
     ...keys,
     ...attachment,
+    storedSize: reference?.stored_size ?? null,
     sha256,
     uploader,
     at,

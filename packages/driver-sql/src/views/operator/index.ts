@@ -1,7 +1,8 @@
 import type { OrgQuotaOverrides } from "@openboard/core";
-import type { OperatorOrgSummary, OperatorReads, OperatorWrites } from "@openboard/ports";
+import type { Blobs, OperatorOrgSummary, OperatorReads, OperatorWrites } from "@openboard/ports";
 import type { Db, Dialect, Row } from "../../db.ts";
 import { type Fragment, forUpdate, query, sql } from "../../sql.ts";
+import { repackAttachments, repackStatements } from "../attachments/repack.ts";
 import { auditStatements } from "../audit.ts";
 import { messageBytes, scheduleBytes } from "../boards.ts";
 import type { JobWrites } from "../jobs/index.ts";
@@ -26,7 +27,7 @@ const storedBytes: Fragment = {
 
 export const operatorPlatform = {
   listOperatorOrgs: sql`SELECT ${summaryColumns}, ${storedBytes} FROM orgs o ORDER BY o.slug`,
-  showOperatorOrg: sql`SELECT ${summaryColumns}, ${storedBytes}, (
+  showOperatorOrg: sql`SELECT ${summaryColumns}, ${storedBytes}, o.blob_compression, o.attachment_bytes, (
     SELECT CASE WHEN e.type = 'ob.operator.deleted' THEN e.payload END
     FROM org_events e WHERE e.org_id = o.id AND e.at = o.deleted_at
       AND e.type IN ('ob.operator.deleted', 'ob.org.deleted')
@@ -57,7 +58,12 @@ function summary(row: Row): OperatorOrgSummary {
   };
 }
 
-export function operatorView(db: Db, dialect: Dialect, jobs: JobWrites): OperatorReads & OperatorWrites {
+export function operatorView(
+  db: Db,
+  dialect: Dialect,
+  jobs: JobWrites,
+  blobs: (tx: Db) => Blobs,
+): OperatorReads & OperatorWrites {
   return {
     async listOperatorOrgs() {
       return (await query(db, dialect, operatorPlatform.listOperatorOrgs, {})).map(summary);
@@ -70,6 +76,8 @@ export function operatorView(db: Db, dialect: Dialect, jobs: JobWrites): Operato
       const boards = await query(db, dialect, operatorScoped.operatorBoards, keys);
       return {
         ...summary(org),
+        blobCompression: dialect.name === "sqlite" || org.blob_compression === "zstd" ? "zstd" : null,
+        attachmentBytes: Number(org.attachment_bytes ?? 0),
         overrides: overrides(org.quotas),
         deletionReason:
           typeof org.deletion_payload === "string"
@@ -95,6 +103,10 @@ export function operatorView(db: Db, dialect: Dialect, jobs: JobWrites): Operato
             quotas: overrides(org.quotas),
             deletedAt: timestamp(org.deleted_at),
             purgedAt: timestamp(org.purged_at),
+            async enableBlobCompression() {
+              await query(tx, dialect, repackStatements.enableBlobCompression, { orgId });
+              return () => repackAttachments(db, dialect, orgId, blobs);
+            },
             async setQuotas(quotas) {
               await query(tx, dialect, orgStatements.setOrgQuotas, { orgId, quotas: JSON.stringify(quotas) });
             },

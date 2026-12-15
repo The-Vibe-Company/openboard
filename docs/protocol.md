@@ -170,10 +170,17 @@ are 10 active boards and 50 members per organization, and 100 active connections
 per board. The hint gives the effective limit, including any organization override.
 A rejected invitation acceptance leaves the link usable.
 
-Posting or growing a message, including creating a task from a new thread, can return 429 `quota_exceeded` with reason
-`stored_bytes` (OpenBoard). The default is 1 GB per organization, counting the
-UTF-8 text and serialized blocks of live messages across its boards. Edits
-count the change in size, and deleting a message frees its bytes.
+Posting or growing a message, scheduling a message or uploading a file can
+return 429 `quota_exceeded` with reason `stored_bytes` (OpenBoard). The default
+is 1,000,000,000 bytes per organization. All boards share the cost of live
+message and schedule text (UTF-8), serialized blocks and unique file contents.
+Edits count the change in size. Deleting a message frees its text and blocks.
+
+A new file must leave the final 1% of the limit (rounded down to whole bytes)
+available for text and blocks. A duplicate costs zero. Where compression is
+enabled, files count at their stored size. The 4 MiB upload cap, attachment
+metadata, downloads and checksums always refer to the original bytes. If an
+upload exceeds its allowance, try a text reply while space remains.
 
 A board write that would exceed 100,000 events on that board in a UTC day
 returns 429 `quota_exceeded` with reason `daily_events` and `retry-after` in
@@ -910,8 +917,9 @@ Request timers use contract route templates and operation names. The endpoint se
 `GET /api/x/orgs/:org/audit` can return the OpenBoard-only
 `ob.operator.quota_changed` event with actor `ob:operator:<name>` and payload
 `{ quota, previousLimit, limit, reason }`. The limits are the effective values
-before and after the command. The quota is `boards`, `members` or
-`connections`. The audit also returns `ob.operator.deleted` and
+before and after the command. The quota is `boards`, `members`, `connections`
+or `storedBytes`. The audit also returns `ob.operator.compression_enabled`,
+`ob.operator.deleted` and
 `ob.operator.undeleted` with the same actor format and payload `{ reason }`.
 
 

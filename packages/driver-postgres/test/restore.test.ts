@@ -10,7 +10,12 @@ import { createTestDatabases, postgresDriver, restorePostgres } from "../src/ind
 import { postgresTestUrl } from "./support/env.ts";
 
 const at = 1_700_000_000_000;
-const attachment = { id: "att_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", name: "fixture.txt", type: "text/plain", size: 1 };
+const attachment = {
+  id: "att_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  name: "fixture.txt",
+  type: "text/plain",
+  size: 4096,
+};
 const slugOf = ["alpha", "bravo"] as const;
 
 async function seed(store: Store, slug: string) {
@@ -35,7 +40,7 @@ async function seed(store: Store, slug: string) {
     .org(testOrgScope(keys.orgId))
     .createBoard(boards.decideCreateBoard({ slug: "empty", name: "Empty" }, { by, now: at }), personId);
   if (slug === "alpha") {
-    const bytes = new Uint8Array([97]);
+    const bytes = new Uint8Array(attachment.size).fill(97);
     const sha256 = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
     await store.board(testScope(keys)).uploadAttachment(attachment, sha256, by, bytes, at);
   }
@@ -104,7 +109,7 @@ async function loseOrgData(url: string, orgId: number) {
   `;
   await sql.begin(async (tx) => {
     for (const { table_name } of tables) await tx`DELETE FROM ${tx(table_name)} WHERE org_id = ${orgId}`;
-    await tx`UPDATE orgs SET attachment_bytes = NULL WHERE id = ${orgId}`;
+    // The organization row survives, including its previous attachment charge.
   });
 }
 
@@ -143,6 +148,20 @@ async function restoreDump(store: Store, bucket: Bucket, targetUrl: string) {
   if (await child.exited) throw new Error(errors);
 }
 
+async function enable(store: Store) {
+  const action = await store.platform().writeOperatorAction(
+    "alpha",
+    "ob:operator:test",
+    () => at,
+    async (org) => ({
+      result: await org.enableBlobCompression(),
+      event: { type: "ob.operator.compression_enabled", payload: { reason: "all readers upgraded" } },
+    }),
+  );
+  if (!action) throw new Error("missing fixture organization");
+  return action.result();
+}
+
 const url = postgresTestUrl();
 if (url) {
   let databases: Awaited<ReturnType<typeof createTestDatabases>>;
@@ -150,6 +169,92 @@ if (url) {
     databases = await createTestDatabases(url, () => at);
   });
   afterAll(() => databases?.close());
+
+  test("racing operators repack a legacy hash shared across boards once and leave another tenant's copy alone", async () => {
+    const db = await databases.create();
+    const store = await postgresDriver({ url: db.url }, () => at);
+    const sibling = await postgresDriver({ url: db.url }, () => at);
+    try {
+      const a = await seed(store, "alpha");
+      const b = await seed(store, "bravo");
+      const other = await store.platform().findBoard("alpha", "empty");
+      if (!other) throw new Error("missing other board");
+      const bytes = new Uint8Array(attachment.size).fill(97);
+      const sha256 = Bun.CryptoHasher.hash("sha256", bytes, "hex");
+      for (const keys of [b, other])
+        await store.board(testScope(keys)).uploadAttachment(attachment, sha256, "ob:user:fixture", bytes, at);
+      const show = (slug: string) => store.platform().showOperatorOrg(slug);
+      expect(await show("alpha")).toMatchObject({ attachmentBytes: bytes.length, blobCompression: null });
+      const [x, y] = await Promise.all([enable(store), enable(sibling)]);
+      expect(x.compressed + y.compressed).toBe(1);
+      const charge = bytes.length - x.savedBytes - y.savedBytes;
+      expect(charge).toBeGreaterThan(0);
+      expect(charge).toBeLessThan(bytes.length);
+      expect(await show("alpha")).toMatchObject({ attachmentBytes: charge, blobCompression: "zstd" });
+      expect(await show("bravo")).toMatchObject({ attachmentBytes: bytes.length, blobCompression: null });
+      expect(await enable(store)).toEqual({ compressed: 0, savedBytes: 0 });
+      for (const { orgId } of [a, b])
+        expect(await new Response(await sibling.blobs.get({ orgId, sha256 })).bytes()).toEqual(bytes);
+    } finally {
+      await Promise.all([store.close(), sibling.close()]);
+      await db.drop();
+    }
+  });
+
+  test("replaying a backup restores compressed bytes, activation and the audited quota override", async () => {
+    const [source, target] = await Promise.all([databases.create(), databases.create()]);
+    const store = await postgresDriver({ url: source.url }, () => at);
+    const restored = await postgresDriver({ url: target.url }, () => at);
+    const { bucket } = fakeBucket();
+    try {
+      const keys = await seed(store, "alpha");
+      await post(store, keys, "Alpha", true);
+      expect((await enable(store)).compressed).toBe(1);
+      await store.platform().writeOperatorAction(
+        "alpha",
+        "ob:operator:test",
+        () => at,
+        async (org) => {
+          const limit = 3_000_000_000;
+          await org.setQuotas({ storedBytes: limit });
+          return {
+            result: true,
+            event: {
+              type: "ob.operator.quota_changed",
+              payload: { quota: "storedBytes", previousLimit: 1_000_000_000, limit, reason: "increase capacity" },
+            },
+          };
+        },
+      );
+      await ship(store, keys.orgId, bucket);
+      // The recovery point predates the expand-only migration.
+      await using sql = new SQL(target.url);
+      await sql`ALTER TABLE blobs DROP COLUMN encoding`;
+      await sql`ALTER TABLE attachments DROP COLUMN stored_size`;
+      await sql`ALTER TABLE orgs DROP COLUMN blob_compression`;
+      await sql`DELETE FROM schema_migrations WHERE version = 76`;
+      await restorePostgres(
+        target.url,
+        bucket,
+        { afterDump: true },
+        () => {},
+        () => at,
+      );
+      const before = await store.platform().showOperatorOrg("alpha");
+      expect(await restored.platform().showOperatorOrg("alpha")).toMatchObject({
+        attachmentBytes: before?.attachmentBytes,
+        storedBytes: before?.storedBytes,
+        overrides: { storedBytes: 3_000_000_000 },
+        blobCompression: "zstd",
+      });
+      const bytes = new Uint8Array(attachment.size).fill(97);
+      const sha256 = Bun.CryptoHasher.hash("sha256", bytes, "hex");
+      expect(await new Response(await restored.blobs.get({ orgId: keys.orgId, sha256 })).bytes()).toEqual(bytes);
+    } finally {
+      await Promise.all([store.close(), restored.close()]);
+      await Promise.all([source.drop(), target.drop()]);
+    }
+  });
 
   test("restore --org reconstructs tenant rows and empty boards without changing another organization", async () => {
     const db = await databases.create();
@@ -187,6 +292,7 @@ if (url) {
       objects.set(path, original);
       await restorePostgres(db.url, bucket, { org: "alpha" }, report);
       expect(reports).toEqual(["alpha: 4"]);
+      expect((await store.platform().showOperatorOrg("alpha"))?.attachmentBytes).toBe(attachment.size);
       expect(await digest(db.url, a, true)).toBe(expected);
       expect(await digest(db.url, b, false)).toBe(other);
     } finally {

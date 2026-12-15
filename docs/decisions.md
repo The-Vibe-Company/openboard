@@ -593,6 +593,16 @@ it posts.
   bytes. The job writes both objects before publishing a log segment that
   references the attachment.
 
+  **Storage accounting.** Use lossless Zstandard at rest when it saves
+  space. The original bytes remain the identity for deduplication, downloads,
+  exports and shipped attachments. An organization pays one quota charge per
+  distinct stored representation, independent of database page layout. New
+  attachments must leave 1% of the byte quota for messages and schedules.
+  This protects text replies while keeping the total limit enforceable.
+  A hosted operator enables compression only after all readers support the
+  format. The activation and audit event commit together, then each existing
+  hash and its quota adjustment commit in a separate transaction.
+
 ### D40. SaaS seams with v1 minimums; billing out of scope (N8)
 
 - **Decision.** Designed seams: quotas, per-organization rate limits, usage

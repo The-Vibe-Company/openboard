@@ -2,7 +2,13 @@ import { expect, test } from "bun:test";
 import { isoTime, ORG_PURGE_RETENTION_MS } from "@openboard/core";
 import { PURGE_ORG_JOB } from "@openboard/ports";
 import { testOrgScope } from "@openboard/ports/testkit";
-import { recordOperatorAction, setOperatorDeletion, setOperatorQuota, showOperatorOrg } from "../src/index.ts";
+import {
+  compressOperatorAttachments,
+  recordOperatorAction,
+  setOperatorDeletion,
+  setOperatorQuota,
+  showOperatorOrg,
+} from "../src/index.ts";
 import { NOW, PUBLIC_URL } from "./support/app.ts";
 import { browserSession, makeBrowserApp } from "./support/browser-session.ts";
 import { openStore } from "./support/drivers.ts";
@@ -131,6 +137,8 @@ test("operator reads show organization details and write no audit events", async
       owners: [principal],
       boardList: [{ slug: "main", deletedAt: null }],
       quotas: { boards: 1, members: 7, storedBytes: 1234 },
+      remainingBytes: 1234,
+      uploadBytesRemaining: 1222,
       overrides: { boards: 1, members: 7, storedBytes: 1234 },
     });
     expect(await audit()).toEqual(before);
@@ -282,6 +290,44 @@ test("restoration preserves memberships across organizations", async () => {
     expect((await send("/acme/audit")).status).toBe(200);
     expect((await send("/another/audit")).status).toBe(200);
     expect((await store.jobs.claim([PURGE_ORG_JOB], { instanceId: "runner", claimedAt: due })).job).toBeNull();
+  } finally {
+    await app.close();
+  }
+});
+
+test("an operator can change an organization's stored byte quota and audit the effective limits", async () => {
+  const { app, platform, audit, org } = await fixture();
+  try {
+    await platform.setOrgQuotas(org.orgId, { boards: 1 });
+    const increase = { ...change, quota: "storedBytes", limit: 3_000_000_000 } as const;
+    expect(await setOperatorQuota(platform, increase, now)).toMatchObject({ boards: 1, storedBytes: increase.limit });
+    expect(await audit()).toMatchObject({
+      events: expect.arrayContaining([
+        expect.objectContaining({
+          type: "ob.operator.quota_changed",
+          payload: { quota: "storedBytes", previousLimit: 1_000_000_000, limit: increase.limit, reason: change.reason },
+        }),
+      ]),
+    });
+  } finally {
+    await app.close();
+  }
+});
+
+test("compression activation is visible to the operator and audited for the owner", async () => {
+  const { app, platform, audit } = await fixture();
+  try {
+    expect(await compressOperatorAttachments(platform, change, now)).toEqual({ compressed: 0, savedBytes: 0 });
+    expect(await showOperatorOrg(platform, change.slug)).toMatchObject({ blobCompression: "zstd", attachmentBytes: 0 });
+    expect(await audit()).toMatchObject({
+      events: expect.arrayContaining([
+        expect.objectContaining({
+          type: "ob.operator.compression_enabled",
+          actor: "ob:operator:support",
+          payload: { reason: change.reason },
+        }),
+      ]),
+    });
   } finally {
     await app.close();
   }

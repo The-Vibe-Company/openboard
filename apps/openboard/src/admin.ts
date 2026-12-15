@@ -1,27 +1,29 @@
 import { BoardError } from "@openboard/contract";
-import { setOperatorDeletion, setOperatorQuota, showOperatorOrg } from "@openboard/server";
+import { compressOperatorAttachments, setOperatorDeletion, setOperatorQuota, showOperatorOrg } from "@openboard/server";
 import { withAdminStore } from "./compose.ts";
 import { type Config, operatorName } from "./config.ts";
 import type { MigrateOutput } from "./migrate.ts";
 
-const quotaUsage = 'openboard admin quota <org> <boards|members|connections>=<limit> --reason "<reason>"';
+const quotaUsage = 'openboard admin quota <org> <boards|members|connections|storedBytes>=<limit> --reason "<reason>"';
 const usage = [
   "Usage: openboard admin orgs [--json]",
   "       openboard admin show <org> [--json]",
   '       openboard admin delete <org> --reason "<reason>" [--json]',
   '       openboard admin undelete <org> --reason "<reason>" [--json]',
   `       ${quotaUsage}`,
+  '       openboard admin compress <org> --reason "<reason>"',
 ].join("\n");
 
 function parseQuota(args: readonly string[]) {
   const [command, slug, assignment, flag, reason] = args;
   if (command !== "quota" || !slug || !assignment) throw new BoardError("invalid_request", `Usage: ${quotaUsage}`);
-  if (flag !== "--reason" || !reason?.trim()) throw new BoardError("invalid_request", "--reason is required");
+  if (flag !== "--reason" || !reason?.trim() || reason.startsWith("--"))
+    throw new BoardError("invalid_request", "--reason is required");
   if (args.length !== 5) throw new BoardError("invalid_request", `Usage: ${quotaUsage}`);
   const [quota, value, extra] = assignment.split("=");
   const limit = Number(value);
   if (
-    (quota !== "boards" && quota !== "members" && quota !== "connections") ||
+    (quota !== "boards" && quota !== "members" && quota !== "connections" && quota !== "storedBytes") ||
     !value ||
     !/^\d+$/.test(value) ||
     !Number.isSafeInteger(limit) ||
@@ -29,7 +31,7 @@ function parseQuota(args: readonly string[]) {
   ) {
     throw new BoardError(
       "invalid_request",
-      "expected boards, members or connections with a non-negative integer limit",
+      "expected boards, members, connections or storedBytes with a non-negative integer limit",
     );
   }
   return { slug, quota, limit, reason } as const;
@@ -45,12 +47,12 @@ function parseArgs(args: readonly string[]) {
   if (command === "show" && (options.length === 0 || (options.length === 1 && options[0] === "--json"))) {
     return { command, slug, json: options[0] === "--json" } as const;
   }
-  if (command === "delete" || command === "undelete") {
+  if (command === "delete" || command === "undelete" || command === "compress") {
     const [flag, reason, json] = options;
     if (flag !== "--reason" || !reason?.trim() || reason.startsWith("--")) {
       throw new BoardError("invalid_request", "--reason is required");
     }
-    if (options.length > 3 || (json !== undefined && json !== "--json")) {
+    if (options.length > 3 || (json !== undefined && (command === "compress" || json !== "--json"))) {
       throw new BoardError("invalid_request", "see openboard admin --help");
     }
     return { command, slug, reason, json: json === "--json" } as const;
@@ -85,6 +87,11 @@ function summarize(org: {
 async function runAdmin(config: Config, args: ReturnType<typeof parseArgs>, output: MigrateOutput) {
   await withAdminStore(config, async (platform, now) => {
     switch (args.command) {
+      case "compress": {
+        const result = await compressOperatorAttachments(platform, { ...args, name: operatorName() }, now);
+        output.out(JSON.stringify({ org: args.slug, ...result }));
+        break;
+      }
       case "quota": {
         const quotas = await setOperatorQuota(platform, { ...args.change, name: operatorName() }, now);
         output.out(JSON.stringify({ org: args.change.slug, quotas }));
@@ -109,6 +116,8 @@ async function runAdmin(config: Config, args: ReturnType<typeof parseArgs>, outp
         else {
           output.out(summarize(org));
           if (org.deletionReason !== null) output.out(`Deletion reason: ${JSON.stringify(org.deletionReason)}`);
+          output.out(`Attachment bytes: ${org.attachmentBytes} (compression: ${org.blobCompression ?? "off"})`);
+          output.out(`Available bytes: ${org.remainingBytes} total, ${org.uploadBytesRemaining} for uploads`);
           output.out(`Quotas: ${JSON.stringify(org.quotas)}`);
           output.out(`Overrides: ${JSON.stringify(org.overrides)}`);
           output.out(`Owners: ${org.owners.join(", ") || "none"}`);
@@ -151,7 +160,7 @@ export async function admin(config: Config, args: readonly string[], output: Mig
   }
   try {
     const command = parseArgs(args);
-    if (command.command !== "quota" && config.mode !== "hosted") {
+    if (config.mode !== "hosted" && !["quota", "compress", "show"].includes(command.command)) {
       throw new BoardError("invalid_request", "OPENBOARD_DATABASE_URL is required");
     }
     await runAdmin(config, command, output);

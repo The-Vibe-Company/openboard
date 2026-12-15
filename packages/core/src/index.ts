@@ -148,6 +148,7 @@ export { decideInvitation, previewInvite } from "./orgs/invite.ts";
 export {
   type CountQuota,
   type CountQuotas,
+  checkAttachmentBytes,
   checkDailyEvents,
   checkStoredBytes,
   countQuotaError,
@@ -156,6 +157,7 @@ export {
   dailyEventWindow,
   type OrgQuotaOverrides,
   type QuotaOutcome,
+  storageHeadroom,
   storedBytesLimit,
 } from "./orgs/quotas.ts";
 export { decideMemberRole, requireAnotherOwner, requireMemberRemoval } from "./orgs/roles.ts";
