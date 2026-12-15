@@ -337,3 +337,27 @@ test("OIDC times out a stalled discovery body and reopens key refresh", async ()
     await app.close();
   }
 });
+
+test("a built-in token for a grant-named audience matches only OIDC grants naming it, never repository grants", async () => {
+  const app = makeApp({ resolveHost, schedule, fetch: async (request) => issuerResponse(request.url) });
+  try {
+    const instance = firstInstance(app);
+    const sub = "repo:acme/web:ref:refs/heads/main";
+    const custom = await token({ sub, aud: "api://ci" });
+    await grant(instance, "acme/web", ["post"]);
+    await expectError("audience no grant names", await post(instance, custom), 401, "unauthorized");
+    const named = await call(instance, "POST", "/grants", {
+      principals: [{ kind: "oidc", issuer: ISSUER, claims: { sub: "repo:acme/web:*" }, audience: "api://ci" }],
+      can: { "ci/audience/": ["post"] },
+    });
+    expect(named.status).toBe(200);
+    await expectError("repository grant ignores it", await post(instance, custom), 403, "forbidden");
+    const accepted = await post(instance, custom, "ci/audience/x");
+    expect(accepted.status).toBe(201);
+    const actor = `oidc:${ISSUER}:${sub}`;
+    expect(await accepted.json()).toMatchObject({ message: { by: { actor } } });
+    expect((await post(instance, await token({ sub }))).status).toBe(201);
+  } finally {
+    await app.close();
+  }
+});

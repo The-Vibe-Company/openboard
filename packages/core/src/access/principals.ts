@@ -62,7 +62,11 @@ function oidcPrincipal(input: Extract<GrantPrincipalInput, { kind: "oidc" }>): G
       return [name, values.length === 1 ? first : values];
     }),
   );
-  return { kind: "oidc", issuer: input.issuer, claims };
+  const { audience } = input;
+  if (audience !== undefined && (!audience.trim() || /\p{Cc}/u.test(audience))) {
+    invalidGrant("an oidc audience needs visible text");
+  }
+  return { kind: "oidc", issuer: input.issuer, claims, ...(audience !== undefined && { audience }) };
 }
 
 export function grantPrincipal(input: GrantRemovalPrincipal, removing = false): GrantPrincipal {
@@ -129,6 +133,7 @@ function matchesPrincipal(named: GrantPrincipal, existing: GrantPrincipal, remov
       return (
         existing.kind === named.kind &&
         existing.issuer === named.issuer &&
+        existing.audience === named.audience &&
         JSON.stringify(existing.claims) === JSON.stringify(named.claims)
       );
     default:

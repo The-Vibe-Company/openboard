@@ -64,18 +64,35 @@ export function readGrantPrincipal(args: readonly string[], start: number, end: 
     }
     case "--oidc": {
       const issuer = take(flag);
-      const claims = readClaims(() => {
-        if (next >= end || args[next] !== "--claim") return undefined;
+      const modifier = () => {
+        const arg = args[next];
+        if (next >= end || (arg !== "--audience" && arg !== "--claim")) return undefined;
         next++;
-        return take("--claim");
-      });
-      principal = { kind: "oidc", issuer, claims };
+        return arg;
+      };
+      principal = { kind: "oidc", issuer, ...oidcModifiers(modifier, take) };
       break;
     }
+    case "--audience":
+      throw new Misuse("--audience follows --oidc <issuer>");
     default:
       throw new Misuse(`unknown option ${flag}`);
   }
   return { principal, next };
+}
+
+/** Reads the `--audience` and `--claim` modifiers that follow `--oidc <issuer>`. */
+function oidcModifiers(modifier: () => "--audience" | "--claim" | undefined, take: (flag: string) => string) {
+  let audience: string | undefined;
+  const claims = readClaims(() => {
+    for (let flag = modifier(); flag !== undefined; flag = modifier()) {
+      if (flag === "--claim") return take(flag);
+      if (audience !== undefined) throw new Misuse("an --oidc principal takes one --audience");
+      audience = take(flag);
+    }
+    return undefined;
+  });
+  return { claims, ...(audience !== undefined && { audience }) };
 }
 
 function readClaims(nextClaim: () => string | undefined): Record<string, string | string[]> {
@@ -120,6 +137,7 @@ export function describeGrantPrincipal(principal: GrantPrincipalInput | GrantPri
       return [
         "--oidc",
         principal.issuer,
+        ...(principal.audience !== undefined ? ["--audience", principal.audience] : []),
         ...Object.entries(principal.claims).flatMap(([name, values]) =>
           [values].flat().map((value) => `--claim ${name}=${value}`),
         ),

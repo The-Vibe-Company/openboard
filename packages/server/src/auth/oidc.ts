@@ -204,24 +204,41 @@ function keyCache(fetch: FetchObject, issuer: string, now: Deps["now"], store: K
   };
 }
 
-function matchesAudience(aud: unknown, expected: string): boolean {
-  return aud === expected || (Array.isArray(aud) && aud.length === 1 && aud[0] === expected);
+const MAX_AUDIENCES = 16;
+
+/** Audiences that OIDC grants for this issuer name, or null when no OIDC grant names the issuer. */
+function issuerAudiences(grants: readonly GrantView[], issuer: string): Set<string> | null {
+  let named: Set<string> | null = null;
+  for (const { principals } of grants) {
+    for (const grant of principals) {
+      if (grant.kind !== "oidc" || grant.issuer !== issuer) continue;
+      named ??= new Set();
+      if (grant.audience !== undefined) named.add(grant.audience);
+    }
+  }
+  return named;
+}
+
+/**
+ * Undefined for a token made out to the board's URL. Otherwise every distinct audience, so a grant
+ * naming any of them can still deny; null when none is accepted or there are too many to evaluate.
+ */
+function tokenAudiences(aud: unknown, board: string, named: ReadonlySet<string>): string[] | undefined | null {
+  const values = [aud].flat().filter((value): value is string => typeof value === "string");
+  if (values.includes(board)) return undefined;
+  const audiences = [...new Set(values.filter((value) => value.length <= 1000))];
+  if (audiences.length > MAX_AUDIENCES || !audiences.some((value) => named.has(value))) return null;
+  return audiences;
 }
 
 function issuerVerifier(now: Deps["now"]) {
-  return async (
-    token: string,
-    audience: string,
-    claims: Claims,
-    keyFor: (kid: string) => Promise<CryptoKey | undefined> | undefined,
-  ) => {
+  return async (token: string, claims: Claims, keyFor: (kid: string) => Promise<CryptoKey | undefined> | undefined) => {
     const [head = "", payload = "", signature = ""] = token.split(".");
     const header = decode(head);
     if (
       header?.alg !== "RS256" ||
       typeof header.kid !== "string" ||
       header.crit !== undefined ||
-      !matchesAudience(claims.aud, audience) ||
       (typeof claims.sub === "string" && /[\s\]]/.test(claims.sub)) ||
       typeof claims.exp !== "number" ||
       !Number.isFinite(claims.exp) ||
@@ -267,12 +284,17 @@ export async function currentWorkload(
   return { ...by, [callerCan]: can ?? {} };
 }
 
-function oidcIdentity(issuer: string, claims: Claims): { id: string; principal: OidcPrincipal } | null {
+function oidcIdentity(
+  issuer: string,
+  claims: Claims,
+  audiences: string[] | undefined,
+): { id: string; principal: OidcPrincipal } | null {
   if (typeof claims.sub !== "string" || !claims.sub || claims.sub.includes("+")) return null;
   // Preserve the separator even when an issuer path or explicit port contains a colon.
   const escapeActorPart = (part: string) => part.replaceAll("%", "%25").replaceAll("+", "%2B");
   const label = escapeActorPart(issuer.slice("https:".length)).replaceAll(":", "%3A");
-  return { id: `oidc:https:${label}:${escapeActorPart(claims.sub)}`, principal: { kind: "oidc", issuer, claims } };
+  const principal: OidcPrincipal = { kind: "oidc", issuer, claims, ...(audiences && { audiences }) };
+  return { id: `oidc:https:${label}:${escapeActorPart(claims.sub)}`, principal };
 }
 
 /** Verify a JWT before resolving its permissions against the request's scoped board. */
@@ -315,18 +337,19 @@ export function oidcVerifier(deps: Deps, issuer: OidcIssuer, store: KeyStore): C
       const url = claims?.iss;
       if (!claims || typeof url !== "string") return null;
       const builtIn = url === issuer.url;
-      if (
-        !builtIn &&
-        !(await board.listGrants()).some(({ principals }) =>
-          principals.some((grant) => grant.kind === "oidc" && grant.issuer === url),
-        )
-      )
-        return null;
-      const verified = await check(token, audience, claims, (kid) => cacheFor(url, outbound)?.keyFor(kid));
+      // The built-in issuer needs no grant read for a token made out to the board's URL.
+      const boardToken = builtIn && [claims.aud].flat().includes(audience);
+      const named = boardToken ? new Set<string>() : issuerAudiences(await board.listGrants(), url);
+      if (!builtIn && !named) return null;
+      // A grant may name a non-board audience for this issuer only; anything else is refused before any fetch.
+      const audiences = tokenAudiences(claims.aud, audience, named ?? new Set());
+      if (audiences === null) return null;
+      const verified = await check(token, claims, (kid) => cacheFor(url, outbound)?.keyFor(kid));
       if (!verified) return null;
       const { expiry } = verified;
-      const repository = builtIn ? issuer.identify(claims) : null;
-      const generic = oidcIdentity(url, claims);
+      // Repository grants name no audience, so only a board-URL token can match them.
+      const repository = builtIn && !audiences ? issuer.identify(claims) : null;
+      const generic = oidcIdentity(url, claims, audiences);
       if (!repository && !generic) return null;
       const currentGrants = await board.listGrants();
       if (now() >= expiry) return null;

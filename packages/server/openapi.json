@@ -7716,6 +7716,11 @@
                                   ]
                                 }
                               }
+                            },
+                            "audience": {
+                              "minLength": 1,
+                              "maxLength": 1000,
+                              "type": "string"
                             }
                           }
                         },
@@ -8080,6 +8085,11 @@
                                         ]
                                       }
                                     }
+                                  },
+                                  "audience": {
+                                    "minLength": 1,
+                                    "maxLength": 1000,
+                                    "type": "string"
                                   }
                                 }
                               },
@@ -8576,6 +8586,11 @@
                                           ]
                                         }
                                       }
+                                    },
+                                    "audience": {
+                                      "minLength": 1,
+                                      "maxLength": 1000,
+                                      "type": "string"
                                     }
                                   }
                                 },
@@ -9022,6 +9037,11 @@
                                         ]
                                       }
                                     }
+                                  },
+                                  "audience": {
+                                    "minLength": 1,
+                                    "maxLength": 1000,
+                                    "type": "string"
                                   }
                                 }
                               },
@@ -9391,6 +9411,11 @@
                                           ]
                                         }
                                       }
+                                    },
+                                    "audience": {
+                                      "minLength": 1,
+                                      "maxLength": 1000,
+                                      "type": "string"
                                     }
                                   }
                                 },
@@ -19985,6 +20010,17 @@
             }
           },
           {
+            "name": "audience",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "maxLength": 1000,
+              "description": "A non-board token audience for the oidc issuer.",
+              "type": "string"
+            }
+          },
+          {
             "name": "claim",
             "in": "query",
             "required": false,
@@ -20070,6 +20106,12 @@
             "oidc": {
               "minLength": 1,
               "maxLength": 1000,
+              "type": "string"
+            },
+            "audience": {
+              "minLength": 1,
+              "maxLength": 1000,
+              "description": "A non-board token audience for the oidc issuer.",
               "type": "string"
             },
             "claim": {
@@ -20359,6 +20401,11 @@
                                           ]
                                         }
                                       }
+                                    },
+                                    "audience": {
+                                      "minLength": 1,
+                                      "maxLength": 1000,
+                                      "type": "string"
                                     }
                                   }
                                 },
@@ -45619,6 +45666,11 @@
                                                       ]
                                                     }
                                                   }
+                                                },
+                                                "audience": {
+                                                  "minLength": 1,
+                                                  "maxLength": 1000,
+                                                  "type": "string"
                                                 }
                                               }
                                             },
@@ -46051,6 +46103,11 @@
                                                       ]
                                                     }
                                                   }
+                                                },
+                                                "audience": {
+                                                  "minLength": 1,
+                                                  "maxLength": 1000,
+                                                  "type": "string"
                                                 }
                                               }
                                             },
@@ -67758,6 +67815,11 @@
                                   ]
                                 }
                               }
+                            },
+                            "audience": {
+                              "minLength": 1,
+                              "maxLength": 1000,
+                              "type": "string"
                             }
                           }
                         },
@@ -68003,6 +68065,11 @@
                                   ]
                                 }
                               }
+                            },
+                            "audience": {
+                              "minLength": 1,
+                              "maxLength": 1000,
+                              "type": "string"
                             }
                           }
                         },
@@ -68367,6 +68434,11 @@
                                         ]
                                       }
                                     }
+                                  },
+                                  "audience": {
+                                    "minLength": 1,
+                                    "maxLength": 1000,
+                                    "type": "string"
                                   }
                                 }
                               },

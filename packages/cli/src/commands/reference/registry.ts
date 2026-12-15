@@ -58,13 +58,13 @@ export const handwrittenCommands: readonly (RegisteredCommand | StandaloneComman
   board(
     "ob grants create --can <pattern=permissions>… [--user <id>] [--project <id> | --all-projects] [--environment <names>] " +
       "[--github <repository-or-subject>] [--workflow <file>] [--git-branch <branch>] [--event <event>] " +
-      "[--oidc <issuer>] [--claim <name=value>] [--app <id>] [--all-apps] [--all-users] [--everyone] " +
+      "[--oidc <issuer>] [--audience <aud>] [--claim <name=value>] [--app <id>] [--all-apps] [--all-users] [--everyone] " +
       "[--connection <id>] [--all-connections] [--lock-me-out]\n" +
       "ob grants create --file <path|-> [--lock-me-out]",
     () => import("../grants.ts").then((m) => m.createGrantCommand),
   ),
   board(
-    "ob grants explain <channel> [--user <id> | --project <id> [--environment <name>] | --github <repository> [--workflow <file>] [--git-branch <branch>] [--event <event>] | --oidc <issuer> [--claim <name=value>]… | --app <id> | --connection <id>]",
+    "ob grants explain <channel> [--user <id> | --project <id> [--environment <name>] | --github <repository> [--workflow <file>] [--git-branch <branch>] [--event <event>] | --oidc <issuer> [--audience <aud>] [--claim <name=value>]… | --app <id> | --connection <id>]",
     () => import("../grants/explain.ts").then((m) => m.explainGrantsCommand),
   ),
   board("ob schemas create <id> (--file <path> | --data <json>) [--description <text>]", () =>

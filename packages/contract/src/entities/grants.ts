@@ -21,6 +21,8 @@ const ClaimValue = Type.String({ minLength: 1, maxLength: 1000 });
 const Oidc = principal("oidc", {
   issuer: Name,
   claims: Type.Record(Type.String(), Type.Union([ClaimValue, Type.Array(ClaimValue, { minItems: 1 })])),
+  /** A non-board token audience this principal accepts, for issuers that cannot mint the board's URL. */
+  audience: Type.Optional(ClaimValue),
 });
 const Groups = [
   principal("all-users", {}),
