@@ -1351,3 +1351,20 @@ first replayed event that references it.
   Keep renewals that pending watcher matches or retained deliveries for
   existing webhooks reference. Keep the last activity event for each agent per board and UTC
   day so a late write cannot count that agent twice.
+
+### D71. OIDC grant audiences (upstream #1093, #1106; OpenBoard #57839)
+
+- **Context.** Some issuers (Microsoft Entra ID, for one) cannot mint a token
+  whose `aud` is a board URL, so they could never authenticate (D11, D35).
+- **Decision.** An `oidc` grant principal may name an `audience`. The verifier
+  accepts a token whose `aud` includes the board's URL, as before (now also
+  inside a longer array), or includes an audience named by an OIDC grant for
+  the token's own issuer on the requested board. A token without the board's
+  URL keeps all its distinct audiences, at most 16 (more is 401, never
+  truncated), and matches only grants naming one of them; repository grants
+  and grants without an audience never match it.
+- **Consequence.** A custom audience is bound to the boards whose grants name
+  it, not to one board URL: a board's operator that receives such a token can
+  replay it on another board naming the same issuer, audience and claims until
+  it expires. Grant authors should name audiences unique to the board, as with
+  any shared credential.

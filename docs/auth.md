@@ -485,9 +485,11 @@ Order; the first verifier whose cheap `match` accepts decides:
 4. `obl_` bearer: local owner token (local mode only).
 5. JWT bearer: OIDC. GitHub Actions is the built-in issuer. Other issuers
    must be named in an active grant on the requested board before discovery.
-   `aud` must equal this
+   `aud` must include this
    board's `BOARD_URL`, which includes the organization and board path, so a
-   token minted for one tenant's board is useless on another's. Principals
+   token minted for one tenant's board is useless on another's, unless an OIDC
+   grant for the token's issuer on this board names one of its other audiences
+   (D71). Principals
    follow upstream: `github:repo:<repository_id>`, `oidc:<issuer>:<sub>`.
 6. Session cookie (only without an `authorization` header): the person must be
    a member of the URL's organization.
@@ -536,9 +538,12 @@ grants on this board names; never another issuer's, and never one no grant
 names. A token made out to the board's URL matches the issuer's grants with or
 without an audience, as before. A token made out only to other audiences
 matches only grants naming one of them: a grant without an audience neither
-admits nor restricts it. Every distinct string `aud` value is kept, whether a
-grant names it yet or not, so a grant added later for another of the token's
-audiences applies from the next request. A token with more than 16 distinct
+admits nor restricts it. Every distinct string `aud` value of at most 1000
+characters (the longest audience a grant can name) is kept, whether a grant
+names it yet or not, so a grant added later for another of the token's
+audiences applies from the next request. Such an audience is not tied to one
+board: a token for it works on every board whose grants name it for that issuer
+(D71). A token with more than 16 distinct
 audiences answers 401 `unauthorized` rather than being truncated. An audience
 is part of the principal: removing a principal without `audience` does not
 remove one with it (`not_in_grant`), and the reverse.

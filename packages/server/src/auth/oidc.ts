@@ -337,7 +337,9 @@ export function oidcVerifier(deps: Deps, issuer: OidcIssuer, store: KeyStore): C
       const url = claims?.iss;
       if (!claims || typeof url !== "string") return null;
       const builtIn = url === issuer.url;
-      const named = issuerAudiences(await board.listGrants(), url);
+      // The built-in issuer needs no grant read for a token made out to the board's URL.
+      const boardToken = builtIn && [claims.aud].flat().includes(audience);
+      const named = boardToken ? new Set<string>() : issuerAudiences(await board.listGrants(), url);
       if (!builtIn && !named) return null;
       // A grant may name a non-board audience for this issuer only; anything else is refused before any fetch.
       const audiences = tokenAudiences(claims.aud, audience, named ?? new Set());
