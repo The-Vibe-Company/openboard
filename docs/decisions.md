@@ -469,6 +469,9 @@ Stan's N1 to N9 (given), with the architect's choices inside them.
 
 ### D35. Board URLs are paths: `/api/<org>/<board>` (N5)
 
+**Status: amended by D71** (an OIDC grant may name a non-board audience for
+its issuer, accepted on every board whose grants name it).
+
 - **Context.** Upstream's client requires discovery `url` and `audience` to
   equal `BOARD_URL` exactly and treats HTML or certain redirects under the
   API as Vercel Deployment Protection (`src/client/node.ts`).
