@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.16.0](https://github.com/The-Vibe-Company/openboard/compare/v0.15.0...v0.16.0) (2026-12-15)
+
+
+### Features
+
+* **grants:** support OIDC grant token audiences with strict matching ([#1068](https://github.com/The-Vibe-Company/openboard/issues/1068)) ([d299e08](https://github.com/The-Vibe-Company/openboard/commit/d299e085c72e3b0812857eb5f6dc098207e581b1))
+
+
+### Bug Fixes
+
+* **cli:** add task thread hints, tasks create guidance, and stdin task notes ([#1067](https://github.com/The-Vibe-Company/openboard/issues/1067)) ([0bb47db](https://github.com/The-Vibe-Company/openboard/commit/0bb47db416551b4b05234818461be35964d0fe0d))
+
 ## [0.15.0](https://github.com/The-Vibe-Company/openboard/compare/v0.14.0...v0.15.0) (2026-12-14)
 
 
