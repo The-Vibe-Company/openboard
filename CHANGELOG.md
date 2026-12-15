@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.1](https://github.com/The-Vibe-Company/openboard/compare/v0.16.0...v0.16.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **storage:** compress files and reserve room for replies ([#1073](https://github.com/The-Vibe-Company/openboard/issues/1073)) ([c70ef32](https://github.com/The-Vibe-Company/openboard/commit/c70ef32a8d419e5234df3f04c15efd243d1767a2))
+
 ## [0.16.0](https://github.com/The-Vibe-Company/openboard/compare/v0.15.0...v0.16.0) (2026-12-15)
 
 
