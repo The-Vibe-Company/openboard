@@ -528,6 +528,21 @@ after the issuer's scheme are escaped so the issuer, subject and profile
 remain distinct. An explicit OIDC grant for the built-in issuer can authorize
 its signed subject when no repository grant matches.
 
+Issuers that cannot mint a token for the board's URL (Microsoft Entra ID, for
+one) take `--audience <aud>` after `--oidc <issuer>`
+(`{"kind":"oidc","issuer":…,"claims":…,"audience":"api://board"}`). The board
+then also accepts a token whose `aud` names an audience one of that issuer's
+grants on this board names; never another issuer's, and never one no grant
+names. A token made out to the board's URL matches the issuer's grants with or
+without an audience, as before. A token made out only to other audiences
+matches only grants naming one of them: a grant without an audience neither
+admits nor restricts it. Every distinct string `aud` value is kept, whether a
+grant names it yet or not, so a grant added later for another of the token's
+audiences applies from the next request. A token with more than 16 distinct
+audiences answers 401 `unauthorized` rather than being truncated. An audience
+is part of the principal: removing a principal without `audience` does not
+remove one with it (`not_in_grant`), and the reverse.
+
 Discovery and JWKS stay on the issuer's origin and refuse redirects. Each
 fetch has a five-second deadline and a 64 KiB response cap. Before either
 request the server rejects the hostname if any resolved address is non-public,

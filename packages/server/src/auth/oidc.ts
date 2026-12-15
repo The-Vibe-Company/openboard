@@ -232,11 +232,7 @@ function tokenAudiences(aud: unknown, board: string, named: ReadonlySet<string>)
 }
 
 function issuerVerifier(now: Deps["now"]) {
-  return async (
-    token: string,
-    claims: Claims,
-    keyFor: (kid: string) => Promise<CryptoKey | undefined> | undefined,
-  ) => {
+  return async (token: string, claims: Claims, keyFor: (kid: string) => Promise<CryptoKey | undefined> | undefined) => {
     const [head = "", payload = "", signature = ""] = token.split(".");
     const header = decode(head);
     if (

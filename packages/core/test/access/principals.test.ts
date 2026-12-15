@@ -25,3 +25,21 @@ test("an unfiltered repository removal removes all of its filtered principals", 
     { kind: "all-users" },
   ]);
 });
+
+test("an OIDC audience is part of the principal's identity", () => {
+  const issuer = "https://issuer.example";
+  const plain = { kind: "oidc", issuer, claims: { sub: "app-1" } } as const;
+  const named = { ...plain, audience: "api://board" };
+  const principals = grantPrincipals([plain, named, named]);
+  expect(principals).toEqual([plain, named]);
+  const grant = { id: "g5", principals: grantPrincipals([named]) };
+  expect(() => changeGrantPrincipals(grant, [], [plain])).toThrow(expect.objectContaining({ code: "not_in_grant" }));
+  expect(() => changeGrantPrincipals({ id: "g5", principals: [plain] }, [], [named])).toThrow(
+    expect.objectContaining({ code: "not_in_grant" }),
+  );
+  expect(changeGrantPrincipals({ id: "g5", principals }, [], [named])).toEqual([plain]);
+  expect(changeGrantPrincipals(grant, grantPrincipals([plain]), [])).toEqual([named, plain]);
+  for (const audience of [" ", "api://\nboard", "api://\u007fboard"]) {
+    expect(() => grantPrincipals([{ ...plain, audience }])).toThrow(expect.objectContaining({ code: "invalid_grant" }));
+  }
+});

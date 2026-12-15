@@ -423,6 +423,8 @@ requires board ownership or `manage` at `*`. Claimed agent tokens can only
 explain their own access without a subject selector. The explanation considers the
 connection's grants, `all-connections` and applicable `everyone` restrictions.
 An unknown or revoked connection returns an empty explanation.
+`audience=<aud>` explains an `oidc` subject whose token was made out to that
+non-board audience; with any other selector it answers 400 `invalid_request`.
 Explaining another subject requires `manage` at `*` or board ownership.
 A self-explanation omits grant records when the caller cannot list them.
 The CLI wraps its JSON output in `{ explanation: … }`.
