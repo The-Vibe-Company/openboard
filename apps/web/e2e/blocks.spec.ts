@@ -34,6 +34,28 @@ async function checkSchemaView(page: Page, url: string, client: ReturnType<typeo
   expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem("copied-schema") ?? "null"))).toEqual(schema);
 }
 
+async function checkStructuredBlock(page: Page, block: ReturnType<Page["locator"]>, sha: string, source: string) {
+  await expect(block.locator(".block-key")).toHaveText(["sha", "title"]);
+  await expect(block.getByText("Full lowercase commit SHA")).toBeVisible();
+  await expect(block.getByText("Fix display", { exact: true })).toBeVisible();
+  const token = block.locator(".block-token");
+  await expect(token).toHaveAttribute("data-expanded", "false");
+  await expect(token).toHaveText(sha);
+  await block.getByRole("button", { name: "Expand sha" }).click();
+  await expect(token).toHaveAttribute("data-expanded", "true");
+  await block.getByRole("button", { name: "Collapse sha" }).click();
+  await expect(token).toHaveAttribute("data-expanded", "false");
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.clipboard, "writeText", {
+      configurable: true,
+      value: async (text: string) => sessionStorage.setItem("copied-block", text),
+    });
+  });
+  await block.getByRole("button", { name: "Copy JSON" }).click();
+  await expect(block.getByRole("status")).toHaveText("JSON copied.");
+  expect(await page.evaluate(() => sessionStorage.getItem("copied-block"))).toBe(source);
+}
+
 test("a thread shows schema fields and raw JSON while nested fences remain code", async ({ page }, info) => {
   const server = await serve();
   try {
@@ -77,8 +99,7 @@ test("a thread shows schema fields and raw JSON while nested fences remain code"
       ["P", "SECTION", "P", "PRE"],
     );
     await expect(body.locator(":scope > p")).toHaveText(["Commit details", "Fence example"]);
-    await expect(block.locator("dt")).toHaveText(["sha", "title"]);
-    await expect(block.locator("dd")).toHaveText([`${sha}Full lowercase commit SHA`, "Fix display"]);
+    await checkStructuredBlock(page, block, sha, source);
     const raw = block.locator("pre > code");
     await expect(raw).toBeHidden();
     await block.getByText("Raw JSON", { exact: true }).click();
