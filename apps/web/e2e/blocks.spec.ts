@@ -56,6 +56,86 @@ async function checkStructuredBlock(page: Page, block: ReturnType<Page["locator"
   expect(await page.evaluate(() => sessionStorage.getItem("copied-block"))).toBe(source);
 }
 
+async function checkMarkdownMode(page: Page, url: string, client: ReturnType<typeof browserClient>) {
+  await client.createSchema({
+    name: "release-notes",
+    version: 1,
+    schema: {
+      type: "object",
+      properties: { body: { type: "string" }, plain: { type: "string" } },
+      required: ["body", "plain"],
+    },
+  });
+  const body = [
+    "## Release Notes",
+    "",
+    "See [Docs](https://example.com/docs) and [Unsafe](javascript:alert(1)).",
+    "",
+    "- **Alpha** with `inline`\titem",
+    "- Beta line four",
+    "- Gamma line five",
+    "- Delta line six",
+    "- Epsilon line seven",
+    "- Zeta line eight",
+    "- Eta line nine",
+    "- Theta line ten",
+  ].join("\n");
+  const plain = "Line one without markdown\nLine two plain text";
+  const fence = ["```json#release-notes@1", JSON.stringify({ body, plain }), "```"].join("\n");
+  const { message } = await client.postMessage({ channel: "dev", text: fence });
+  await page.goto(`${url}/acme/main/t/${message.id}`);
+  const block = page.getByRole("region", { name: "release-notes@1" });
+  const boxes = block.locator(".jv-str-box");
+  const mdBox = boxes.first();
+  const plainBox = boxes.nth(1);
+
+  await expect(mdBox.getByRole("button", { name: "Text" })).toHaveAttribute("aria-pressed", "true");
+  await expect(mdBox.locator("h2")).toHaveCount(0);
+  await expect(plainBox.getByRole("button", { name: "Markdown" })).toHaveCount(0);
+
+  await mdBox.getByRole("button", { name: "Markdown" }).click();
+  await expect(mdBox.getByRole("button", { name: "Markdown" })).toHaveAttribute("aria-pressed", "true");
+  await expect(mdBox.getByRole("heading", { level: 2, name: "Release Notes" })).toBeVisible();
+  const link = mdBox.getByRole("link", { name: "Docs" });
+  await expect(link).toHaveAttribute("href", "https://example.com/docs");
+  await expect(link).toHaveAttribute("target", "_blank");
+  await expect(link).toHaveAttribute("rel", /noopener.*noreferrer/);
+  await expect(mdBox.getByRole("link", { name: "Unsafe" })).toHaveCount(0);
+
+  const mdBody = mdBox.locator(".jv-md-body");
+  await expect(mdBody).toHaveClass(/jv-md-clamped/);
+  const toggle = mdBox.getByRole("button", { name: "Show more" });
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  const clampedH = (await mdBody.boundingBox())?.height ?? 0;
+  await toggle.click();
+  await expect(mdBox.getByRole("button", { name: "Show less" })).toHaveAttribute("aria-expanded", "true");
+  await expect(mdBody).not.toHaveClass(/jv-md-clamped/);
+  expect((await mdBody.boundingBox())?.height ?? 0).toBeGreaterThan(clampedH);
+  await mdBox.getByRole("button", { name: "Show less" }).click();
+  await expect(mdBody).toHaveClass(/jv-md-clamped/);
+
+  await mdBox.getByRole("button", { name: "Escaped" }).click();
+  await expect(mdBox.getByRole("button", { name: "Escaped" })).toHaveAttribute("aria-pressed", "true");
+  await expect(mdBox.locator(".jv-str-escaped")).toContainText("\\n");
+  await expect(mdBox.locator(".jv-str-escaped")).toContainText("\\t");
+
+  await page.setViewportSize({ width: 360, height: 800 });
+  const layout = await mdBox.evaluate((el) => {
+    const head = el.querySelector(".jv-str-head");
+    if (!head) return null;
+    const boxRect = el.getBoundingClientRect();
+    const rects = [...head.querySelectorAll("button")].map((b) => b.getBoundingClientRect());
+    const inside = rects.every((r) => r.left >= boxRect.left - 1 && r.right <= boxRect.right + 1);
+    const overlaps = rects.some((a, i) =>
+      rects
+        .slice(i + 1)
+        .some((b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1),
+    );
+    return { overflows: head.scrollWidth > head.clientWidth + 1, inside, overlaps, count: rects.length };
+  });
+  expect(layout).toEqual({ overflows: false, inside: true, overlaps: false, count: 4 });
+}
+
 test("a thread shows schema fields and raw JSON while nested fences remain code", async ({ page }, info) => {
   const server = await serve();
   try {
@@ -114,6 +194,7 @@ test("a thread shows schema fields and raw JSON while nested fences remain code"
     ]);
     await expect(articles.getByRole("region", { name: "git-commit@1" })).toHaveCount(1);
     await checkSchemaView(page, server.url, client);
+    await checkMarkdownMode(page, server.url, client);
   } finally {
     await server.stop();
   }

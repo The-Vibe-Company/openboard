@@ -1,9 +1,16 @@
 import { schemaObject } from "./BlockViewSchema.tsx";
 
 const DISALLOWED = /[\s\p{Cc}]/u;
+const CONTROL_CHAR = /\p{Cc}/u;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DIGEST = /^([a-z][a-z0-9+.-]{1,15}:)([0-9a-f]{12,})$/i;
 const JSON_NUM = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
+const MD_BLOCK_LINE = /^ {0,3}(?:#{1,6} |(?:[-*+]|\d{1,9}\.) |`{3,6}(?:[^`]|$)|> )/;
+const MD_MIN = 12;
+const MD_MAX = 100_000;
+const MD_PREFIX = 2048;
+const MD_CLAMP_LINES = 6;
+const MD_CLAMP_CHARS = 320;
 
 export const isCollapsibleToken = (v: string): boolean => Array.from(v).length > 32 && !DISALLOWED.test(v);
 
@@ -71,4 +78,76 @@ export function orderedKeys(data: Record<string, unknown>, schema?: Record<strin
     ...Object.keys(p).filter((k) => Object.hasOwn(data, k)),
     ...Object.keys(data).filter((k) => !Object.hasOwn(p, k)),
   ];
+}
+
+function hasBalancedPair(line: string, delim: string): boolean {
+  const n = delim.length;
+  let i = line.indexOf(delim);
+  while (i !== -1) {
+    if (line[i + n] === delim[0]) {
+      while (line[i] === delim[0]) i++;
+      i = line.indexOf(delim, i);
+      continue;
+    }
+    const end = line.indexOf(delim, i + n);
+    if (end === -1) return false;
+    if (end > i + n && line.slice(i + n, end).trim().length > 0) return true;
+    i = line.indexOf(delim, end + n);
+  }
+  return false;
+}
+
+function hasMarkdownLink(line: string): boolean {
+  let mid = line.indexOf("](");
+  while (mid !== -1) {
+    const scheme = line.slice(mid + 2, mid + 10).toLowerCase();
+    if (scheme.startsWith("https://") || scheme.startsWith("http://")) {
+      const end = line.indexOf(")", mid + 2);
+      if (end === -1) return false;
+      const open = line.lastIndexOf("[", mid - 1);
+      if (
+        open !== -1 &&
+        open < mid - 1 &&
+        line[open - 1] !== "!" &&
+        !line.slice(open + 1, mid).includes("]") &&
+        /^https?:\/\/\S+$/i.test(line.slice(mid + 2, end))
+      ) {
+        return true;
+      }
+    }
+    mid = line.indexOf("](", mid + 2);
+  }
+  return false;
+}
+
+export function looksLikeMarkdown(value: string): boolean {
+  if (value.length < MD_MIN || value.length > MD_MAX) return false;
+  const sample = value.slice(0, MD_PREFIX);
+  if (!sample.includes("\n")) return false;
+  for (const raw of sample.split("\n")) {
+    const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+    if (
+      MD_BLOCK_LINE.test(line) ||
+      hasBalancedPair(line, "**") ||
+      hasBalancedPair(line, "`") ||
+      hasMarkdownLink(line)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export const escapeStringDisplay = (value: string): string => JSON.stringify(value);
+
+export const isFramedString = (value: string): boolean =>
+  value.includes("\n") || CONTROL_CHAR.test(value) || looksLikeMarkdown(value);
+
+export function isLongMarkdown(value: string): boolean {
+  if (value.length > MD_CLAMP_CHARS) return true;
+  let lines = 1;
+  for (let i = 0; i < value.length; i++) {
+    if (value[i] === "\n" && ++lines > MD_CLAMP_LINES) return true;
+  }
+  return false;
 }
