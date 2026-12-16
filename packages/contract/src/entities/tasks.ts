@@ -17,7 +17,7 @@ export const Task = Type.Object({
   owner: Type.String(),
   by: Type.String(),
   for: NullableText,
-  /** Who last assigned the task to `for`; null while it is unassigned. */
+  /** Who last set `for` to its current value, `null` included; null only when nothing recorded it. */
   assignedBy: Type.Union([Author, Type.Null()]),
   needs: Type.Array(Type.String()),
   /** Who last set the task's `needs`; null while it has none. */
