@@ -326,8 +326,6 @@ export interface BoardView
     thread?: number;
     all?: boolean;
   }): Promise<{ schedule: ScheduleView; blind: boolean }[]>;
-  /** Consume a live GC lease and remove the expired upload if it has never been attached. */
-  collectAttachment(jobId: string, lease: JobLease, protectUnshipped?: boolean): Promise<boolean>;
   /**
    * Wake when a write advances this board past the cursor, with the head it reached and its events when in memory.
    * Returns an unsubscribe.

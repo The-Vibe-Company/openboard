@@ -1,12 +1,13 @@
 import { expect, test } from "bun:test";
 import { isoTime, ORG_PURGE_RETENTION_MS } from "@openboard/core";
-import { PURGE_ORG_JOB } from "@openboard/ports";
-import { testOrgScope } from "@openboard/ports/testkit";
+import { ATTACHMENT_RETENTION_JOB, PURGE_ORG_JOB } from "@openboard/ports";
+import { testOrgScope, testScope } from "@openboard/ports/testkit";
 import {
   compressOperatorAttachments,
   recordOperatorAction,
   setOperatorDeletion,
   setOperatorQuota,
+  setOperatorRetention,
   showOperatorOrg,
 } from "../src/index.ts";
 import { NOW, PUBLIC_URL } from "./support/app.ts";
@@ -39,7 +40,7 @@ async function fixture() {
     if (!org) throw new Error("expected Acme's main board");
     await platform.setOrgQuotas(org.orgId, { boards: 1, members: 7, storedBytes: 1234 });
     const createBoard = () => send("/acme/boards", { slug: "second", name: "Second" });
-    return { app, platform, audit, createBoard, store, org, principal, send };
+    return { app, platform, audit, createBoard, store, org, principal, send, headers };
   } catch (error) {
     await app.close();
     throw error;
@@ -325,6 +326,64 @@ test("compression activation is visible to the operator and audited for the owne
           type: "ob.operator.compression_enabled",
           actor: "ob:operator:support",
           payload: { reason: change.reason },
+        }),
+      ]),
+    });
+  } finally {
+    await app.close();
+  }
+});
+
+test("the operator controls an opt-in file policy without changing quotas and audit only shows expiry totals", async () => {
+  const { app, platform, audit, store, org, headers } = await fixture();
+  try {
+    const policy = async (days: number | null) => setOperatorRetention(platform, { ...change, days }, now);
+    for (const days of [0, -1, 0.1, 36501])
+      await expect(policy(days)).rejects.toMatchObject({ code: "invalid_request" });
+    expect(await policy(30)).toBe(30);
+    expect(await showOperatorOrg(platform, change.slug)).toMatchObject({
+      attachmentRetentionDays: 30,
+      quotas: { storedBytes: 1234 },
+    });
+    const board = `${PUBLIC_URL}/api/acme/main`;
+    const uploaded = await app.fetch(
+      new Request(`${board}/attachments`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "text/plain", "x-board-filename": "example.txt" },
+        body: "test",
+      }),
+    );
+    expect(uploaded.status).toBe(201);
+    const {
+      attachment: { id },
+    } = (await uploaded.json()) as { attachment: { id: string } };
+    const post = await app.fetch(
+      new Request(`${board}/messages`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ channel: "dev", text: "message", attachments: [id] }),
+      }),
+    );
+    expect(post.status).toBe(201);
+    const lease = { instanceId: "runner", claimedAt: NOW + 30 * 86_400_000 };
+    const { job } = await store.jobs.claim([ATTACHMENT_RETENTION_JOB], lease);
+    if (!job) throw new Error("expected a retention job");
+    expect(await store.board(testScope(org)).collectAttachment(job.id, lease, false)).toBe(true);
+    expect(await policy(null)).toBeNull();
+    const result = await audit();
+    expect(JSON.stringify(result)).not.toContain("targets");
+    expect(JSON.stringify(result)).not.toContain(id);
+    expect(result).toMatchObject({
+      events: expect.arrayContaining([
+        expect.objectContaining({ type: "ob.attachments.expired", payload: { cause: "age", count: 1, bytes: 4 } }),
+        expect.objectContaining({
+          type: "ob.operator.retention_changed",
+          actor: "ob:operator:support",
+          payload: { days: 30, reason: change.reason },
+        }),
+        expect.objectContaining({
+          type: "ob.operator.retention_changed",
+          payload: { days: null, reason: change.reason },
         }),
       ]),
     });

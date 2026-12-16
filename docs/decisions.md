@@ -603,6 +603,21 @@ it posts.
   format. The activation and audit event commit together, then each existing
   hash and its quota adjustment commit in a separate transaction.
 
+  **Hosted object storage and retention.** Once attachments dominate the
+  database, the operator can move an organization to a private S3 prefix.
+  Keep the original per-organization hash and stored-byte accounting.
+  Immutable live generations separate a retried deletion from a later upload
+  with identical bytes. A durable cleanup reservation covers crashes between
+  uploading and publishing. Read back and verify each transfer before
+  releasing its database payload.
+
+  Retention requires an explicit lifetime. The age starts at upload. When a
+  new upload would consume the text reserve, reclaim the oldest eligible
+  files within the same admission transaction. Pending schedules and files
+  waiting for configured backup shipping are protected. Keep messages and
+  historical backup objects so the recovery log remains replayable. Replay
+  removes expired references before rebuilding surviving live objects.
+
 ### D40. SaaS seams with v1 minimums; billing out of scope (N8)
 
 - **Decision.** Designed seams: quotas, per-organization rate limits, usage

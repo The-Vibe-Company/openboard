@@ -75,6 +75,9 @@ import channelArchive from "../migrations/0073-channel-archive.sql" with { type:
 import channelOrphanAttachments from "../migrations/0074-channel-orphan-attachments.sql" with { type: "text" };
 import channelDeleteIndex from "../migrations/0075-channel-delete-index.sql" with { type: "text" };
 import attachmentCompression from "../migrations/0076-attachment-compression.sql" with { type: "text" };
+import attachmentRetention from "../migrations/0077-attachment-retention.sql" with { type: "text" };
+import attachmentAge from "../migrations/0078-attachment-age.sql" with { type: "text" };
+import attachmentObjects from "../migrations/0079-attachment-objects.sql" with { type: "text" };
 import type { Db, Dialect } from "./db.ts";
 import { checkSchema } from "./readiness.ts";
 import { accountView } from "./views/accounts.ts";
@@ -129,6 +132,7 @@ export { seedSweep, sweepSnapshot } from "./sweep-test-data.ts";
 export { compressBlob, compressionThreshold, decodeBlob } from "./views/attachments/codec.ts";
 export { repackAttachments, setBlobCharge } from "./views/attachments/repack.ts";
 export { attachmentStatements, blobReference } from "./views/attachments/index.ts";
+export { objectStatements, reserveObject, commitObject } from "./views/attachments/objects.ts";
 export { claimJob, dueJobMetrics, nextJob, releaseJobs } from "./views/jobs/index.ts";
 export { jobWake } from "./views/jobs/wake.ts";
 
@@ -217,6 +221,9 @@ export const migrations: readonly Migration[] = Object.freeze([
   { version: 74, name: "0074-channel-orphan-attachments", sql: channelOrphanAttachments },
   { version: 75, name: "0075-channel-delete-index", sql: channelDeleteIndex },
   { version: 76, name: "0076-attachment-compression", sql: attachmentCompression },
+  { version: 77, name: "0077-attachment-retention", sql: attachmentRetention },
+  { version: 78, name: "0078-attachment-age", sql: attachmentAge },
+  { version: 79, name: "0079-attachment-objects", sql: attachmentObjects },
 ]);
 
 /** The store's views over one engine: the driver adds its connection, lock and lifecycle. */

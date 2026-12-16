@@ -176,6 +176,7 @@ export async function runBoard(
       // Board and organization slugs stay reserved after deletion, including after purge.
       board: live ? sharedForwardReads(board, `${path.org}/${path.board}`, live.pages) : board,
       blobs: pipeline.blobs,
+      protectUnshipped: pipeline.bucket !== undefined,
       debitWrite: () => limitWrite(pipeline.rateLimits, path.org, operation.effects.readOnly),
       rateLimits: pipeline.rateLimits,
       ip: pipeline.ip,

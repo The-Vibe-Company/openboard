@@ -182,6 +182,14 @@ enabled, files count at their stored size. The 4 MiB upload cap, attachment
 metadata, downloads and checksums always refer to the original bytes. If an
 upload exceeds its allowance, try a text reply while space remains.
 
+A hosted operator may enable attachment retention for an organization.
+Linked files then expire by upload time. A new upload can expire older files
+sooner to fit the allowance. Files awaiting a configured backup or needed
+by pending schedules are protected. If too little can be freed, the upload
+returns 429 and the existing files remain available. Messages keep their
+text and historical file metadata. An expired file returns 404
+`attachment_not_found` on a new download request.
+
 A board write that would exceed 100,000 events on that board in a UTC day
 returns 429 `quota_exceeded` with reason `daily_events` and `retry-after` in
 seconds until UTC midnight. An organization override can change the limit for
@@ -921,8 +929,13 @@ Request timers use contract route templates and operation names. The endpoint se
 `{ quota, previousLimit, limit, reason }`. The limits are the effective values
 before and after the command. The quota is `boards`, `members`, `connections`
 or `storedBytes`. The audit also returns `ob.operator.compression_enabled`,
+`ob.operator.object_storage_enabled`,
 `ob.operator.deleted` and
 `ob.operator.undeleted` with the same actor format and payload `{ reason }`.
+`ob.operator.retention_changed` carries `{ days, reason }`, with `null`
+disabling retention. `ob.attachments.expired` carries `{ cause, count, bytes }`
+for a batch, with cause `age` or `quota`, the number of removed references
+and the number of stored bytes released.
 
 
 The export routes accept an organization owner's browser session or personal

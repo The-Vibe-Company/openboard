@@ -12,7 +12,8 @@ export const repackStatements = {
     WHERE org_id = ${"orgId"} AND sha256 > ${"after"} AND stored_size IS NULL AND size >= ${"minimum"}
     ORDER BY sha256 LIMIT 1`,
   replaceBlob: sql`UPDATE blobs SET encoding = 'zstd', data = ${"data"}
-    WHERE org_id = ${"orgId"} AND sha256 = ${"sha256"} AND encoding IS NULL RETURNING size`,
+    WHERE org_id = ${"orgId"} AND sha256 = ${"sha256"} AND encoding IS NULL
+      AND object_id IS NULL AND from_backup IS NULL RETURNING size`,
   setStoredSize: sql`UPDATE attachments SET stored_size = ${"storedSize"}
     WHERE org_id = ${"orgId"} AND sha256 = ${"sha256"}`,
 };

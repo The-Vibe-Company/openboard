@@ -17,6 +17,7 @@ import type { Bucket } from "@openboard/ports";
 import { SQL } from "bun";
 import { postgresBlobs } from "./blobs.ts";
 import { migrateLocked } from "./migrate.ts";
+import { liveObjects } from "./objects.ts";
 import { connection } from "./pool.ts";
 import { attachmentBackup, backupKeys, invalid, manifest, objects, shippedEvents } from "./restore-backup.ts";
 
@@ -24,7 +25,15 @@ type BoardEvent = Parameters<typeof replayLockedBoard>[3][number];
 const run = <K extends string>(tx: Db, stmt: Parameters<typeof query<K>>[2], params: Parameters<typeof query<K>>[3]) =>
   query(tx, postgresText, stmt, params);
 
-async function restoreBoardLog(tx: Db, bucket: Bucket, orgId: number, boardId: number, head: number, legacy: boolean) {
+async function restoreBoardLog(
+  tx: Db,
+  bucket: Bucket,
+  orgId: number,
+  boardId: number,
+  head: number,
+  legacy: boolean,
+  external: boolean,
+) {
   const blobs = postgresBlobs(tx);
   let count = 0;
   for await (const { events, through } of shippedEvents<BoardEvent>(bucket, orgId, boardId, head, legacy)) {
@@ -42,7 +51,8 @@ async function restoreBoardLog(tx: Db, bucket: Bucket, orgId: number, boardId: n
         if (bytes.byteLength !== size) invalid(`Size mismatch for backup blob ${key}`);
         if (new Bun.CryptoHasher("sha256").update(bytes).digest("hex") !== sha256)
           invalid(`Checksum mismatch for backup blob ${key}`);
-        await blobs.put({ orgId, sha256 }, bytes, at);
+        if (external) await run(tx, s.restoreBackupPointer, { orgId, sha256, size, empty: new Uint8Array(), at });
+        else await blobs.put({ orgId, sha256 }, bytes, at);
         return metadata;
       },
       { hosted: true, through },
@@ -64,6 +74,13 @@ async function hasRows(tx: Db, orgId: number) {
     const table = `"${String(table_name).replaceAll('"', '""')}"`;
     if ((await tx.query(`SELECT 1 FROM ${table} WHERE org_id = $1 LIMIT 1`, [orgId])).length) return true;
   }
+  return false;
+}
+
+/** Board logs replay before org events. Look ahead for activation after the dump. */
+async function movedAfterDump(bucket: Bucket, orgId: number, head: number, legacy: boolean) {
+  for await (const { events } of shippedEvents<RestoreOrgEvent>(bucket, orgId, 0, head, legacy))
+    if (events.some((e) => e.type === "ob.operator.object_storage_enabled")) return true;
   return false;
 }
 
@@ -89,6 +106,9 @@ async function replayOrg(tx: Db, bucket: Bucket, orgId: number, onlyOrg: boolean
   const dumpBoards = legacy ? await run(tx, s.restoreBoards, { orgId }) : [];
   const stream = shippedEvents<RestoreOrgEvent>(bucket, orgId, 0, Number(top?.head ?? 0), legacy);
   const first = await stream.next();
+  const external =
+    row?.blob_storage === "s3" ||
+    (!first.done && (await movedAfterDump(bucket, orgId, Number(top?.head ?? 0), legacy)));
   const slug = row ? String(row.slug) : await restoreNewOrg(tx, orgId, first.value?.events[0]);
   if (backup && backup.slug !== slug) invalid(`Backup manifest does not match organization ${slug}`);
   const heads = await restoreBoardRows(tx, orgId, boards);
@@ -104,7 +124,7 @@ async function replayOrg(tx: Db, bucket: Bucket, orgId: number, onlyOrg: boolean
   let replayed = 0;
   const dumpBoardIds = new Set(dumpBoards.map(({ id }) => Number(id)));
   for (const [boardId, head] of heads)
-    replayed += await restoreBoardLog(tx, bucket, orgId, boardId, head, dumpBoardIds.has(boardId));
+    replayed += await restoreBoardLog(tx, bucket, orgId, boardId, head, dumpBoardIds.has(boardId), external);
   for (let page = first; !page.done; page = await stream.next()) {
     for (const event of page.value.events) {
       if (event.type === "ob.org.created") {
@@ -126,10 +146,10 @@ async function replayOrg(tx: Db, bucket: Bucket, orgId: number, onlyOrg: boolean
   if (backup) await restoreInviters(tx, orgId, backup.members);
   if (onlyOrg) await finishSingleOrgRestore(tx, orgId);
   const [restored] = await run(tx, p.restoreOrgById, { orgId });
-  if (restored?.blob_compression === "zstd" && restored.deleted_at == null) {
+  if (!external && restored?.blob_compression === "zstd" && restored.deleted_at == null) {
     await repackAttachments(tx, postgresText, orgId, postgresBlobs, true);
   }
-  return { slug, replayed };
+  return { slug, replayed, external: external && restored?.deleted_at == null };
 }
 
 export async function restorePostgres(
@@ -137,17 +157,23 @@ export async function restorePostgres(
   bucket: Bucket,
   mode: { org: string } | { afterDump: true },
   report: (slug: string, replayed: number) => void,
-  now: () => number = Date.now,
+  { now, newId }: { now: () => number; newId: () => string },
 ) {
   await using sql = new SQL(url, { max: 1, connectionTimeout: 3 });
   // An older dump can predate the storage columns required to replay newer segments.
   if ("afterDump" in mode) await migrateLocked(sql, now());
   const db = connection(sql);
+  async function finish(id: number, result: Awaited<ReturnType<typeof replayOrg>>) {
+    if (!result) return;
+    // Rebuild only surviving live objects. A failed transfer remains readable and admin offload can resume.
+    if (result.external) await liveObjects(db, { bucket, newId }, now).migrate(id);
+    report(result.slug, result.replayed);
+  }
   if ("org" in mode) {
     const [org] = await run(db, p.restoreOrgBySlug, { slug: mode.org });
     if (!org) invalid(`Unknown organization ${mode.org}`);
     const result = await db.transaction((tx) => replayOrg(tx, bucket, Number(org.id), true));
-    if (result) report(result.slug, result.replayed);
+    await finish(Number(org.id), result);
     return;
   }
 
@@ -165,6 +191,6 @@ export async function restorePostgres(
       }
       return result;
     });
-    if (result) report(result.slug, result.replayed);
+    await finish(id, result);
   }
 }

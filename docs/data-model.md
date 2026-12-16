@@ -273,7 +273,10 @@ CREATE TABLE orgs (
   created_at  BIGINT  NOT NULL,
   deleted_at  BIGINT,                           -- soft delete; hard delete job after 30 days
   quotas      TEXT,                             -- JSON overrides of default quotas
-  attachment_bytes BIGINT                       -- unique attachment bytes, NULL means zero
+  attachment_bytes BIGINT,                      -- unique attachment bytes, NULL means zero
+  blob_compression TEXT,                        -- zstd, enabled by the operator
+  blob_storage TEXT,                            -- s3, NULL keeps hosted files inline
+  attachment_retention_days INTEGER             -- NULL preserves linked files
 );
 CREATE TABLE memberships (                      -- many-to-many
   org_id      BIGINT  NOT NULL,
@@ -513,6 +516,7 @@ CREATE INDEX schedules_due ON schedules (next_at) WHERE state = 'pending';      
 CREATE TABLE attachments (
   org_id BIGINT NOT NULL, board_id BIGINT NOT NULL, id TEXT NOT NULL,
   blob_key TEXT NOT NULL, sha256 TEXT NOT NULL, name TEXT NOT NULL, type TEXT NOT NULL, size BIGINT NOT NULL,
+  stored_size BIGINT, backup_shipped_at BIGINT, backup_retry_at BIGINT, gc_enqueued SMALLINT, channel_orphaned INTEGER NOT NULL DEFAULT 0,
   uploader TEXT NOT NULL, at BIGINT NOT NULL, attached SMALLINT NOT NULL DEFAULT 0,
   PRIMARY KEY (board_id, id)
 );
@@ -766,29 +770,31 @@ pattern (`docs/04-reference/05-conformance.md`).
 
 ## Attachments
 
-- **Blob port** with drivers: filesystem (local mode,
-  `$OPENBOARD_DATA_DIR/blobs/`) and **Postgres `bytea`** (hosted, v1), so
-  hosted instances stay stateless with no second storage service and blobs are
-  covered by the same transactions, backups, export, and deletion as the rest
-  of an organization's data.
+- The **blob port** uses `$OPENBOARD_DATA_DIR/blobs/` locally. Hosted instances
+  store each file inline in Postgres or in a private S3-compatible bucket,
+  depending on the organization's [storage setting](./runbooks/upgrade.md#move-hosted-attachments-to-s3).
 
   ```sql
   CREATE TABLE blobs (                        -- hosted driver only
     org_id   BIGINT NOT NULL,
     sha256   TEXT   NOT NULL,                  -- content address within the organization
     size     BIGINT NOT NULL,
-    data     BYTEA  NOT NULL,                  -- ≤ 4 MB; Postgres stores it out of line (TOAST)
+    data     BYTEA  NOT NULL,                  -- empty for external objects
+    encoding TEXT,                             -- zstd or NULL
+    object_id TEXT,                            -- immutable live generation in S3
+    from_backup SMALLINT,                      -- temporary reference during hosted recovery
     at       BIGINT NOT NULL,
     PRIMARY KEY (org_id, sha256)
   );
   ```
 
-- **Threshold to move to object storage** (an S3-compatible driver behind the
-  same port, no domain change): when total blob bytes pass about 20 GB, when
-  blobs exceed half of the database's size (dumps and restores slow down with
-  it), or when files larger than 4 MB (direct uploads) are wanted. Existing
-  blobs are copied by a job; `attachments.blob_key` records which driver holds
-  each.
+- **Object storage** is recommended when blobs exceed half the database or
+  about 20 GB. `admin offload` switches new uploads to S3 and migrates existing
+  hashes in bounded batches. Each write reserves a cleanup job, uploads to
+  `org/<org_id>/live/<uuid>`, then reads the object back and verifies the
+  original length and SHA-256. No S3 call holds an upload transaction open.
+  Publishing the generation consumes the reservation and clears inline data
+  atomically. Failed and competing writes leave a cleanup job due in 15 minutes.
 - **Keys:** `org/<org_id>/sha256/<hash>`. Content-addressed within an
   organization only, never across organizations, so one tenant cannot infer
   another's files by uploading the same bytes.
@@ -814,6 +820,14 @@ pattern (`docs/04-reference/05-conformance.md`).
   The collection migration queues a batched backfill for boards with existing
   unattached uploads. A trigger schedules uploads from older Postgres replicas
   during a rolling deploy.
+- When enabled, **retention** checks up to 128 linked files per sweep in
+  upload order, with board and file ID breaking ties. A full batch immediately
+  schedules the next one. Otherwise it checks again after a minute. Quota
+  pressure uses the same exclusions, waits for the newest reference to a
+  shared hash, and removes only groups that free space. Expiry refunds the
+  final reference and enqueues S3 deletion in the same transaction. The
+  worker retries only that generation. The private event records the exact
+  reference IDs for recovery. The organization audit exposes totals.
 - **Download:** streamed through the app (never a redirect: the API must not
   redirect, D8), with `content-security-policy: sandbox`, `nosniff`,
   `cache-control: private, max-age=31536000, immutable`, and `inline` only for

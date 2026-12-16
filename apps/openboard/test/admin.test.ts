@@ -6,6 +6,8 @@ import { join } from "node:path";
 test.each([
   ["quota", "boards=20"],
   ["compress", null],
+  ["offload", null],
+  ["retention", "30"],
   ["delete", null],
   ["undelete", null],
 ])("admin %s without a reason exits 2 before opening the database", (command, assignment) => {

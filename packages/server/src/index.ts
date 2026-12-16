@@ -9,8 +9,10 @@ export { usageJobs } from "./jobs/usage.ts";
 export { type JsonLoggerOptions, jsonLogger } from "./log.ts";
 export {
   compressOperatorAttachments,
+  offloadOperatorAttachments,
   recordOperatorAction,
   setOperatorDeletion,
   setOperatorQuota,
+  setOperatorRetention,
   showOperatorOrg,
 } from "./operator.ts";

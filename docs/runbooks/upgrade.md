@@ -151,6 +151,61 @@ SQLite compresses new uploads automatically. To process existing files,
 stop the local server, use the same `OPENBOARD_DATA_DIR` with the commands
 above and replace `acme` with `local`. Restart and repeat the smoke checks.
 
+## Move hosted attachments to S3
+
+Take a fresh database backup. Check that the private bucket configured with
+`OPENBOARD_BACKUP_S3_*` is available on every replica and job runner and
+that log shipping is current. The operator needs the same settings. Exclude
+`org/*/live/` from any bucket lifecycle rules that expire backups. Keep the
+bucket private. OpenBoard checks message access before serving each download.
+
+Wait for migrations 0077–0079 and drain all older readers and writers.
+Finish [compression](#enable-attachment-compression) first. Record the
+checksum of a known download, then run these commands on the new version.
+
+```bash
+openboard admin offload acme --reason "Move attachments to private S3 storage"
+openboard admin show acme --json
+```
+
+Activation commits before the copy. New files go directly to S3. Reads work
+from either location while the command verifies and moves existing files.
+The output reports `moved` and `bytes` for this invocation. Rerun after any
+interruption. A completed retry reports zero for both. Check `blobStorage`
+is `s3`, compare `attachmentBytes` with the previous charge and verify the
+download checksum. Confirm a fresh upload and download on another replica.
+Postgres can reuse the released space after vacuum. The allocated volume
+may keep its previous size. Keep S3-capable readers and the bucket available
+for recovery. An older binary cannot serve external files.
+
+## Set hosted attachment retention
+
+These settings are per organization. Enabling retention **permanently
+removes live files**, including eligible existing uploads. Review the oldest
+upload dates and outstanding backups first. The following example sets a
+decimal 50 GB total quota with 500 MB reserved for text, then enables expiry.
+
+```bash
+openboard admin quota acme storedBytes=50000000000 --reason "Set total storage budget"
+openboard admin retention acme 30 --reason "Keep linked files up to 30 days"
+openboard admin show acme --json
+```
+
+Verify `attachmentRetentionDays`, `quotas.storedBytes` and
+`uploadBytesRemaining`. The collector uses 24-hour days from upload and
+checks once a minute when caught up. At capacity, a new upload can expire
+the oldest eligible files before their deadline. Pending schedules and
+unshipped backups can delay expiry. An upload that still cannot fit returns
+429 without removing existing files. Unattached uploads keep their normal
+24-hour collection rule. Track `ob.attachments.expired` in the audit.
+
+To stop both forms of expiry, run
+`openboard admin retention acme off --reason "Pause expiry"`.
+This preserves remaining files. Previously expired references stay expired.
+The quota measures active content. Temporary objects, independent backup
+objects, database overhead and files already cached by clients are outside
+that accounting. Preserve the backup objects needed by the recovery log.
+
 ## Hosted service on Railway
 
 Rehearse this on **staging** before a production upgrade. Select the OpenBoard project's

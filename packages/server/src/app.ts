@@ -1,7 +1,9 @@
 import { operations } from "@openboard/contract";
 import {
   BACKFILL_BOARD_ORG_JOB,
+  ATTACHMENT_RETENTION_JOB,
   BLOB_GC_JOB,
+  OBJECT_GC_JOB,
   type Blobs,
   type Bucket,
   EXPORT_ORG_JOB,
@@ -21,7 +23,7 @@ import { handle, type Pipeline } from "./http/pipeline.ts";
 import { routeTable } from "./http/router.ts";
 import { tenants } from "./http/scope.ts";
 import { staticFiles } from "./http/static.ts";
-import { blobGcJob } from "./jobs/blob-gc.ts";
+import { blobGcJob, objectGcJob } from "./jobs/blob-gc.ts";
 import { startBoardOrgBackfill } from "./jobs/board-org-startup.ts";
 import { compactOnActivity } from "./jobs/compact.ts";
 import { startDumpJob } from "./jobs/dump.ts";
@@ -56,6 +58,12 @@ export function createApp(config: ServerConfig, ports: Ports, deps: Deps, handle
     if (!shutdown.signal.aborted) void track(sweep(true));
   };
   const bucket = config.mode === "hosted" ? ports.bucket : undefined;
+  const registered: JobHandlers = {
+    ...handlers,
+    [BLOB_GC_JOB]: blobGcJob(ports.bucket !== undefined),
+    [OBJECT_GC_JOB]: objectGcJob(),
+    [ATTACHMENT_RETENTION_JOB]: blobGcJob(ports.bucket !== undefined),
+  };
   const metrics =
     config.metricsTokenHash && deps.residentBytes
       ? instanceMetrics(config.instanceId ?? deps.requestId(), deps.residentBytes)
@@ -65,7 +73,7 @@ export function createApp(config: ServerConfig, ports: Ports, deps: Deps, handle
   const pipeline: Pipeline = {
     metrics,
     dueMetrics: ports.jobs.dueMetrics,
-    jobKinds: jobKinds(handlers, bucket, ports.bucket),
+    jobKinds: jobKinds(registered, bucket, ports.bucket),
     bucket,
     blobs: ports.blobs,
     shutdown: shutdown.signal,
@@ -90,7 +98,7 @@ export function createApp(config: ServerConfig, ports: Ports, deps: Deps, handle
     providers: loginProviders(config, deps),
   };
   const compact = compactOnActivity(platform, deps, ports.bucket !== undefined, shutdown.signal);
-  const stopBackground = startBackground(ports, pipeline, handlers, compact.run, sweep);
+  const stopBackground = startBackground(ports, pipeline, registered, compact.run, sweep);
   return {
     fetch: requestHandler(pipeline, sweepAfterRequest, compact.run),
     ...appShutdown(shutdown, active, deps.schedule, stopBackground, () => ports.store.close()),
@@ -185,12 +193,9 @@ function startBackground(
     await sweep();
     void pipeline.track(compact());
   };
-  const boardJobs = {
-    ...Object.fromEntries(
-      Object.entries(handlers).filter(([kind]) => kind !== WEBHOOK_DELIVERY_JOB && kind !== WEBHOOK_RESEND_JOB),
-    ),
-    [BLOB_GC_JOB]: blobGcJob(ports.bucket !== undefined),
-  };
+  const boardJobs = Object.fromEntries(
+    Object.entries(handlers).filter(([kind]) => kind !== WEBHOOK_DELIVERY_JOB && kind !== WEBHOOK_RESEND_JOB),
+  );
   const stopJobs = startBoardJobs(ports.jobs, pipeline.tenants, deps, config.instanceId, boardJobs, bucket, maintain);
   const stopWebhooks = startJobs(
     ports.jobs,

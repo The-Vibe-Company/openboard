@@ -197,6 +197,7 @@ export async function restore(
         openBucket(settings, Date.now),
         org !== undefined ? { org } : { afterDump: true },
         (slug, replayed) => output.out(`Restored ${slug}; replayed ${replayed} events`),
+        { now: Date.now, newId: () => crypto.randomUUID() },
       );
       return 0;
     }

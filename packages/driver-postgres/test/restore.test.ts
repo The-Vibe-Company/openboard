@@ -1,7 +1,15 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import type { BoardError } from "@openboard/contract";
 import { boards, messages, orgs } from "@openboard/core";
-import type { BoardKeys, Bucket, Store } from "@openboard/ports";
+import {
+  ATTACHMENT_RETENTION_JOB,
+  BLOB_GC_JOB,
+  type BoardKeys,
+  type Bucket,
+  JOB_LEASE_MS,
+  OBJECT_GC_JOB,
+  type Store,
+} from "@openboard/ports";
 import { fakeBucket, testOrgScope, testScope } from "@openboard/ports/testkit";
 import { SQL } from "bun";
 import { postgresPurgeFixture } from "../src/catalog.ts";
@@ -10,6 +18,12 @@ import { createTestDatabases, postgresDriver, restorePostgres } from "../src/ind
 import { postgresTestUrl } from "./support/env.ts";
 
 const at = 1_700_000_000_000;
+const deps = {
+  now: () => at,
+  newId: (): string => {
+    throw new Error("Unexpected S3 write");
+  },
+};
 const attachment = {
   id: "att_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
   name: "fixture.txt",
@@ -115,7 +129,7 @@ async function loseOrgData(url: string, orgId: number) {
 
 async function checkRestoreFences(url: string, keys: BoardKeys, bucket: Bucket) {
   await using sql = new SQL(url);
-  const restore = () => restorePostgres(url, bucket, { org: "alpha" }, () => {});
+  const restore = () => restorePostgres(url, bucket, { org: "alpha" }, () => {}, deps);
   await sql`UPDATE orgs SET purged_at = ${at} WHERE id = ${keys.orgId}`;
   await expect(restore()).rejects.toMatchObject({
     code: "invalid_request",
@@ -162,6 +176,46 @@ async function enable(store: Store) {
   return action.result();
 }
 
+const day = 86_400_000;
+function objectConfig(bucket: Bucket) {
+  let serial = 0;
+  return { bucket, newId: () => `aaaaaaaa-aaaa-4aaa-8aaa-${String(++serial).padStart(12, "0")}` };
+}
+
+async function offload(store: Store) {
+  const action = await store.platform().writeOperatorAction(
+    "alpha",
+    "ob:operator:test",
+    () => at,
+    async (org) => ({
+      result: await org.enableObjectStorage(),
+      event: { type: "ob.operator.object_storage_enabled", payload: { reason: "use private storage" } },
+    }),
+  );
+  if (!action) throw new Error("Missing test organization");
+  return action.result();
+}
+
+async function collect(store: Store, kind: string, claimedAt: number) {
+  const lease = { instanceId: "test", claimedAt };
+  const { job } = await store.jobs.claim([kind], lease);
+  if (!job) return null;
+  const board = store.board(testScope(job));
+  return kind === OBJECT_GC_JOB ? board.collectObject(job.id, lease) : board.collectAttachment(job.id, lease, true);
+}
+
+async function retain(store: Store) {
+  await store.platform().writeOperatorAction(
+    "alpha",
+    "ob:operator:test",
+    () => at,
+    async (org) => ({
+      result: await org.setAttachmentRetention(30),
+      event: { type: "ob.operator.retention_changed", payload: { reason: "rolling window", days: 30 } },
+    }),
+  );
+}
+
 const url = postgresTestUrl();
 if (url) {
   let databases: Awaited<ReturnType<typeof createTestDatabases>>;
@@ -169,6 +223,168 @@ if (url) {
     databases = await createTestDatabases(url, () => at);
   });
   afterAll(() => databases?.close());
+
+  test("recovery recreates surviving S3 files from verified backups without restoring bytea", async () => {
+    const [source, target] = await Promise.all([databases.create(), databases.create()]);
+    const { bucket, objects } = fakeBucket();
+    const config = objectConfig(bucket);
+    const store = await postgresDriver({ url: source.url, objects: config }, deps.now);
+    const restored = await postgresDriver({ url: target.url, objects: config }, deps.now);
+    try {
+      const keys = await seed(store, "alpha");
+      await post(store, keys, "original", true);
+      await enable(store);
+      const { bytes } = await offload(store);
+      await ship(store, keys.orgId, bucket);
+      await bucket.deletePrefix(`org/${keys.orgId}/live/`);
+      const data = new Uint8Array(attachment.size).fill(97);
+      const key = { orgId: keys.orgId, sha256: Bun.CryptoHasher.hash("sha256", data, "hex") };
+      expect(await new Response(await store.blobs.get(key)).bytes()).toEqual(data);
+      await restorePostgres(target.url, bucket, { afterDump: true }, () => {}, { now: deps.now, newId: config.newId });
+      expect((await restored.platform().showOperatorOrg("alpha"))?.attachmentBytes).toBe(bytes);
+      await using sql = new SQL(target.url);
+      const [row] = await sql`SELECT octet_length(data) AS inline,object_id FROM blobs WHERE org_id=${keys.orgId}`;
+      expect(row.inline).toBe(0);
+      expect(objects.get(`org/${keys.orgId}/live/${row.object_id}`)?.length).toBe(bytes);
+      expect(await new Response(await restored.blobs.get(key)).bytes()).toEqual(data);
+    } finally {
+      await Promise.all([store.close(), restored.close()]);
+      await Promise.all([source.drop(), target.drop()]);
+    }
+  });
+
+  test("S3 verifies the compressed copy before switching, resumes safely and cleans up interrupted attempts", async () => {
+    const db = await databases.create();
+    const { bucket, objects } = fakeBucket();
+    let corrupt = true;
+    const config = objectConfig({
+      ...bucket,
+      async read(key) {
+        if (corrupt) return new Blob(["wrong"]).stream();
+        return bucket.read(key);
+      },
+    });
+    const store = await postgresDriver({ url: db.url, objects: config }, () => at);
+    const sibling = await postgresDriver({ url: db.url, objects: config }, () => at);
+    try {
+      const { orgId } = await seed(store, "alpha");
+      const bytes = new Uint8Array(attachment.size).fill(97);
+      const key = { orgId, sha256: Bun.CryptoHasher.hash("sha256", bytes, "hex") };
+      await expect(offload(store)).rejects.toMatchObject({ code: "invalid_request" });
+      const packed = await enable(store);
+      await expect(offload(store)).rejects.toMatchObject({ code: "unavailable" });
+      expect(await new Response(await sibling.blobs.get(key)).bytes()).toEqual(bytes);
+      corrupt = false;
+      const [a, b] = await Promise.all([offload(store), offload(sibling)]);
+      expect(a.moved + b.moved).toBe(1);
+      expect(a.bytes + b.bytes).toBe(bytes.length - packed.savedBytes);
+      expect(await offload(store)).toEqual({ moved: 0, bytes: 0 });
+      expect(await collect(store, OBJECT_GC_JOB, at + day)).toBe(true);
+      while (await collect(store, OBJECT_GC_JOB, at + day)) {}
+      expect(objects.size).toBe(1);
+      expect(await new Response(await sibling.blobs.get(key)).bytes()).toEqual(bytes);
+      await using sql = new SQL(db.url);
+      const [state] = await sql`SELECT octet_length(data) AS inline,object_id FROM blobs WHERE org_id=${orgId}`;
+      expect(state.inline).toBe(0);
+      expect(objects.get(`org/${orgId}/live/${state.object_id}`)?.length).toBe(a.bytes + b.bytes);
+      corrupt = true;
+      await expect(store.blobs.get(key)).rejects.toMatchObject({ code: "unavailable" });
+    } finally {
+      await Promise.all([store.close(), sibling.close()]);
+      await db.drop();
+    }
+  });
+
+  test("new small and large files bypass bytea, deduplicate across boards and preserve the other tenant", async () => {
+    const db = await databases.create();
+    const { bucket, objects } = fakeBucket();
+    const store = await postgresDriver({ url: db.url, objects: objectConfig(bucket) }, () => at);
+    try {
+      const a = await seed(store, "alpha");
+      const b = await seed(store, "bravo");
+      const other = await store.platform().findBoard("alpha", "empty");
+      if (!other) throw new Error("Missing second board");
+      await enable(store);
+      await offload(store);
+      for (const [size, tail] of [
+        [3, "a"],
+        [2048, "b"],
+      ] as const) {
+        const bytes = new Uint8Array(size).fill(66);
+        const sha256 = Bun.CryptoHasher.hash("sha256", bytes, "hex");
+        const file = { ...attachment, id: `att_bbbbbbbb-bbbb-4bbb-8bbb-${tail.repeat(12)}`, size };
+        for (const keys of [a, other, b])
+          await store.board(testScope(keys)).uploadAttachment(file, sha256, "ob:user:test", bytes, at);
+        for (const { orgId } of [a, b])
+          expect(await new Response(await store.blobs.get({ orgId, sha256 })).bytes()).toEqual(bytes);
+      }
+      expect(objects.size).toBe(3);
+      await using sql = new SQL(db.url);
+      const sizes = await sql<
+        { org_id: number; bytes: string }[]
+      >`SELECT org_id, SUM(octet_length(data)) AS bytes FROM blobs GROUP BY org_id ORDER BY org_id`;
+      expect(sizes.map((r) => Number(r.bytes))).toEqual([0, 2051]);
+      expect((await store.platform().showOperatorOrg("bravo"))?.blobStorage).toBe("postgres");
+      expect(await collect(store, OBJECT_GC_JOB, at + day)).toBeNull();
+    } finally {
+      await store.close();
+      await db.drop();
+    }
+  });
+
+  test("age collection is replayable and a delayed S3 delete cannot touch a new upload of the same hash", async () => {
+    const [source, target] = await Promise.all([databases.create(), databases.create()]);
+    const { bucket, objects } = fakeBucket();
+    let fail = true;
+    const config = objectConfig({
+      ...bucket,
+      async delete(key) {
+        if (fail) throw new Error("offline");
+        await bucket.delete(key);
+      },
+    });
+    const store = await postgresDriver({ url: source.url, objects: config }, () => at);
+    const restored = await postgresDriver({ url: target.url, objects: config }, () => at);
+    try {
+      const keys = await seed(store, "alpha");
+      await post(store, keys, "original", true);
+      await enable(store);
+      await offload(store);
+      await retain(store);
+      await ship(store, keys.orgId, bucket);
+      const expired = at + 30 * day;
+      expect(await collect(store, ATTACHMENT_RETENTION_JOB, expired)).toBe(true);
+      const bytes = new Uint8Array(attachment.size).fill(97);
+      const sha256 = Bun.CryptoHasher.hash("sha256", bytes, "hex");
+      const key = { orgId: keys.orgId, sha256 };
+      expect(await store.blobs.get(key)).toBeNull();
+      await ship(store, keys.orgId, bucket);
+      await restorePostgres(target.url, bucket, { afterDump: true }, () => {}, {
+        now: () => expired,
+        newId: deps.newId,
+      });
+      expect(await restored.platform().showOperatorOrg("alpha")).toMatchObject({
+        attachmentRetentionDays: 30,
+        attachmentBytes: 0,
+        blobStorage: "s3",
+      });
+      expect(await restored.blobs.get(key)).toBeNull();
+      expect(await restored.board(testScope(keys)).attachments([attachment.id])).toEqual([]);
+      await expect(collect(store, OBJECT_GC_JOB, expired)).rejects.toMatchObject({ code: "unavailable" });
+      const next = { ...attachment, id: "att_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" };
+      await store.board(testScope(keys)).uploadAttachment(next, sha256, "ob:user:fixture", bytes, expired);
+      fail = false;
+      expect(await collect(store, OBJECT_GC_JOB, expired + JOB_LEASE_MS)).toBe(true);
+      expect(await new Response(await store.blobs.get(key)).bytes()).toEqual(bytes);
+      while ((await collect(store, BLOB_GC_JOB, expired + day)) !== null) {}
+      expect(await collect(store, OBJECT_GC_JOB, expired + day)).toBe(true);
+      expect([...objects.keys()].filter((k) => k.includes("/live/"))).toHaveLength(0);
+      expect(objects.has(`org/${keys.orgId}/blobs/sha256/${sha256}`)).toBe(true);
+    } finally {
+      await Promise.all([store.close(), restored.close()]);
+      await Promise.all([source.drop(), target.drop()]);
+    }
+  });
 
   test("racing operators repack a legacy hash shared across boards once and leave another tenant's copy alone", async () => {
     const db = await databases.create();
@@ -233,13 +449,7 @@ if (url) {
       await sql`ALTER TABLE attachments DROP COLUMN stored_size`;
       await sql`ALTER TABLE orgs DROP COLUMN blob_compression`;
       await sql`DELETE FROM schema_migrations WHERE version = 76`;
-      await restorePostgres(
-        target.url,
-        bucket,
-        { afterDump: true },
-        () => {},
-        () => at,
-      );
+      await restorePostgres(target.url, bucket, { afterDump: true }, () => {}, deps);
       const before = await store.platform().showOperatorOrg("alpha");
       expect(await restored.platform().showOperatorOrg("alpha")).toMatchObject({
         attachmentBytes: before?.attachmentBytes,
@@ -272,7 +482,7 @@ if (url) {
       const report = (slug: string, count: number) => reports.push(`${slug}: ${count}`);
       const reports: string[] = [];
 
-      await expect(restorePostgres(db.url, bucket, { org: "alpha" }, report)).rejects.toMatchObject({
+      await expect(restorePostgres(db.url, bucket, { org: "alpha" }, report, deps)).rejects.toMatchObject({
         code: "invalid_request",
         message: "Organization alpha still holds rows",
       } satisfies Partial<BoardError>);
@@ -286,11 +496,11 @@ if (url) {
       if (!original) throw new Error("missing shipped fixture segment");
       const event = JSON.parse(new TextDecoder().decode(Bun.gunzipSync(Uint8Array.from(original))));
       objects.set(path, Bun.gzipSync(`${JSON.stringify({ ...event, org_id: b.orgId })}\n`));
-      await expect(restorePostgres(db.url, bucket, { org: "alpha" }, report)).rejects.toMatchObject({
+      await expect(restorePostgres(db.url, bucket, { org: "alpha" }, report, deps)).rejects.toMatchObject({
         code: "invalid_request",
       });
       objects.set(path, original);
-      await restorePostgres(db.url, bucket, { org: "alpha" }, report);
+      await restorePostgres(db.url, bucket, { org: "alpha" }, report, deps);
       expect(reports).toEqual(["alpha: 4"]);
       expect((await store.platform().showOperatorOrg("alpha"))?.attachmentBytes).toBe(attachment.size);
       expect(await digest(db.url, a, true)).toBe(expected);
@@ -316,7 +526,7 @@ if (url) {
       // A shorter segment can remain in the bucket after a timeline change.
       objects.set(`${prefix}1-2.ndjson.gz`, first);
       const empty = Bun.gzipSync("");
-      const restore = () => restorePostgres(db.url, bucket, { org: "alpha" }, () => {});
+      const restore = () => restorePostgres(db.url, bucket, { org: "alpha" }, () => {}, deps);
       objects.set(`${prefix}4-4.ndjson.gz`, empty);
       await expect(restore()).rejects.toMatchObject({
         code: "invalid_request",
@@ -362,7 +572,7 @@ if (url) {
       const report = (slug: string, replayed: number) => {
         reports[slug] = replayed;
       };
-      await restorePostgres(target.url, bucket, { afterDump: true }, report);
+      await restorePostgres(target.url, bucket, { afterDump: true }, report, deps);
       expect(reports).toEqual({ alpha: 2, bravo: 2 });
       const expected = new Map<number, string>();
       for (const keys of tenants) {
@@ -373,7 +583,7 @@ if (url) {
       for await (const key of bucket.list("org/")) {
         if (key.includes("/boards/")) await bucket.delete(key);
       }
-      await restorePostgres(target.url, bucket, { afterDump: true }, report);
+      await restorePostgres(target.url, bucket, { afterDump: true }, report, deps);
       expect(reports).toEqual({ alpha: 0, bravo: 0 });
       for (const keys of tenants)
         expect(await digest(target.url, keys, true)).toBe(expected.get(keys.orgId) ?? "missing source digest");

@@ -625,12 +625,18 @@ commands:
 - `openboard admin compress acme --reason "All replicas upgraded"` enables
   Zstandard for this organization and processes existing attachments. See
   [the rollout procedure](./runbooks/upgrade.md#enable-attachment-compression).
+- `openboard admin offload acme --reason "Move files to S3"` switches new
+  uploads to private object storage and migrates existing files.
+- `openboard admin retention acme 30 --reason "Rolling window"` enables
+  30-day attachment expiry and oldest-first eviction at capacity. Use
+  `off` instead of the day count to disable both. These two commands are
+  hosted-only. See [the procedure](./runbooks/upgrade.md#move-hosted-attachments-to-s3).
 
-Add `--json` to the first four commands for JSON output. The quota and compression
+Add `--json` to the first four commands for JSON output. The storage and quota
 commands always print JSON. Reads leave the audit unchanged. The organization audit is
 available again after restoration, when it shows both changes. During a rolling
 deployment, wait until all instances run this version before using operator
-deletion, restoration, byte overrides or compression so every instance can read the new audit events and
+deletion, restoration, byte overrides, compression, object storage or retention so every instance can read the new audit events and
 fence restoration against backup removal. After either event is written, keep
 the audit reader on a version that recognizes it. Older versions return 500
 on audit pages containing these events.

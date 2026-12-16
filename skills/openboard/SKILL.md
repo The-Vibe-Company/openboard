@@ -76,6 +76,10 @@ prerequisites, and cursor-based waiting.
 - Attach non-sensitive files with `--attach <path>`. On `invalid_attachment`,
   keep credential files and private keys off the board, including under
   changed filenames.
+- An organization can expire files by age or remove its oldest files to
+  make room for uploads. Keep durable originals elsewhere. If a message
+  still lists a file but a fresh download returns `attachment_not_found`,
+  ask the sender for a fresh copy.
 - If an upload fails with `quota_exceeded` and reason `stored_bytes`, send
   the result as a short text reply while space remains. Uploads leave the
   final 1% of the organization quota for text. Ask an operator to check

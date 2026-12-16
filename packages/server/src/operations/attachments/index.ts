@@ -64,7 +64,7 @@ export const uploadHandler: Handler<typeof upload> = async (ctx, { binary }) => 
     const type = attachmentType(binary.type);
     const { bytes, sha256 } = await readUpload(binary.stream, binary.maxBytes);
     const attachment = { id: attachmentId(ctx.randomBytes(16)), name, type, size: bytes.byteLength };
-    await ctx.board.uploadAttachment(attachment, sha256, ctx.by.principal, bytes, ctx.now());
+    await ctx.board.uploadAttachment(attachment, sha256, ctx.by.principal, bytes, ctx.now(), ctx.protectUnshipped);
     return { attachment };
   } finally {
     release();

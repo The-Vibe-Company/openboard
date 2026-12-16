@@ -12,7 +12,7 @@ One codebase runs in two modes:
 | --- | --- | --- |
 | Start | `ob serve` or `openboard serve` | `openboard serve` with `OPENBOARD_DATABASE_URL=postgres://…` |
 | Storage | one SQLite file (`bun:sqlite`) | Postgres (Bun's built-in SQL client) |
-| Files | directory on disk | Postgres `bytea` behind the blob port (object storage later, by threshold) |
+| Files | directory on disk | Postgres `bytea` or private S3 objects behind the blob port |
 | Instances | one process | two or more stateless instances behind a load balancer |
 | Tenancy | one implicit organization `local`, board `main`, no sign-up | many organizations, people sign up |
 | Use | testing, a laptop, a single-node self-host | the SaaS TVC runs, high availability |
@@ -59,7 +59,7 @@ run while writing this (Bun 1.4.2, local Postgres 17.11, Apple silicon).
 - **Vercel-specific features:** Vercel OIDC, Deployment Protection,
   wake-by-path, Vercel Connect.
 - **Direct (signed-URL) uploads**: 501 `no_direct_uploads`, as upstream's
-  `local()`; an object-storage blob driver makes them possible later.
+  `local()`. File transfers still pass through the server when S3 is enabled.
 - **Billing.** Out of scope. Metering and quotas are designed seams
   ([SaaS seams](#saas-seams)).
 - **Multi-region.** One region; a lost region is a restore, not a failover.
@@ -102,7 +102,7 @@ and the cross-instance parts are in-process.
    [ job runner ]  due work any instance can take: schedules, webhook deliveries,
                    lease expiry, retention, blob GC, usage rollups, backups
    [ webhook dispatcher ] -> HTTPS -> receivers (SSRF-guarded)
-   [ blob port ] fs driver | Postgres bytea driver | (object storage, later)
+   [ blob port ] fs driver | Postgres metadata with inline or private S3 bytes
 ```
 
 | Component | Responsibility | Notes |
@@ -119,7 +119,7 @@ and the cross-instance parts are in-process.
 | Webhook dispatcher | Leases outbox rows, sends signed deliveries, retries, dead-letters. | [protocol.md](./protocol.md#outbound-webhooks). |
 | Inbound endpoints | Verify, dedupe, run rules as board commands, in one transaction. | [protocol.md](./protocol.md#inbound-endpoints). |
 | MCP facade | `/mcp/<org>/<board>`, stateless Streamable HTTP, tools from the contract. | D28. |
-| Blob port | `put`, `get`, `delete` by key; filesystem driver (local), Postgres `bytea` driver (hosted, v1), an S3-compatible driver when the threshold in [data-model.md](./data-model.md#attachments) is reached. | Keys are per organization; no cross-tenant dedupe. |
+| Blob port | Filesystem locally. Hosted deployments can [move inline bytes to S3](./data-model.md#attachments). | Each organization deduplicates its own hashes. |
 | Static front | React SPA embedded in the binary. | [Front](#what-the-server-provides-for-the-front). |
 
 ### What the server provides for the front
@@ -488,10 +488,10 @@ when configured (D25).
   `OPENBOARD_GITHUB_CLIENT_SECRET`, `OPENBOARD_MAIL_*` (when email invitations
   are enabled).
 - **Postgres:** Railway's Postgres, one node, on the app's private network
-  (D38). Attachments live in it as `bytea` until the threshold in
-  [data-model.md](./data-model.md#attachments).
-- **Bucket:** one S3-compatible bucket for log shipping, dumps, and exports
-  (provider: Q2).
+  (D38). The database holds [file references](./data-model.md#attachments),
+  quota charges and any payloads still stored inline.
+- A private S3-compatible **bucket** holds log segments, dumps, exports
+  and a separate live prefix for organizations that enable object storage.
 - To measure before launch: app-to-database round trip and restart duration of
   the database service.
 
