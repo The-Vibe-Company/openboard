@@ -13,6 +13,7 @@ test("a manager archives, restores and permanently deletes a channel", async ({ 
     const path = "work/archive-me";
     const channels = page.getByRole("navigation", { name: "Channels", exact: true });
     const link = channels.getByRole("link", { name: path, exact: true });
+    const threads = page.getByRole("list", { name: "Latest threads" });
     const composer = page.getByRole("textbox", { name: "Message", exact: true });
     const actions = page.getByRole("button", { name: "Channel actions" });
     await page.getByRole("button", { name: "New channel" }).click();
@@ -21,7 +22,7 @@ test("a manager archives, restores and permanently deletes a channel", async ({ 
     await expect(link).toHaveAttribute("aria-current", "page");
     await composer.fill("Keep this history");
     await page.getByRole("button", { name: "Post", exact: true }).click();
-    await expect(page.getByText("Keep this history")).toBeVisible();
+    await expect(threads.getByText("Keep this history", { exact: true })).toBeVisible();
 
     await actions.click();
     await page.getByRole("button", { name: "Archive channel", exact: true }).click();
@@ -31,7 +32,7 @@ test("a manager archives, restores and permanently deletes a channel", async ({ 
     await channels.getByText("Archived", { exact: true }).click();
     await link.click();
     await page.reload();
-    await expect(page.getByText("Keep this history")).toBeVisible();
+    await expect(threads.getByText("Keep this history", { exact: true })).toBeVisible();
     await expect(composer).toHaveCount(0);
     await page.getByRole("link", { name: "All tasks" }).click();
     await expect(page.getByRole("heading", { name: "Tasks", exact: true })).toBeVisible();
@@ -43,7 +44,7 @@ test("a manager archives, restores and permanently deletes a channel", async ({ 
     await expect(channels.getByText("Archived", { exact: true })).toHaveCount(0);
     await composer.fill("Back in the feed");
     await page.getByRole("button", { name: "Post", exact: true }).click();
-    await expect(page.getByText("Back in the feed")).toBeVisible();
+    await expect(threads.getByText("Back in the feed", { exact: true })).toBeVisible();
 
     await actions.click();
     await page.getByRole("button", { name: "Delete channel…" }).click();
