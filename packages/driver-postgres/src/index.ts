@@ -7,6 +7,7 @@ import type { StatementCounter } from "./counters.ts";
 import { postgresDump } from "./dump.ts";
 import { postgresJobs } from "./jobs.ts";
 import { migrateLocked } from "./migrate.ts";
+import type { ObjectConfig } from "./objects.ts";
 import { connection, openPool, type PoolOptions } from "./pool.ts";
 
 export { type StatementCounter, statementCounter } from "./counters.ts";
@@ -44,7 +45,7 @@ async function currentSchema(db: Db): Promise<boolean> {
  * counts every statement the store sends from then on, migrations excluded (tests and bench only).
  */
 export async function postgresDriver(
-  options: { readonly url: string; readonly pool?: PoolOptions },
+  options: { readonly url: string; readonly pool?: PoolOptions; readonly objects?: ObjectConfig },
   now: () => number = Date.now,
   counter?: StatementCounter,
 ): Promise<Store> {
@@ -58,15 +59,16 @@ export async function postgresDriver(
     );
     const broadcaster = await postgresBroadcaster(sql, db);
     const jobs = postgresJobs(sql, db, now);
+    const blobs = (tx: Db) => postgresBlobs(tx, options.objects, now);
     let closing: Promise<void> | undefined;
     return {
       observeMetrics(observer) {
         metrics = observer;
       },
-      blobs: postgresBlobs(db),
+      blobs: blobs(db),
       jobs,
       dumpIfMissing: postgresDump(options.url),
-      ...createViews(db, postgresText, broadcaster, { now, committed() {} }, postgresBlobs),
+      ...createViews(db, postgresText, broadcaster, { now, committed() {} }, blobs),
       close() {
         closing ??= closePool(sql, jobs, broadcaster);
         return closing;

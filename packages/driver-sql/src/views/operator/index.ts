@@ -1,8 +1,12 @@
+import { BoardError } from "@openboard/contract";
 import type { OrgQuotaOverrides } from "@openboard/core";
 import type { Blobs, OperatorOrgSummary, OperatorReads, OperatorWrites } from "@openboard/ports";
 import type { Db, Dialect, Row } from "../../db.ts";
 import { type Fragment, forUpdate, query, sql } from "../../sql.ts";
+import { compressionThreshold } from "../attachments/codec.ts";
+import { objectStatements } from "../attachments/objects.ts";
 import { repackAttachments, repackStatements } from "../attachments/repack.ts";
+import { setRetention } from "../attachments/retention.ts";
 import { auditStatements } from "../audit.ts";
 import { messageBytes, scheduleBytes } from "../boards.ts";
 import type { JobWrites } from "../jobs/index.ts";
@@ -27,13 +31,13 @@ const storedBytes: Fragment = {
 
 export const operatorPlatform = {
   listOperatorOrgs: sql`SELECT ${summaryColumns}, ${storedBytes} FROM orgs o ORDER BY o.slug`,
-  showOperatorOrg: sql`SELECT ${summaryColumns}, ${storedBytes}, o.blob_compression, o.attachment_bytes, (
+  showOperatorOrg: sql`SELECT ${summaryColumns}, ${storedBytes}, o.blob_compression, o.blob_storage, o.attachment_bytes, o.attachment_retention_days, (
     SELECT CASE WHEN e.type = 'ob.operator.deleted' THEN e.payload END
     FROM org_events e WHERE e.org_id = o.id AND e.at = o.deleted_at
       AND e.type IN ('ob.operator.deleted', 'ob.org.deleted')
     ORDER BY e.id DESC LIMIT 1
   ) AS deletion_payload FROM orgs o WHERE o.slug = ${"slug"}`,
-  lockOperatorOrg: sql`SELECT id, quotas, deleted_at, purged_at FROM orgs WHERE slug = ${"slug"}${forUpdate}`,
+  lockOperatorOrg: sql`SELECT id, quotas, deleted_at, purged_at, blob_compression, blob_storage FROM orgs WHERE slug = ${"slug"}${forUpdate}`,
 };
 
 export const operatorScoped = {
@@ -58,12 +62,7 @@ function summary(row: Row): OperatorOrgSummary {
   };
 }
 
-export function operatorView(
-  db: Db,
-  dialect: Dialect,
-  jobs: JobWrites,
-  blobs: (tx: Db) => Blobs,
-): OperatorReads & OperatorWrites {
+function operatorReads(db: Db, dialect: Dialect): OperatorReads {
   return {
     async listOperatorOrgs() {
       return (await query(db, dialect, operatorPlatform.listOperatorOrgs, {})).map(summary);
@@ -76,8 +75,10 @@ export function operatorView(
       const boards = await query(db, dialect, operatorScoped.operatorBoards, keys);
       return {
         ...summary(org),
+        blobStorage: dialect.name === "sqlite" ? "filesystem" : org.blob_storage === "s3" ? "s3" : "postgres",
         blobCompression: dialect.name === "sqlite" || org.blob_compression === "zstd" ? "zstd" : null,
         attachmentBytes: Number(org.attachment_bytes ?? 0),
+        attachmentRetentionDays: org.attachment_retention_days == null ? null : Number(org.attachment_retention_days),
         overrides: overrides(org.quotas),
         deletionReason:
           typeof org.deletion_payload === "string"
@@ -91,8 +92,22 @@ export function operatorView(
         })),
       };
     },
+  };
+}
+
+export function operatorView(
+  db: Db,
+  dialect: Dialect,
+  jobs: JobWrites,
+  blobs: (tx: Db) => Blobs,
+): OperatorReads & OperatorWrites {
+  return {
+    ...operatorReads(db, dialect),
     async writeOperatorAction(slug, actor, now, action) {
-      let wakePurge: (() => void) | undefined;
+      let wakeJob: (() => void) | undefined;
+      const enqueued: JobWrites["committed"] = (kind, dueAt) => {
+        wakeJob = () => jobs.committed(kind, dueAt);
+      };
       const outcome = await db.transaction(async (tx) => {
         const [org] = await query(tx, dialect, operatorPlatform.lockOperatorOrg, { slug });
         if (!org) return null;
@@ -107,14 +122,26 @@ export function operatorView(
               await query(tx, dialect, repackStatements.enableBlobCompression, { orgId });
               return () => repackAttachments(db, dialect, orgId, blobs);
             },
+            async enableObjectStorage() {
+              const objects = blobs(db).objects;
+              if (!objects) throw new BoardError("invalid_request", "Hosted S3 storage is not configured");
+              const [unpacked] = await query(tx, dialect, repackStatements.nextUnpacked, {
+                orgId,
+                after: "",
+                minimum: compressionThreshold,
+              });
+              if (org.blob_compression !== "zstd" || (unpacked && org.blob_storage !== "s3"))
+                throw new BoardError("invalid_request", "Run admin compress before moving attachments to S3");
+              await query(tx, dialect, objectStatements.enableObjectStorage, { orgId });
+              return () => objects.migrate(orgId);
+            },
             async setQuotas(quotas) {
               await query(tx, dialect, orgStatements.setOrgQuotas, { orgId, quotas: JSON.stringify(quotas) });
             },
             async setDeletedAt(deletedAt) {
-              await setOrgDeletion(tx, dialect, orgId, deletedAt, (kind, dueAt) => {
-                wakePurge = () => jobs.committed(kind, dueAt);
-              });
+              await setOrgDeletion(tx, dialect, orgId, deletedAt, enqueued);
             },
+            setAttachmentRetention: (days) => setRetention(tx, dialect, orgId, days, at, enqueued),
           },
           at,
         );
@@ -129,7 +156,7 @@ export function operatorView(
         });
         return { result };
       });
-      wakePurge?.();
+      wakeJob?.();
       return outcome;
     },
   };

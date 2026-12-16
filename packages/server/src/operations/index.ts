@@ -138,6 +138,7 @@ export interface BoardContext extends RequestLimits {
   readonly debitWrite: () => void;
   readonly board: BoardView;
   readonly blobs: Blobs;
+  readonly protectUnshipped: boolean;
   readonly webhookConfig: Pick<
     ServerConfig,
     "mode" | "secretKey" | "publicUrl" | "webhookTargets" | "webhookCustomSigning"

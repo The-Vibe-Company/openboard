@@ -72,6 +72,32 @@ export async function showOperatorOrg(platform: OperatorReads, slug: string) {
   return { ...org, quotas, ...storageHeadroom(org.storedBytes, quotas.storedBytes) };
 }
 
+export function setOperatorRetention(
+  platform: OperatorWrites,
+  change: OperatorContext & { readonly days: number | null },
+  now: () => number,
+) {
+  const { days } = change;
+  if (days !== null && (!Number.isSafeInteger(days) || days < 1 || days > 36500))
+    throw new BoardError("invalid_request", "retention must be 1 to 36500 days or off");
+  return recordOperatorAction(platform, change, now, async (org, reason) => {
+    if (org.deletedAt !== null || org.purgedAt !== null) throw new BoardError("not_found", "organization not found");
+    await org.setAttachmentRetention(days);
+    return { result: days, event: { type: "ob.operator.retention_changed", payload: { reason, days } } };
+  });
+}
+
+export async function offloadOperatorAttachments(platform: OperatorWrites, change: OperatorContext, now: () => number) {
+  const migrate = await recordOperatorAction(platform, change, now, async (org, reason) => {
+    if (org.deletedAt !== null || org.purgedAt !== null) throw new BoardError("not_found", "organization not found");
+    return {
+      result: await org.enableObjectStorage(),
+      event: { type: "ob.operator.object_storage_enabled", payload: { reason } },
+    };
+  });
+  return migrate();
+}
+
 export async function compressOperatorAttachments(
   platform: OperatorWrites,
   change: OperatorContext,

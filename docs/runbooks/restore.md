@@ -33,6 +33,21 @@ bucket and copy the source `org/1/blobs/sha256/` and `org/1/attachments/`
 objects to it so the next snapshot can reference shipped attachments. Keep the
 source bucket available for further recovery.
 
+## Hosted attachment recovery
+
+Keep the private bucket and a current S3-capable binary for any database
+that has used `admin offload`. A database dump can hold references to live
+objects. A separate recovery drill needs an isolated copy of the bucket
+because the restored job queue can delete superseded live generations.
+
+For organizations using S3, replay verifies the backup content, applies
+recorded expiry decisions and then recreates surviving objects. If transfer
+fails after replay has committed, keep traffic stopped and resume with
+`openboard admin offload acme --reason "Finish recovery"`. Compare the
+stored byte count with the recovery point and verify downloads before
+restarting service. Recovery requires the raw backup objects and mappings
+under the organization's prefix even for older messages.
+
 ## Lost hosted organization
 
 1. Stop all hosted OpenBoard replicas and retain the organization slug and

@@ -76,7 +76,7 @@ Workspaces are `packages/*`, `apps/*`, `tools/*`, `examples/*`. Everything under
 | `packages/ports` | Interfaces for everything mode-specific (`Store` and its scoped views, `Broadcaster`, `Jobs`, `Blobs`, and the SaaS seams `Quotas`, `RateLimits`, `Meter`), plus the shared suites every driver must pass. | `src/index.ts` (types only), `testkit/index.ts` (`runStoreSuite(driver)`, `runBroadcasterSuite`, `runJobsSuite`, `runBlobsSuite`) | Lets the server depend on behaviour, not on a database; one suite defines "correct" for both drivers. No SQL, no I/O. |
 | `packages/driver-sql` | The one shared SQL module (D32): the scoped views written once with a tagged template over an engine-neutral `Db` interface, the statement registry, and the migrations in Postgres syntax. | `src/index.ts`: `createViews(db, dialect)`, `Dialect` type, `statements`, `migrations` | One implementation of every query for both engines, without letting SQL leak out of the driver layer; importable only by the two drivers. |
 | `packages/driver-sqlite` | Local mode: the SQLite dialect (placeholders, `BEGIN IMMEDIATE` plus a process mutex as the board lock, DDL rendering), in-process fan-out and jobs, blobs on the filesystem. | `src/index.ts`: `sqliteDriver({ dir } \| { memory: true })` | Isolates `bun:sqlite`. |
-| `packages/driver-postgres` | Hosted mode: the Postgres dialect (Bun's built-in `SQL` client, the `boards` row lock, `pg_notify`), `LISTEN` wake-ups with catch-up by cursor, `SKIP LOCKED` jobs, blobs as `bytea`, the timeline guard (D37). | `src/index.ts`: `postgresDriver({ url, instanceId })` | Isolates the Postgres client; the only code that knows there are several instances. |
+| `packages/driver-postgres` | Hosted mode: the Postgres dialect (Bun's built-in `SQL` client, the `boards` row lock, `pg_notify`), `LISTEN` wake-ups with catch-up by cursor, `SKIP LOCKED` jobs, blobs as `bytea` or private S3 objects, the timeline guard (D37). | `src/index.ts`: `postgresDriver({ url, instanceId })` | Isolates the Postgres client; the only code that knows there are several instances. |
 | `packages/server` | The HTTP edge: router generated from the contract, scope resolution, auth verifier chain, accounts and organizations, connections, SSE and long-poll, job handlers, webhook signing, MCP facade, SPA serving. | `src/index.ts`: `createApp(config, ports, deps)` -> `{ fetch, drain, close }` | All request behaviour, written once against ports; it never imports a driver, so it cannot depend on one mode. |
 | `packages/sdk` | Typed HTTP client for every contract operation, plus the live tail (SSE with long-poll fallback and cursor resume). | `src/index.ts` (`createClient`, `BoardError`, types), `src/live.ts` (`tail`) | Published; small and runtime-agnostic (Bun, Node 22, browser). |
 | `packages/cli` | `ob`'s client commands: derived from contract metadata, plus hand-written `connect`, `login`, `tail`, `whoami`, `org`. | `src/main.ts` (`runCli(argv, env)`), `src/output.ts` | Published to npm as a Node-compatible client; agents use it with `npx` and never download server code. |
@@ -134,7 +134,7 @@ packages/driver-postgres/src/
   timeline.ts              D37 timeline guard
   broadcaster.ts           pg_notify in the write as a wake-up, LISTEN per instance, read by cursor, 2 s safety poll
   jobs.ts                  FOR UPDATE SKIP LOCKED, any instance
-  blobs.ts                 bytea table, at most 4 MB per file (D39)
+  blobs.ts, objects.ts     inline bytes or private S3 objects, up to 4 MiB per file (D39)
   counters.ts              statement and round-trip counter
 
 packages/server/src/
@@ -378,7 +378,7 @@ Every expected failure is a `BoardError` from `packages/contract/src/errors.ts`.
 | Variable | Meaning |
 |---|---|
 | `OPENBOARD_DATABASE_URL` | set: hosted mode on Postgres (`postgres://…`), with organizations and sign-up; unset: local mode on SQLite, with the implicit organization `local` and board `main` |
-| `OPENBOARD_BACKUP_S3_ENDPOINT`, `_BUCKET`, `_REGION`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY` | Log and attachment shipping to a private S3-compatible bucket in both modes. Local mode also streams retained SQLite snapshots to UTC-named keys and retries failed uploads while the local copies remain available. Set all five (using the `OPENBOARD_BACKUP_S3_` prefix) or none. The secret access key can also come from `OPENBOARD_BACKUP_S3_SECRET_ACCESS_KEY_FILE`. |
+| `OPENBOARD_BACKUP_S3_ENDPOINT`, `_BUCKET`, `_REGION`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY` | Log and attachment shipping to a private S3-compatible bucket in both modes. Hosted operators can also enable live storage with `admin offload`. Local mode also streams retained SQLite snapshots to UTC-named keys and retries failed uploads while the local copies remain available. Set all five (using the `OPENBOARD_BACKUP_S3_` prefix) or none. The secret access key can also come from `OPENBOARD_BACKUP_S3_SECRET_ACCESS_KEY_FILE`. |
 | `OPENBOARD_HOST` | Listener hostname or IP address (default `127.0.0.1` in local mode, `0.0.0.0` in hosted mode) |
 | `OPENBOARD_DATA_DIR` | SQLite mode: database, blobs, backups (default `./.openboard`) |
 | `OPENBOARD_SIGNUP` | `open`, `invite` or `closed` (docs/auth.md); local mode defaults to `closed`, no sign-up unless set (D48) |

@@ -58967,6 +58967,147 @@
                                 "type": "string"
                               },
                               "type": {
+                                "const": "ob.operator.object_storage_enabled",
+                                "type": "string"
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              },
+                              "actor": {
+                                "type": "string"
+                              },
+                              "payload": {
+                                "type": "object",
+                                "required": [
+                                  "reason"
+                                ],
+                                "properties": {
+                                  "reason": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "required": [
+                              "cursor",
+                              "type",
+                              "createdAt",
+                              "actor",
+                              "payload"
+                            ],
+                            "properties": {
+                              "cursor": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "const": "ob.operator.retention_changed",
+                                "type": "string"
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              },
+                              "actor": {
+                                "type": "string"
+                              },
+                              "payload": {
+                                "type": "object",
+                                "required": [
+                                  "days",
+                                  "reason"
+                                ],
+                                "properties": {
+                                  "days": {
+                                    "anyOf": [
+                                      {
+                                        "minimum": 1,
+                                        "type": "integer"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "reason": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "required": [
+                              "cursor",
+                              "type",
+                              "createdAt",
+                              "actor",
+                              "payload"
+                            ],
+                            "properties": {
+                              "cursor": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "const": "ob.attachments.expired",
+                                "type": "string"
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              },
+                              "actor": {
+                                "type": "string"
+                              },
+                              "payload": {
+                                "type": "object",
+                                "required": [
+                                  "cause",
+                                  "count",
+                                  "bytes"
+                                ],
+                                "properties": {
+                                  "cause": {
+                                    "anyOf": [
+                                      {
+                                        "const": "age",
+                                        "type": "string"
+                                      },
+                                      {
+                                        "const": "quota",
+                                        "type": "string"
+                                      }
+                                    ]
+                                  },
+                                  "count": {
+                                    "minimum": 1,
+                                    "type": "integer"
+                                  },
+                                  "bytes": {
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "required": [
+                              "cursor",
+                              "type",
+                              "createdAt",
+                              "actor",
+                              "payload"
+                            ],
+                            "properties": {
+                              "cursor": {
+                                "type": "string"
+                              },
+                              "type": {
                                 "const": "ob.operator.deleted",
                                 "type": "string"
                               },

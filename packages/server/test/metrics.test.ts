@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { CreatedConnection, createWebhook, OutputOf } from "@openboard/contract";
-import type { Jobs } from "@openboard/ports";
+import { ATTACHMENT_RETENTION_JOB, BLOB_GC_JOB, type Jobs, OBJECT_GC_JOB } from "@openboard/ports";
 import { testScope } from "@openboard/ports/testkit";
 import { hashToken } from "../src/auth/secrets.ts";
 import { BOARD_URL, call, makeApp, NOW, OWNER, PUBLIC_URL } from "./support/app.ts";
@@ -100,6 +100,27 @@ test("metrics use route templates and show actual lock, stream and due queue act
     );
   } finally {
     await cluster.close();
+  }
+});
+
+test("operator metrics include the backlog and delay for each attachment cleanup queue", async () => {
+  const store = openStore(() => NOW);
+  const app = makeApp({ store, ...metricsConfig });
+  try {
+    const keys = await store.platform().findBoard("local", "main");
+    if (!keys) throw new Error("Missing local board");
+    const kinds = [BLOB_GC_JOB, OBJECT_GC_JOB, ATTACHMENT_RETENTION_JOB];
+    await store.board(testScope(keys)).write(async (writer) => {
+      for (const kind of kinds) await writer.enqueue(kind, NOW - 3000, {});
+    });
+    const metrics = await (await scrape(app, bearer(operator))).text();
+    for (const kind of kinds) {
+      const labels = `instance="operator-test",kind="${kind}"`;
+      expect(metrics).toContain(`openboard_jobs_due{${labels}} 1\n`);
+      expect(metrics).toContain(`openboard_jobs_oldest_due_seconds{${labels}} 3\n`);
+    }
+  } finally {
+    await app.close();
   }
 });
 

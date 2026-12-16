@@ -11,6 +11,8 @@ export interface OperatorOrgSummary {
 }
 
 export interface OperatorOrgDetails extends OperatorOrgSummary {
+  readonly blobStorage: "s3" | "postgres" | "filesystem";
+  readonly attachmentRetentionDays: number | null;
   readonly blobCompression: "zstd" | null;
   readonly attachmentBytes: number;
   readonly overrides: OrgQuotaOverrides;
@@ -28,9 +30,11 @@ export interface OperatorOrgWrite {
   readonly deletedAt: number | null;
   readonly purgedAt: number | null;
   setDeletedAt(at: number | null): Promise<void>;
+  setAttachmentRetention(days: number | null): Promise<void>;
   readonly quotas: OrgQuotaOverrides;
   /** Return the scoped backfill to run only after activation and audit commit. */
   enableBlobCompression(): Promise<() => Promise<{ compressed: number; savedBytes: number }>>;
+  enableObjectStorage(): Promise<() => Promise<{ moved: number; bytes: number }>>;
   setQuotas(overrides: OrgQuotaOverrides): Promise<void>;
 }
 

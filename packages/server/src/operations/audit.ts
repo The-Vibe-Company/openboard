@@ -112,6 +112,9 @@ function auditEntry(event: AuditRecord): AuditEvent {
 const ORG_PAYLOAD: { readonly [Type in OrgAuditEvent["type"]]: readonly string[] } = {
   "ob.operator.quota_changed": ["quota", "previousLimit", "limit", "reason"],
   "ob.operator.compression_enabled": ["reason"],
+  "ob.operator.object_storage_enabled": ["reason"],
+  "ob.operator.retention_changed": ["days", "reason"],
+  "ob.attachments.expired": ["count", "bytes", "cause"],
   "ob.operator.deleted": ["reason"],
   "ob.operator.undeleted": ["reason"],
   "ob.org.created": ["org", "owner"],

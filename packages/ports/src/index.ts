@@ -1,14 +1,23 @@
 export type { IdentityRecord, PersonRecord, SessionRecord, SignedInPerson, SignInRecord } from "./account-records.ts";
-export type { AttachmentReads, AttachmentRecord, AttachmentWrites, BlobKey, Blobs } from "./attachments/blobs.ts";
+export type {
+  AttachmentReads,
+  AttachmentRecord,
+  AttachmentWrites,
+  BlobKey,
+  Blobs,
+  StagedObject,
+} from "./attachments/blobs.ts";
 export type { Broadcaster, CommittedEvents, CommittedPage } from "./broadcaster.ts";
 export type { BackupAttachment, BackupBoard, BackupMembership, Bucket, LogSegment } from "./bucket.ts";
 export type { BoardGrantReads, BoardGrantWriter, PersonGrant } from "./grants.ts";
 export * from "./inbound/index.ts";
 export type { BoardJobWriter, Job, JobClaim, JobLease, JobPayload, JobSchedule, Jobs } from "./jobs.ts";
 export {
+  ATTACHMENT_RETENTION_JOB,
   BACKFILL_BOARD_ORG_JOB,
   BLOB_GC_JOB,
   JOB_LEASE_MS,
+  OBJECT_GC_JOB,
   PURGE_ORG_JOB,
   SCHEDULE_SEND_JOB,
   TASK_EXPIRY_JOB,

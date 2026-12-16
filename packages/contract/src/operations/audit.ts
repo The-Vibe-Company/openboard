@@ -120,6 +120,16 @@ export const OrgAuditEvent = Type.Union([
     reason: Type.String({ minLength: 1 }),
   }),
   orgEntry("ob.operator.compression_enabled", { reason: Type.String({ minLength: 1 }) }),
+  orgEntry("ob.operator.object_storage_enabled", { reason: Type.String({ minLength: 1 }) }),
+  orgEntry("ob.operator.retention_changed", {
+    days: Type.Union([Type.Integer({ minimum: 1 }), Type.Null()]),
+    reason: Type.String({ minLength: 1 }),
+  }),
+  orgEntry("ob.attachments.expired", {
+    cause: Type.Union([Type.Literal("age"), Type.Literal("quota")]),
+    count: Type.Integer({ minimum: 1 }),
+    bytes: Type.Integer({ minimum: 0 }),
+  }),
   orgEntry("ob.operator.deleted", { reason: Type.String({ minLength: 1 }) }),
   orgEntry("ob.operator.undeleted", { reason: Type.String({ minLength: 1 }) }),
   orgEntry("ob.org.created", { org: Named, owner: Type.String() }),

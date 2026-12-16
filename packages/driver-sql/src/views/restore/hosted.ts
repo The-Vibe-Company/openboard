@@ -3,14 +3,16 @@ import type { BackupBoard, BackupMembership } from "@openboard/ports";
 import { type Db, postgresText } from "../../db.ts";
 import { PROJECTION_VERSION } from "../../projection-version.ts";
 import { forUpdate, query, sql } from "../../sql.ts";
+import { objectStatements } from "../attachments/objects.ts";
 import { repackStatements } from "../attachments/repack.ts";
+import { removeRetained, setRetention } from "../attachments/retention.ts";
 import { shippingStatements } from "../jobs/shipping.ts";
 import { setOrgDeletion } from "../operator/org-deletion.ts";
 import { orgStatements } from "../orgs.ts";
 
 export const restorePlatform = {
   restoreOrgBySlug: sql`SELECT id FROM orgs WHERE slug = ${"slug"}`,
-  restoreOrgById: sql`SELECT id, slug, purged_at, deleted_at, blob_compression FROM orgs WHERE id = ${"orgId"}${forUpdate}`,
+  restoreOrgById: sql`SELECT id, slug, purged_at, deleted_at, blob_compression, blob_storage FROM orgs WHERE id = ${"orgId"}${forUpdate}`,
   restoreInsertOrg: sql`INSERT INTO orgs (id, slug, name, created_by, created_at) OVERRIDING SYSTEM VALUE
     VALUES (${"orgId"}, ${"slug"}, ${"name"}, ${"userId"}, ${"at"})`,
   restorePerson: sql`SELECT id FROM users WHERE public_id = ${"personId"}`,
@@ -22,6 +24,8 @@ export const restorePlatform = {
 };
 
 export const hostedRestoreStatements = {
+  restoreBackupPointer: sql`INSERT INTO blobs (org_id, sha256, size, data, at, from_backup)
+    VALUES (${"orgId"}, ${"sha256"}, ${"size"}, ${"empty"}, ${"at"}, 1) ON CONFLICT (org_id, sha256) DO NOTHING`,
   resetAttachmentBytes: sql`UPDATE orgs SET attachment_bytes = NULL FROM boards b
     WHERE b.org_id = ${"orgId"} AND orgs.id = b.org_id`,
   restoreQuota: sql`UPDATE orgs SET quotas = (COALESCE(NULLIF(orgs.quotas::jsonb, 'null'::jsonb), '{}'::jsonb) ||
@@ -96,6 +100,27 @@ export async function restoreOrgEvents(tx: Db, orgId: number, events: readonly R
   for (const { id, type, at, actor, payload } of events) {
     await run(tx, orgStatements.insertOrgEvent, { orgId, id, type, at, actor, payload: JSON.stringify(payload) });
     if (type === "ob.operator.compression_enabled") await run(tx, repackStatements.enableBlobCompression, { orgId });
+    if (type === "ob.operator.object_storage_enabled") await run(tx, objectStatements.enableObjectStorage, { orgId });
+    if (type === "ob.operator.retention_changed") {
+      const { days } = payload;
+      if (days !== null && (typeof days !== "number" || !Number.isSafeInteger(days) || days < 1 || days > 36500))
+        throw new BoardError("invalid_request", `Invalid retention in organization event ${id}`);
+      await setRetention(tx, postgresText, orgId, days, at, () => {});
+    }
+    if (type === "ob.attachments.expired") {
+      const { targets, count } = payload;
+      if (
+        !Array.isArray(targets) ||
+        targets.length !== count ||
+        !targets.length ||
+        !targets.every(
+          (item) =>
+            Array.isArray(item) && item.length === 2 && Number.isSafeInteger(item[0]) && typeof item[1] === "string",
+        )
+      )
+        throw new BoardError("invalid_request", `Invalid attachment removal in organization event ${id}`);
+      await removeRetained(tx, postgresText, orgId, targets, at);
+    }
     if (type === "ob.operator.quota_changed") {
       const { quota, limit } = payload;
       if (

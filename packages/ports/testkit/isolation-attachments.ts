@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import { BLOB_GC_JOB, type Store } from "@openboard/ports";
+import { BLOB_GC_JOB, OBJECT_GC_JOB, type Store } from "@openboard/ports";
 import { at, type StoreTenant } from "./isolation-seed.ts";
 
 const attachment = {
@@ -14,6 +14,14 @@ async function putAttachment(tenant: StoreTenant) {
 }
 
 export const attachmentBoardCases = {
+  collectObject: async (a: StoreTenant, b: StoreTenant, store: Store) => {
+    const lease = { instanceId: "isolation", claimedAt: at };
+    await b.board.write((writer) => writer.enqueue(OBJECT_GC_JOB, at, { object: b.marker }));
+    const { job } = await store.jobs.claim([OBJECT_GC_JOB], lease);
+    if (!job) throw new Error("Missing object cleanup job");
+    expect(await a.board.collectObject(job.id, lease)).toBe(false);
+    expect(await b.board.write((writer) => writer.readJob(job.id, lease, at))).toEqual({ object: b.marker });
+  },
   attachments: async (a: StoreTenant, b: StoreTenant) => {
     await putAttachment(b);
     expect(await b.board.attachments([attachment.id])).toHaveLength(1);
