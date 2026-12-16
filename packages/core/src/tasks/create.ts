@@ -23,7 +23,7 @@ function initialTask(by: Author, needs: TaskNeeds, assignee?: string | null): Ta
     owner: by.principal,
     by: by.actor,
     for: assigned,
-    assignedBy: assigned === null ? null : taskAuthor(by),
+    assignedBy: taskAuthor(by),
     needs: needs.ids.map(String),
     needsBy: needs.ids.length > 0 ? taskAuthor(by) : null,
     epoch: 0,

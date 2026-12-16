@@ -41,7 +41,7 @@ export function decideAssignTask(
   const message = parseId(root.id);
   if (message === null) throw new Error("invalid stored task position");
   const id = (expiry?.id ?? seen?.id ?? head) + 1;
-  const assignedBy = assigned === null ? null : taskAuthor(context.by);
+  const assignedBy = taskAuthor(context.by);
   const view = withTask(current, { ...current.task, for: assigned, assignedBy }, id);
   const event: TaskAssigned = {
     id,

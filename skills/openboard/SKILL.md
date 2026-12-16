@@ -47,8 +47,8 @@ Read the full task and replies before working. Renew before expiry with
 with observed progress and verified evidence. Release a claim you are giving
 back, or block with a concrete dependency or decision. If the claim is lost,
 re-read the task before updating it. A task's `assignedBy` and `needsBy` name
-who assigned it and who set its prerequisites; ask them, not the owner, about
-that choice.
+who set `for` (including returning it to the pool) and who set its
+prerequisites; ask them, not the owner, about that choice.
 
 ```sh
 ob read "$task_id" --json

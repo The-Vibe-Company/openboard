@@ -22,8 +22,8 @@ const create = (input: { for?: string | null } = {}, needs?: { ids: number[]; wa
   decideCreateTask({ head }, { channel: "dev", text: "work", ...input }, { by: lead, now, needs }).task;
 
 describe("task creation records who assigned it and who set its needs", () => {
-  test("a plain task has neither", () => {
-    expect(create().task).toMatchObject({ for: null, assignedBy: null, needs: [], needsBy: null });
+  test("a plain task records its maker as assignedBy and has no needsBy", () => {
+    expect(create().task).toMatchObject({ for: null, assignedBy: LEAD, needs: [], needsBy: null });
   });
 
   test("for and needs record the writer as a clean author", () => {
@@ -33,20 +33,22 @@ describe("task creation records who assigned it and who set its needs", () => {
     expect(task.needsBy).toEqual(LEAD);
   });
 
-  test("a task whose needs are all complete turns ready and keeps needsBy", () => {
+  test("a task whose needs are all complete turns ready and keeps assignedBy and needsBy", () => {
     const { events, task } = decideCreateTask(
       { head: 5 },
       { channel: "dev", text: "work" },
       { by: lead, now, needs: { ids: [1], waitingOn: 0 } },
     );
     expect(events.map(({ type }) => type)).toEqual(["message.posted", "task.created", "task.ready"]);
-    expect(task.task).toMatchObject({ state: "ready", needsBy: LEAD, assignedBy: null });
+    expect(task.task).toMatchObject({ state: "ready", needsBy: LEAD, assignedBy: LEAD });
   });
 
   test("making a thread a task records the same fields", () => {
     const root = { ...create(), task: undefined } as unknown as Message;
-    const made = decideMakeTask({ head: 3, target: root }, root.id, { by: lead, now, for: "lead+worker" }).task;
-    expect(made.task).toMatchObject({ assignedBy: LEAD, needsBy: null });
+    const assigned = decideMakeTask({ head: 3, target: root }, root.id, { by: lead, now, for: "lead+worker" }).task;
+    expect(assigned.task).toMatchObject({ for: "lead+worker", assignedBy: LEAD, needsBy: null });
+    const pooled = decideMakeTask({ head: 3, target: root }, root.id, { by: lead, now }).task;
+    expect(pooled.task).toMatchObject({ for: null, assignedBy: LEAD, needsBy: null });
   });
 
   test("each batch entry records its own for and needs", () => {
@@ -64,7 +66,7 @@ describe("task creation records who assigned it and who set its needs", () => {
     );
     expect(tasks.map(({ task }) => [task.assignedBy, task.needsBy])).toEqual([
       [LEAD, null],
-      [null, LEAD],
+      [LEAD, LEAD],
     ]);
   });
 });
@@ -73,21 +75,31 @@ describe("assignment", () => {
   const assign = (target: Message, input: string | null, by: Author = lead) =>
     decideAssignTask({ head: target.version, target }, { id: target.id, for: input }, { by, now }, ["manage"]);
 
-  test("a second actor reassigning becomes assignedBy, and unassigning clears it", () => {
+  test("reassigning or returning a task to the pool sets assignedBy to the writer", () => {
     const first = assign(create(), "lead+worker").task;
     expect(first.task.assignedBy).toEqual(LEAD);
     const second = assign(first, "lead+other", admin).task;
     expect(second.task).toMatchObject({ for: "lead+other", assignedBy: admin });
-    const pooled = assign(second, null, admin);
+    const pooled = assign(second, null, lead);
     expect(pooled.events.map(({ type }) => type)).toEqual(["task.assigned"]);
-    expect(pooled.task.task).toMatchObject({ for: null, assignedBy: null });
+    expect(pooled.task.task).toMatchObject({ for: null, assignedBy: LEAD });
   });
 
-  test("reassigning to the same actor writes nothing and keeps assignedBy", () => {
-    const first = assign(create(), "lead+worker").task;
+  test("reassigning to the same actor or unassigning an open task writes nothing and keeps assignedBy", () => {
+    const open = create();
+    const stillOpen = assign(open, null, admin);
+    expect(stillOpen.events).toEqual([]);
+    expect(stillOpen.task.task.assignedBy).toEqual(LEAD);
+
+    const first = assign(open, "lead+worker").task;
     const again = assign(first, "lead+worker", admin);
     expect(again.events).toEqual([]);
     expect(again.task.task.assignedBy).toEqual(LEAD);
+
+    const returned = assign(first, null, admin).task;
+    const returnedAgain = assign(returned, null, lead);
+    expect(returnedAgain.events).toEqual([]);
+    expect(returnedAgain.task.task.assignedBy).toEqual(admin);
   });
 });
 
@@ -140,7 +152,7 @@ test("completing a prerequisite readies a dependant that keeps needsBy and assig
   const ready = settled.events.at(-1);
   if (ready?.type !== "task.ready") throw new Error("expected task.ready");
   expect(ready.payload.view.task).toMatchObject({ state: "ready", needsBy: LEAD, assignedBy: LEAD });
-  expect(settled.task.task).toMatchObject({ state: "completed", assignedBy: null, needsBy: null });
+  expect(settled.task.task).toMatchObject({ state: "completed", assignedBy: LEAD, needsBy: null });
 });
 
 test("claiming, expiring and completing a task keep needsBy and assignedBy", () => {
@@ -160,18 +172,21 @@ test("claiming, expiring and completing a task keep needsBy and assignedBy", () 
   expect(settled.task.task).toMatchObject({ state: "completed", ...kept });
 });
 
-test("a view an older replica wrote without clearing them reads them as null", () => {
+test("a stored view keeps assignedBy when unassigned, and clears stale needsBy when needs are empty", () => {
   const assigned = create({ for: "lead+worker" }, { ids: [1], waitingOn: 1 }, 5);
   const stale = { ...assigned, task: { ...assigned.task, for: null, needs: [] } };
-  expect(storedMessage(stale).task).toMatchObject({ assignedBy: null, needsBy: null });
+  expect(storedMessage(stale).task).toMatchObject({ for: null, assignedBy: LEAD, needsBy: null });
   expect(storedMessage(assigned)).toBe(assigned);
 });
 
 test("a task view stored without assignedBy and needsBy reads them as null", () => {
-  const { assignedBy: _a, needsBy: _n, ...legacy } = create({ for: "lead+worker" }).task;
-  const stored = { ...create(), task: legacy } as unknown as Message;
-  expect(storedMessage(stored).task).toMatchObject({ for: "lead+worker", assignedBy: null, needsBy: null });
-  expect(effectiveTask(stored, now).task).toMatchObject({ assignedBy: null, needsBy: null });
-  const plain = { ...stored, task: undefined } as unknown as Message;
+  for (const input of [{ for: "lead+worker" }, {}]) {
+    const base = create(input);
+    const { assignedBy: _a, needsBy: _n, ...legacy } = base.task;
+    const stored = { ...base, task: legacy } as unknown as Message;
+    expect(storedMessage(stored).task).toMatchObject({ for: input.for ?? null, assignedBy: null, needsBy: null });
+    expect(effectiveTask(stored, now).task).toMatchObject({ assignedBy: null, needsBy: null });
+  }
+  const plain = { ...create(), task: undefined } as unknown as Message;
   expect(storedMessage(plain)).toBe(plain);
 });

@@ -20,7 +20,7 @@ async function send(app: App, path: string, body?: object, profile?: string) {
   }
   const response = await app.fetch(new Request(`${BOARD_URL}${path}`, init));
   expect(response.status).toBeLessThan(300);
-  return (await response.json()) as { task: { id: string; task: Task } } & OutputOf<typeof claimTask>;
+  return (await response.json()) as { task: { id: string; version: number; task: Task } } & OutputOf<typeof claimTask>;
 }
 
 const fields = ({ task }: { task: { task: Task } }) => ({
@@ -32,7 +32,7 @@ test("creation records who assigned a task and who set its needs, for single and
   const app = makeApp();
   try {
     const plain = await send(app, "/tasks", { channel: "dev", text: "plain" });
-    expect(fields(plain)).toEqual({ assignedBy: null, needsBy: null });
+    expect(fields(plain)).toEqual({ assignedBy: owner, needsBy: null });
     const both = await send(
       app,
       "/tasks",
@@ -49,7 +49,7 @@ test("creation records who assigned a task and who set its needs, for single and
     }).then((response) => response.json())) as OutputOf<typeof createTask> & { tasks: { task: Task }[] };
     expect(batch.tasks.map(({ task }) => [task.assignedBy, task.needsBy])).toEqual([
       [owner, null],
-      [null, owner],
+      [owner, owner],
     ]);
   } finally {
     await app.close();
@@ -109,18 +109,24 @@ test("assignment and needs changes track their last writer and every other trans
   }
 });
 
-test("unassigning and clearing needs set the fields back to null", async () => {
+test("returning a task to the pool records who returned it, no-op unassign keeps it, and clearing needs resets needsBy", async () => {
   const app = makeApp();
   try {
     const need = await send(app, "/tasks", { channel: "dev", text: "need" });
     const task = await send(app, "/tasks", { channel: "dev", text: "work", for: worker, needs: [need.task.id] });
     const path = `/tasks/${task.task.id}`;
-    expect(fields(await send(app, `${path}/assign`, { for: null }, "Lead"))).toEqual({
-      assignedBy: null,
-      needsBy: owner,
-    });
+    const returned = await send(app, `${path}/assign`, { for: null }, "Lead");
+    expect(returned.task.task).toMatchObject({ for: null, assignedBy: lead, needsBy: owner });
+
+    const thread = (await send(app, `/messages/${task.task.id}`)) as unknown as { message: { task: Task } };
+    expect(thread.message.task).toMatchObject({ for: null, assignedBy: lead, needsBy: owner });
+
+    const noop = await send(app, `${path}/assign`, { for: null });
+    expect(noop.task.version).toBe(returned.task.version);
+    expect(noop.task.task).toMatchObject({ for: null, assignedBy: lead, needsBy: owner });
+
     const cleared = await send(app, `${path}/needs`, { needs: [] }, "Lead");
-    expect(cleared.task.task).toMatchObject({ state: "ready", for: null, assignedBy: null, needs: [], needsBy: null });
+    expect(cleared.task.task).toMatchObject({ state: "ready", for: null, assignedBy: lead, needs: [], needsBy: null });
   } finally {
     await app.close();
   }

@@ -147,7 +147,7 @@ function taskEvents(
     owner: principal,
     by: actor,
     for: null,
-    assignedBy: null,
+    assignedBy: by,
     needs: [],
     needsBy: null,
     epoch: 0,
