@@ -1,4 +1,5 @@
 import { type CSSProperties, useEffect, useRef, useState } from "react";
+import { BlockStringValue } from "./BlockStringValue.tsx";
 import { schemaObject } from "./BlockViewSchema.tsx";
 import * as jv from "./json-value.ts";
 
@@ -52,6 +53,8 @@ function CollapsibleToken({ value, label }: { value: string; label: string }) {
 }
 
 export function PrimitiveValue({ value, schema, label }: { value: unknown; schema?: Schema; label: string }) {
+  if (typeof value === "string" && jv.isFramedString(value))
+    return <BlockStringValue value={value} label={label} copy={<ValueCopyButton label={label} value={value} />} />;
   const href = typeof value === "string" ? jv.safeHref(value, schema) : undefined;
   if (typeof value === "string" && !href && jv.isCollapsibleToken(value))
     return <CollapsibleToken value={value} label={label} />;

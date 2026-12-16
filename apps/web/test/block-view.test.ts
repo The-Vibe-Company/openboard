@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { BlockJsonTree, PrimitiveValue } from "../src/components/BlockJsonTree.tsx";
+import { BlockStringValue } from "../src/components/BlockStringValue.tsx";
 import { BlockFields } from "../src/components/BlockView.tsx";
 import * as jv from "../src/components/json-value.ts";
 
@@ -62,4 +63,59 @@ test("BlockFields orders schema keys, collapses leaf gutter, and renders safe pr
   expect(leaf(0)).toMatchObject({ type: "span", props: { className: "block-val block-mono block-val-number" } });
   expect(leaf(null)).toMatchObject({ type: "span", props: { children: "null" } });
   expect(PrimitiveValue({ value: "a".repeat(40), label: "sha" })).toMatchObject({ props: { value: "a".repeat(40) } });
+  expect(PrimitiveValue({ value: "https://example.com/\n# Title", label: "notes" })).toMatchObject({
+    type: BlockStringValue,
+    props: { value: "https://example.com/\n# Title", label: "notes" },
+  });
+});
+
+test("looksLikeMarkdown detects multiline Markdown in bounded time and rejects non-Markdown inputs", () => {
+  const positives = [
+    "# Heading\nBody text",
+    "###### Level six\nLine",
+    "Items:\n- first\n- second",
+    "Items:\n* star bullet",
+    "Items:\n+ plus bullet",
+    "Steps:\n1. first\n2. second",
+    "Example:\n```ts\nconst x = 1;\n```",
+    "Note:\n> quoted line",
+    "Line one\nHas **bold** text",
+    "Line one\nRun `bun test`",
+    "See docs:\n[OpenBoard](https://example.com/docs)",
+    "See docs:\n[Local](http://example.com/path)",
+  ];
+  for (const sample of positives) expect(jv.looksLikeMarkdown(sample)).toBe(true);
+
+  const negatives = [
+    "# Single line heading",
+    "**bold** and `code` on one line",
+    "# a\nb",
+    `# Too long\n${"a".repeat(100_000)}`,
+    "plain line one\nplain line two",
+    `${"a\n".repeat(1024)}# Late heading`,
+    "Line one\n**unclosed bold",
+    "Line one\n`unclosed code",
+    "Line one\n[bad](javascript:alert(1))",
+    "Line one\n![img](https://example.com/a.png)",
+  ];
+  for (const sample of negatives) expect(jv.looksLikeMarkdown(sample)).toBe(false);
+
+  const adversarial = [`a\n${"*".repeat(50_000)}`, `a\n${"`".repeat(50_000)}`, `a\n${"[".repeat(50_000)}`];
+  jv.looksLikeMarkdown("warmup\n**ok**");
+  const timings = Array.from({ length: 3 }, () => {
+    const start = performance.now();
+    for (const payload of adversarial) expect(jv.looksLikeMarkdown(payload)).toBe(false);
+    return performance.now() - start;
+  });
+  expect(Math.min(...timings)).toBeLessThan(15);
+});
+
+test("escapeStringDisplay, isFramedString, and isLongMarkdown cover control chars and clamping bounds", () => {
+  expect(jv.escapeStringDisplay('a\nb\tc\r\u0000"\\')).toBe('"a\\nb\\tc\\r\\u0000\\"\\\\"');
+  expect(jv.isFramedString("line 1\nline 2")).toBe(true);
+  expect(jv.isFramedString("tab\tseparated")).toBe(true);
+  expect(jv.isFramedString("plain single line")).toBe(false);
+  expect(jv.isLongMarkdown(`${"a\n".repeat(6)}b`)).toBe(true);
+  expect(jv.isLongMarkdown(`# H\n${"x".repeat(320)}`)).toBe(true);
+  expect(jv.isLongMarkdown("# Short\n- one\n- two")).toBe(false);
 });
