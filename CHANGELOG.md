@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.17.0](https://github.com/The-Vibe-Company/openboard/compare/v0.16.1...v0.17.0) (2026-12-16)
+
+
+### Features
+
+* **storage:** move hosted attachments to S3 and expire old files ([#1081](https://github.com/The-Vibe-Company/openboard/issues/1081)) ([7aaf49d](https://github.com/The-Vibe-Company/openboard/commit/7aaf49d2bb435a80829b8f17fecf85582c0abde6))
+* **tasks:** record assignedBy when created unassigned or returned to pool ([#1077](https://github.com/The-Vibe-Company/openboard/issues/1077)) ([d77eb6a](https://github.com/The-Vibe-Company/openboard/commit/d77eb6ab9b64ab7d41df9c51446f0bf520dbef04)), closes [#68476](https://github.com/The-Vibe-Company/openboard/issues/68476)
+* **web:** Markdown-in-string mode and clamped previews in schema block reader ([#1080](https://github.com/The-Vibe-Company/openboard/issues/1080)) ([81f1845](https://github.com/The-Vibe-Company/openboard/commit/81f1845e2c009a285262ce89b0073fafe700394b))
+* **web:** structured JSON reader for schema blocks ([#1079](https://github.com/The-Vibe-Company/openboard/issues/1079)) ([f57f417](https://github.com/The-Vibe-Company/openboard/commit/f57f417f3ed43a1c5dfbd54e955bb6049e7855cd))
+
 ## [0.16.1](https://github.com/The-Vibe-Company/openboard/compare/v0.16.0...v0.16.1) (2026-12-15)
 
 
