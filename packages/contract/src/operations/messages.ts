@@ -148,7 +148,8 @@ export const reactToMessage = defineOperation({
 export const labelMessage = defineOperation({
   name: "labelMessage",
   operationId: "label",
-  summary: "Set and unset labels on a message if all label conditions hold; unset applies last.",
+  summary:
+    "Set and unset labels on a message if all label conditions hold; unset applies last; only the author may change board.author.* keys.",
   route: { method: "POST", path: "/messages/:id/labels" },
   scope: "board",
   input: {
@@ -175,6 +176,7 @@ export const labelMessage = defineOperation({
     "reserved_label",
     "message_not_found",
     "message_deleted",
+    "forbidden",
     "label_conflict",
   ],
   access: { permission: "label", channel: "fromMessage" },

@@ -38,13 +38,13 @@ describe("posting a message", () => {
     expect(message).toMatchObject({ id: "42", thread: "42", noSync: true });
   });
 
-  test("keeps the labels it is given", () => {
+  test("keeps the labels it is given, including board.author.* labels", () => {
     const { message } = decidePost(
       { head: 0 },
-      { channel: "dev", text: "x", labels: { status: "open" } },
+      { channel: "dev", text: "x", labels: { status: "open", "board.author.wake": "none" } },
       { by, now: at },
     );
-    expect(message.labels).toEqual({ status: "open" });
+    expect(message.labels).toEqual({ status: "open", "board.author.wake": "none" });
   });
 
   test.each([
@@ -52,6 +52,8 @@ describe("posting a message", () => {
     ["a NUL character", { text: "a\0b" }, "invalid_request"],
     ["a lone surrogate", { text: "a\uD800" }, "invalid_request"],
     ["a label under board.", { text: "x", labels: { "board.task": "open" } }, "reserved_label"],
+    ["board.conformance", { text: "x", labels: { "board.conformance": "1" } }, "reserved_label"],
+    ["board.author without trailing dot", { text: "x", labels: { "board.author": "none" } }, "reserved_label"],
     ["a control character in a label", { text: "x", labels: { status: "a\nb" } }, "invalid_request"],
   ])("refuses %s", (_, command, code) => {
     expect(refusal(() => decidePost({ head: 0 }, { channel: "dev", ...command }, { by, now: at })).code).toBe(code);

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { BoardError } from "@openboard/contract";
-import { decideLabels, messages } from "@openboard/core";
+import { AUTHOR_LABEL_PREFIX, decideLabels, isAuthorLabel, messages } from "@openboard/core";
 import { checkLabels } from "../../src/messages/labels.ts";
 
 function refusal(labels: Record<string, string>): string | null {
@@ -19,12 +19,26 @@ test.each([
   ["a 64-character key and a 256-character value", { ["k".repeat(64)]: "v".repeat(256) }],
   ["an empty value", { status: "" }],
   ["a value with spaces and non-ASCII text", { note: "déployé à 9h 🚀" }],
+  ["an author-only key under board.author.", { "board.author.wake": "none", "board.author.a.b": "1" }],
 ])("takes %s", (_, labels) => {
   expect(refusal(labels)).toBeNull();
 });
 
+test("AUTHOR_LABEL_PREFIX and isAuthorLabel recognize only keys under board.author.", () => {
+  expect(AUTHOR_LABEL_PREFIX).toBe("board.author.");
+  expect(isAuthorLabel("board.author.wake")).toBe(true);
+  expect(isAuthorLabel("board.author.")).toBe(true);
+  expect(isAuthorLabel("board.author")).toBe(false);
+  expect(isAuthorLabel("board.task")).toBe(false);
+  expect(isAuthorLabel("status")).toBe(false);
+});
+
 test.each([
   ["a key under board.", { "board.task": "open" }, "reserved_label"],
+  ["board.conformance", { "board.conformance": "1" }, "reserved_label"],
+  ["board.own", { "board.own": "1" }, "reserved_label"],
+  ["board.run", { "board.run": "failed" }, "reserved_label"],
+  ["board.author without a trailing dot", { "board.author": "none" }, "reserved_label"],
   ["the key constructor", { constructor: "x" }, "invalid_request"],
   ["the key prototype", { prototype: "x" }, "invalid_request"],
   ["an uppercase key", { Status: "open" }, "invalid_request"],
@@ -127,4 +141,121 @@ test("a condition can match a stored multiline value", () => {
   const stored = { ...target, labels: { a: "one\ntwo" } };
   const change = { id: "1", if: { a: "one\ntwo" }, unset: ["a"] };
   expect(decideLabels({ head: 2, target: stored }, change, { by, now })).toHaveLength(1);
+});
+
+const principal = { actor: "ob:conn:cn_1", principal: "ob:conn:cn_1", profile: null };
+const fixer1 = { actor: "ob:conn:cn_1+fixer-1", principal: "ob:conn:cn_1", profile: "fixer-1" };
+const fixer2 = { actor: "ob:conn:cn_1+fixer-2", principal: "ob:conn:cn_1", profile: "fixer-2" };
+const other = { actor: "ob:conn:cn_2", principal: "ob:conn:cn_2", profile: null };
+const authoredByProfile = messages.decidePost(
+  { head: 0 },
+  { channel: "dev", text: "hi", labels: { "board.author.wake": "none", status: "open" } },
+  { by: fixer1, now },
+).message;
+const authoredByPrincipal = messages.decidePost(
+  { head: 0 },
+  { channel: "dev", text: "hi", labels: { "board.author.wake": "none" } },
+  { by: principal, now },
+).message;
+
+test.each([
+  ["the author profile itself", authoredByProfile, fixer1],
+  ["the unprofiled principal of an author profile", authoredByProfile, principal],
+  ["the unprofiled principal itself", authoredByPrincipal, principal],
+])("allows %s to set and unset board.author.* labels", (_, message, caller) => {
+  const [setEvent] = decideLabels(
+    { head: 2, target: message },
+    { id: "1", set: { "board.author.wake": "all", "board.author.mode": "strict" } },
+    { by: caller, now },
+  );
+  expect(setEvent?.type === "labels.changed" && setEvent.payload.view.labels).toMatchObject({
+    "board.author.wake": "all",
+    "board.author.mode": "strict",
+  });
+  const [unsetEvent] = decideLabels(
+    { head: 3, target: message },
+    { id: "1", unset: ["board.author.wake"] },
+    { by: caller, now },
+  );
+  expect(unsetEvent?.type === "labels.changed" && unsetEvent.payload.view.labels).not.toHaveProperty(
+    "board.author.wake",
+  );
+});
+
+test.each([
+  ["another principal setting", authoredByProfile, other, { id: "1", set: { "board.author.wake": "all" } }],
+  ["another principal unsetting", authoredByProfile, other, { id: "1", unset: ["board.author.wake"] }],
+  [
+    "another profile of the same principal",
+    authoredByProfile,
+    fixer2,
+    { id: "1", set: { "board.author.wake": "all" } },
+  ],
+  [
+    "a profile on its principal's own message",
+    authoredByPrincipal,
+    fixer1,
+    { id: "1", set: { "board.author.wake": "all" } },
+  ],
+  [
+    "a non-author mixing ordinary and board.author.* labels",
+    authoredByProfile,
+    other,
+    { id: "1", set: { status: "done", "board.author.wake": "all" } },
+  ],
+  [
+    "a non-author setting ordinary while unsetting board.author.*",
+    authoredByProfile,
+    fixer2,
+    { id: "1", set: { status: "done" }, unset: ["board.author.wake"] },
+  ],
+])("refuses %s with 403 forbidden without mutating target", (_, message, caller, change) => {
+  const before = { ...message.labels };
+  expect(() => decideLabels({ head: 2, target: message }, change, { by: caller, now })).toThrow(
+    expect.objectContaining({
+      code: "forbidden",
+      status: 403,
+      message: "only the author can change a message's labels under board.author.",
+    }),
+  );
+  expect(message.labels).toEqual(before);
+});
+
+test("non-authors can still change ordinary labels and condition on board.author.*", () => {
+  const [event] = decideLabels(
+    { head: 2, target: authoredByProfile },
+    { id: "1", set: { status: "done" }, if: { "board.author.wake": "none" } },
+    { by: other, now },
+  );
+  expect(event?.type === "labels.changed" && event.payload.view.labels).toEqual({
+    "board.author.wake": "none",
+    status: "done",
+  });
+});
+
+test("board.author.* ownership check runs after message_not_found and before message_deleted and label_conflict", () => {
+  expect(() =>
+    decideLabels({ head: 2, target: null }, { id: "1", set: { "board.author.wake": "all" } }, { by: other, now }),
+  ).toThrow(expect.objectContaining({ code: "message_not_found" }));
+
+  const deleted = { ...authoredByProfile, deleted: true };
+  expect(() =>
+    decideLabels({ head: 2, target: deleted }, { id: "1", set: { "board.author.wake": "all" } }, { by: other, now }),
+  ).toThrow(expect.objectContaining({ code: "forbidden", status: 403 }));
+
+  expect(() =>
+    decideLabels(
+      { head: 2, target: authoredByProfile },
+      { id: "1", set: { "board.author.wake": "all" }, if: { status: "mismatch" } },
+      { by: other, now },
+    ),
+  ).toThrow(expect.objectContaining({ code: "forbidden", status: 403 }));
+
+  expect(() =>
+    decideLabels(
+      { head: 2, target: authoredByProfile },
+      { id: "1", set: { "board.author.wake": "all", "board.run": "failed" } },
+      { by: other, now },
+    ),
+  ).toThrow(expect.objectContaining({ code: "reserved_label", status: 400 }));
 });

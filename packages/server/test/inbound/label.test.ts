@@ -134,6 +134,8 @@ test("labels and reacts on the root as the signed endpoint, then sees the new la
 
 test.each([
   ["reserved_label", 400, { label: { set: { "board.run": "failed" } } }],
+  ["forbidden", 403, { label: { set: { "board.author.wake": "none" } } }],
+  ["forbidden", 403, { label: { unset: ["board.author.wake"] } }],
   ["label_conflict", 409, { label: { unset: ["run"], if: { run: null } } }],
 ] satisfies [string, number, Actions[number]][])(
   "rolls back prior labels, reactions and the delivery on %s",

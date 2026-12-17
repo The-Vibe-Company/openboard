@@ -1253,7 +1253,7 @@ ob webhooks show id
 
 ## `ob label`
 
-Set and unset labels on a message if all label conditions hold; unset applies last.
+Set and unset labels on a message if all label conditions hold; unset applies last; only the author may change board.author.* keys.
 
 ```sh
 ob label <id> [k=v]... [--unset <unset>]... [--if <k=v>]... [--if-unset <key>]...
