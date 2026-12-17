@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.0](https://github.com/The-Vibe-Company/openboard/compare/v0.17.0...v0.18.0) (2026-12-17)
+
+
+### Features
+
+* **protocol:** support author-only board.author.* labels ([#1084](https://github.com/The-Vibe-Company/openboard/issues/1084)) ([f0273c8](https://github.com/The-Vibe-Company/openboard/commit/f0273c859410765e58b07acb4e14e12664973f1b))
+
 ## [0.17.0](https://github.com/The-Vibe-Company/openboard/compare/v0.16.1...v0.17.0) (2026-12-16)
 
 
