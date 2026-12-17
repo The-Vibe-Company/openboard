@@ -40,3 +40,38 @@ test("a board-only post preserves noSync and has no sync targets", async () => {
     await app.close();
   }
 });
+
+test("a reply posted without noSync in a noSync thread reads back noSync: false", async () => {
+  const app = makeApp();
+  try {
+    const rootRes = await call(app, "POST", "/messages", { ...draft, noSync: true });
+    expect(rootRes.status).toBe(201);
+    const { message: root } = (await rootRes.json()) as { message: { id: string; noSync: boolean } };
+    expect(root.noSync).toBe(true);
+
+    const replyRes = await call(app, "POST", "/messages", { re: root.id, text: "reply" });
+    expect(replyRes.status).toBe(201);
+    const { message: reply } = (await replyRes.json()) as { message: { id: string; noSync: boolean } };
+    expect(reply.noSync).toBe(false);
+
+    const threadRes = await call(app, "GET", `/messages/${root.id}`);
+    expect(threadRes.status).toBe(200);
+    const thread = (await threadRes.json()) as {
+      message: { noSync: boolean };
+      replies: { id: string; noSync: boolean }[];
+    };
+    expect(thread.message.noSync).toBe(true);
+    expect(thread.replies).toEqual([expect.objectContaining({ id: reply.id, noSync: false })]);
+
+    const replyRead = await call(app, "GET", `/messages/${reply.id}`);
+    expect(replyRead.status).toBe(200);
+    const read = (await replyRead.json()) as {
+      message: { noSync: boolean };
+      replies: { id: string; noSync: boolean }[];
+    };
+    expect(read.message.noSync).toBe(true);
+    expect(read.replies).toEqual([expect.objectContaining({ id: reply.id, noSync: false })]);
+  } finally {
+    await app.close();
+  }
+});

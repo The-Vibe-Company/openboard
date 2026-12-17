@@ -1,9 +1,13 @@
 import { type Actor, type Author, BoardError, type Message } from "@openboard/contract";
 import { parseId } from "../ids.ts";
+import { ownsAuthoredResource } from "./ownership.ts";
 import { type ActorSeen, actorSeen, type PostContext } from "./post.ts";
 
-/** Keys under it are the board's own: no client write sets or unsets one (upstream `03-http.md` "Tasks"). */
+/** Keys under it are the board's own, except `board.author.*` which only the message's author writes. */
 const RESERVED_LABEL_PREFIX = "board.";
+/** Author-only label prefix: settable on post and mutable only by the message's author. */
+export const AUTHOR_LABEL_PREFIX = "board.author.";
+export const isAuthorLabel = (key: string) => key.startsWith(AUTHOR_LABEL_PREFIX);
 /** Upstream's label key rule (`03-http.md` value table): up to 64 characters, never a name every object has. */
 const KEY = /^[a-z0-9][a-z0-9_.-]{0,63}$/;
 const OBJECT_KEYS = new Set(["constructor", "prototype"]);
@@ -21,7 +25,7 @@ function checkLabelKeyFormat(key: string) {
 /** Refuses a malformed or reserved key in a label mutation. */
 export function checkLabelKey(key: string) {
   checkLabelKeyFormat(key);
-  if (key.startsWith(RESERVED_LABEL_PREFIX)) {
+  if (key.startsWith(RESERVED_LABEL_PREFIX) && !isAuthorLabel(key)) {
     throw new BoardError("reserved_label", `labels.${key}: the board writes labels under ${RESERVED_LABEL_PREFIX}`);
   }
 }
@@ -129,6 +133,12 @@ export function decideLabels(
   for (const key of keys) checkLabelKey(key);
   const unset = [...new Set(keys)];
   if (!target) throw new BoardError("message_not_found", `Couldn't find message #${id}.`);
+  if (
+    (Object.keys(set).some(isAuthorLabel) || unset.some(isAuthorLabel)) &&
+    !ownsAuthoredResource(target.by, context.by)
+  ) {
+    throw new BoardError("forbidden", "only the author can change a message's labels under board.author.");
+  }
   if (target.deleted) throw new BoardError("message_deleted", `Message #${id} is deleted.`);
   checkConditions(target.labels, conditions);
   const message = parseId(target.id);

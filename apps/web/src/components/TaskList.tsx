@@ -76,7 +76,7 @@ type TaskListProps = {
   children?: ReactNode;
 };
 
-function TaskRow({
+export function TaskRow({
   board,
   item: { message, replies },
   done,
@@ -99,7 +99,7 @@ function TaskRow({
         {title}
       </Link>
       {Object.entries(message.labels)
-        .filter(([key]) => !key.startsWith("board."))
+        .filter(([key]) => key !== "board.task")
         .slice(0, 2)
         .map(([key, value]) => (
           <span className="channel-task-label" key={key}>
